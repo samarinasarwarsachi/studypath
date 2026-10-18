@@ -1,0 +1,34 @@
+import { Router } from 'express';
+import { makeAuthMiddleware } from '../middleware/auth.js';
+import authRoutes from './auth.js';
+import meRoutes from './me.js';
+import courseRoutes from './courses.js';
+import qaRoutes from './qa.js';
+import aiRoutes from './ai.js';
+import resourceRoutes from './resources.js';
+import messageRoutes from './messages.js';
+import toolkitRoutes from './toolkit.js';
+import adminRoutes from './admin.js';
+import { ping } from '../db.js';
+import { wrap } from '../middleware/errors.js';
+
+export default function buildRouter(deps) {
+  const { requireAuth, requireAdmin } = makeAuthMiddleware(deps.auth);
+  const api = Router();
+
+  api.get('/health', (_req, res) => res.json({ ok: true }));
+  api.get('/health/db', wrap(async (_req, res) => { await ping(); res.json({ ok: true }); }));
+
+  api.use(authRoutes(deps));              // public: register, verify, login, refresh, forgot, reset
+
+  api.use(requireAuth);                   // everything below needs a valid Supabase session
+  api.use(meRoutes(deps));
+  api.use(courseRoutes(deps));
+  api.use(qaRoutes(deps));
+  api.use(aiRoutes(deps));
+  api.use(resourceRoutes(deps));
+  api.use(messageRoutes(deps));
+  api.use(toolkitRoutes(deps));
+  api.use('/admin', requireAdmin, adminRoutes(deps));
+  return api;
+}

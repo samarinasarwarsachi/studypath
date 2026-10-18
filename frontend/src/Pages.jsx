@@ -1,0 +1,354 @@
+import React, { useState, useEffect } from 'react';
+import { Link, useParams, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
+import { api, useLoad, logout } from './api';
+
+const L = x => Array.isArray(x) ? x : [];
+const ago = d => { const m = Math.round((Date.now() - new Date(d)) / 6e4); return m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + 'h ago' : Math.round(m / 1440) + 'd ago'; };
+const Err = ({ e }) => e ? <p className="err">{e}</p> : null;
+const Back = () => { const n = useNavigate(); return <button className="ci" onClick={() => n(-1)}>‹</button>; };
+const Modal = ({ onClose, children }) => <div className="modal"><div className="mbox"><button className="ci" onClick={onClose}>‹</button>{children}</div></div>;
+const Search = ({ v, set, ph, onEnter }) => <div className="search"><input value={v} placeholder={ph} onChange={e => set(e.target.value)} onKeyDown={e => e.key === 'Enter' && onEnter && onEnter()} /><span>🔍</span></div>;
+const Tiles = ({ list, to }) => <div className="grid">{L(list).map(c => <Link key={c.id || c.title} className="tile" to={to(c)}>{c.title}</Link>)}</div>;
+const Av = ({ n }) => <div className="av">{(n || '?').slice(0, 2).replace(/^./, c => c.toUpperCase())}</div>;
+const Goals = () => <div className="goals">{[['⏰', 1], ['📱', 2], ['🎯', 3], ['📈', 4], ['🏆', 5]].map(([i, n]) => <div key={n}><span>{i}</span><b>Goal<br />{n}</b></div>)}</div>;
+const Lamp = () => (
+  <svg width="120" height="120" viewBox="0 0 120 120">
+    <path d="M70 6c-22 0-36 14-36 30h72c0-16-14-30-36-30z" fill="#1d2a22" /><ellipse cx="70" cy="36" rx="30" ry="6" fill="#f2b64c" />
+    <path d="M104 34V16c0-8-6-12-16-12" stroke="#1d2a22" strokeWidth="5" fill="none" /><path d="M104 34v70" stroke="#1d2a22" strokeWidth="5" />
+    <rect x="88" y="104" width="30" height="6" rx="3" fill="#1d2a22" /><circle cx="52" cy="66" r="9" fill="#111" />
+    <path d="M42 100c0-18 6-26 12-26s12 8 12 26z" fill="#111" /><rect x="30" y="82" width="16" height="10" rx="2" fill="#e8b84a" />
+  </svg>
+);
+const paperStyle = (p, c) => ({
+  backgroundColor: c === 'peach' ? '#fdd8a8' : c === 'blue' ? '#8fd3f6' : '#fff',
+  backgroundImage: p === 'plain' ? 'none' : p === 'grid' ? 'linear-gradient(#bfe0e0 1px,transparent 1px),linear-gradient(90deg,#bfe0e0 1px,transparent 1px)' : 'linear-gradient(#e6b8c0 1px,transparent 1px),linear-gradient(90deg,#e6b8c0 1px,transparent 1px)',
+  backgroundSize: p === 'grid' ? '24px 24px' : '6px 6px'
+});
+const COV = ['linear-gradient(#0e3b5c,#1b6a8f)', 'linear-gradient(#ff6b4a,#4b3f8f)', 'linear-gradient(#2e5a2e,#9c3b1b)', 'linear-gradient(#e8d8a8,#5a9a6a)', 'linear-gradient(#222,#a33)', '#7a5c8f'];
+
+/* ---------- Landing / auth ---------- */
+export function Auth({ onLogin }) {
+  const [mode, setMode] = useState('in'), [f, setF] = useState({}), [er, setEr] = useState(''), [info, setInfo] = useState('');
+  const set = k => ev => setF({ ...f, [k]: ev.target.value });
+  const go = async () => {
+    setEr('');
+    try {
+      if (mode === 'in') { const { token, refresh_token } = await api('/auth/login', { method: 'POST', body: f }); localStorage.token = token; localStorage.refresh = refresh_token || ''; onLogin(); }
+      else if (mode === 'up') { await api('/auth/register', { method: 'POST', body: f }); setMode('verify'); setInfo('Enter the 6-digit code sent to your e-mail.'); }
+      else { await api('/auth/verify', { method: 'POST', body: f }); setMode('in'); setInfo('Verified! Please sign in.'); }
+    } catch (x) { setEr(x.message); }
+  };
+  return (
+    <div>
+      <div className="hd"><h1 className="big">STUDY<br />PATH</h1><Lamp /></div>
+      <p>If it can make Batman study, it can get you through finals. Are you ready to master every topic ?</p>
+      <div className="row2">
+        <button className={'pill' + (mode === 'in' ? '' : ' alt')} onClick={() => setMode('in')}>Sign In</button>
+        <button className={'pill' + (mode === 'up' ? '' : ' alt')} onClick={() => setMode('up')}>Sign Up</button>
+      </div>
+      {mode === 'up' && <input placeholder="Username" onChange={set('username')} />}
+      <input placeholder="E-mail" onChange={set('email')} />
+      {mode === 'verify' ? <input placeholder="6-digit code" onChange={set('code')} /> : <input type="password" placeholder="Password" onChange={set('password')} />}
+      <Err e={er} />{info && <p className="c">{info}</p>}
+      <button className="pill" style={{ width: '100%' }} onClick={go}>{mode === 'verify' ? 'Verify' : mode === 'in' ? 'Sign In' : 'Sign Up'}</button>
+      {mode !== 'verify' && <p className="c"><a href="#" onClick={e => { e.preventDefault(); setMode('verify'); }}>Have a verification code?</a></p>}
+      {mode === 'verify' && <button className="pill alt" style={{ width: '100%', marginTop: 8 }} onClick={() => api('/auth/resend', { method: 'POST', body: f }).then(() => setInfo('New code sent.'))}>Resend code</button>}
+      <Goals /><h2>Popular Courses</h2>
+      <div className="grid">{[1, 2, 3, 4, 5, 6].map(n => <div key={n} className="tile">Course {n}</div>)}</div>
+    </div>
+  );
+}
+
+/* ---------- Home ---------- */
+export function Home({ me }) {
+  const n = useNavigate(), [q, setQ] = useState(''), [pop] = useLoad('/courses');
+  return (
+    <div>
+      <div className="hd"><div><h1 className="big">WELCOME<br />{(me?.username || '').toUpperCase()}</h1><p>{me?.bio || 'Student Bio accepted under 60 words'}</p></div><Lamp /></div>
+      <div className="row2"><Link className="pill" to="/profile">Visit My Profile</Link>
+        <Search v={q} set={setQ} ph="Search" onEnter={() => n('/courses?q=' + encodeURIComponent(q))} /></div>
+      <Goals /><h2>Popular Courses</h2><Tiles list={pop} to={c => '/courses/' + c.id} />
+      <p className="c b"><Link to="/courses?all=1" style={{ color: 'inherit' }}>See All Courses</Link></p>
+    </div>
+  );
+}
+
+/* ---------- Profile ---------- */
+export function Profile({ me, setMe }) {
+  const [ed, setEd] = useState(false), [f, setF] = useState({}), [er, setEr] = useState(''), [nt] = useLoad('/notifications');
+  if (!me) return null;
+  const unread = L(nt).filter(x => !x.read).length;
+  const save = async () => { try { setMe(await api('/me', { method: 'PATCH', body: f })); setEd(false); } catch (x) { setEr(x.message); } };
+  return (
+    <div>
+      <div className="hd">
+        <div><h1 className="big sm">{me.username}</h1><p>🔥 Current Streak {me.streak}d</p><p>◌ Status: {me.status}</p><p>⭐ Membership: {me.tier}</p></div>
+        <div className="avwrap"><Link to="/notifications" className="bellb">🔔{unread > 0 && <i>{unread}</i>}</Link><div className="avbig">🐻</div>
+          <button className="pill sm" onClick={() => { setF({ bio: me.bio, status: me.status, sharing: me.sharing }); setEd(true); }}>Edit Profile</button></div>
+      </div>
+      <div className="grid grid2" style={{ marginTop: 20 }}>
+        {[['Courses', '🎓', '/courses'], ['Notes', '✍️', '/notes'], ['Books', '📖', '/books'], ['Research', '⏱️', '/research']].map(([t, i, to]) => <Link key={t} className="tile big" to={to}>{t}<span>{i}</span></Link>)}
+      </div>
+      <p className="c b">More Features Coming Soon</p>
+      {me.role === 'admin' && <p className="c"><Link to="/admin">Admin dashboard</Link></p>}
+      {ed && <Modal onClose={() => setEd(false)}><h3>Edit Profile</h3>
+        <textarea rows="3" placeholder="Student bio (under 60 words)" value={f.bio || ''} onChange={e => setF({ ...f, bio: e.target.value })} />
+        <select value={f.status} onChange={e => setF({ ...f, status: e.target.value })}><option>Open For Research</option><option>Busy</option><option>Studying</option></select>
+        <label><input type="checkbox" style={{ width: 'auto' }} checked={!!f.sharing} onChange={e => setF({ ...f, sharing: e.target.checked })} /> Enable resource sharing</label>
+        <Err e={er} /><button className="pill" style={{ width: '100%' }} onClick={save}>Save</button></Modal>}
+    </div>
+  );
+}
+
+/* ---------- Notifications ---------- */
+export function Notifications() {
+  const n = useNavigate(), [ns] = useLoad('/notifications');
+  useEffect(() => { const t = setTimeout(() => api('/notifications/read', { method: 'POST' }), 1500); return () => clearTimeout(t); }, []);
+  return (
+    <Modal onClose={() => n(-1)}><h3>Notifications</h3>
+      <div className="scroll" style={{ maxHeight: 420 }}>
+        <b>New</b>{L(ns).filter(x => !x.read).map(x => <p key={x.id}>👤 {x.text}</p>)}
+        <b>Old</b>{L(ns).filter(x => x.read).map(x => <p key={x.id}>👤 {x.text}</p>)}
+      </div></Modal>
+  );
+}
+
+/* ---------- Notes ---------- */
+function Upload({ onClose, done }) {
+  const [col, setCol] = useState(''), [er, setEr] = useState('');
+  const up = async file => { if (!file) return; const form = new FormData(); form.append('file', file); form.append('collection', col || 'General'); try { await api('/notes/upload', { method: 'POST', form }); done(); onClose(); } catch (x) { setEr(x.message); } };
+  return (
+    <Modal onClose={onClose}>
+      <input placeholder="Collection (e.g. CSE 3109)" value={col} onChange={e => setCol(e.target.value)} />
+      <div className="drop" onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); up(e.dataTransfer.files[0]); }}>
+        <span style={{ fontSize: 50 }}>☁️</span><b>Drag and drop files here</b><b>OR</b>
+        <label className="pill sm">Browse Files<input type="file" hidden onChange={e => up(e.target.files[0])} /></label>
+      </div><Err e={er} />
+    </Modal>
+  );
+}
+function Paper({ onClose, done }) {
+  const [p, setP] = useState('plain'), [c, setC] = useState('white'), [col, setCol] = useState(''), [er, setEr] = useState('');
+  const ok = async () => { try { await api('/notes', { method: 'POST', body: { collection: col, paper: p, color: c } }); done(); onClose(); } catch (x) { setEr(x.message); } };
+  return (
+    <Modal onClose={onClose}><h3>Choose Paper Type</h3>
+      <input placeholder="Course collection (e.g. CSE 3109)" value={col} onChange={e => setCol(e.target.value)} />
+      <div className="grid">{['plain', 'grid', 'graph'].map(t => <div key={t} className="pp"><div className="paper" style={paperStyle(t, c)} onClick={() => setP(t)}>{p === t && '✔'}</div>{t === 'plain' ? 'Plane' : t[0].toUpperCase() + t.slice(1)}</div>)}</div>
+      <div className="dots">{[['white', '#fff'], ['peach', '#fdd8a8'], ['blue', '#8fd3f6']].map(([n, h]) => <i key={n} style={{ background: h }} onClick={() => setC(n)}>{c === n && '✔'}</i>)}</div>
+      <Err e={er} /><div className="row2"><button className="pill" onClick={onClose}>Cancel</button><button className="pill" onClick={ok}>Done</button></div>
+    </Modal>
+  );
+}
+function Todo({ onClose }) {
+  const [t, setT] = useState(''), [td, rl] = useLoad('/todos');
+  const add = async () => { if (t.trim()) { await api('/todos', { method: 'POST', body: { text: t } }); setT(''); rl(); } };
+  const fresh = async () => { await Promise.all(L(td).map(x => api('/todos/' + x.id, { method: 'DELETE' }))); rl(); };
+  return (
+    <Modal onClose={onClose}><h3>Today’s Task</h3>
+      <div className="scroll">{L(td).length ? L(td).map(x => <div key={x.id} className="li">
+        <span style={{ textDecoration: x.done ? 'line-through' : '', cursor: 'pointer' }} onClick={async () => { await api('/todos/' + x.id, { method: 'PATCH' }); rl(); }}>• {x.text}</span>
+        <button className="x" onClick={async () => { await api('/todos/' + x.id, { method: 'DELETE' }); rl(); }}>✕</button></div>)
+        : <p className="c b">Nothing In Your To Do List.<br />Create a schedule!</p>}</div>
+      <div className="row"><input placeholder="New task" value={t} onChange={e => setT(e.target.value)} onKeyDown={e => e.key === 'Enter' && add()} /><button className="pill sm" onClick={add}>Add</button></div>
+      <button className="pill" style={{ width: '100%' }} onClick={fresh}>Create A New Schedule</button>
+      <p className="c b">Your Schedule will reset after 12.00 am</p>
+    </Modal>
+  );
+}
+export function Notes() {
+  const [q, setQ] = useState(''), [notes, rl] = useLoad('/notes?q=' + encodeURIComponent(q), [q]), [m, setM] = useState(null);
+  const cols = [...new Set(L(notes).map(x => x.collection))];
+  return (
+    <div>
+      <h1>My Notes</h1><Search v={q} set={setQ} ph="Type your file or note name" />
+      {q ? L(notes).map(x => <Link key={x.id} className="card" style={{ display: 'block', color: 'inherit', textDecoration: 'none' }} to={'/notes/' + encodeURIComponent(x.collection)}><b>{x.title}</b> · {x.collection}</Link>) : <>
+        <div className="grid">
+          <button className="tile ic" onClick={() => setM('up')}>☁️<small>Upload A New Note</small></button>
+          <button className="tile ic" onClick={() => setM('paper')}>➕<small>Create A New Note</small></button>
+          <button className="tile ic" onClick={() => setM('todo')}>📋<small>To Do List</small></button>
+        </div>
+        <h2>My Collections</h2><Tiles list={cols.map(c => ({ title: c }))} to={c => '/notes/' + encodeURIComponent(c.title)} /></>}
+      {m === 'up' && <Upload onClose={() => setM(null)} done={rl} />}
+      {m === 'paper' && <Paper onClose={() => setM(null)} done={rl} />}
+      {m === 'todo' && <Todo onClose={() => setM(null)} />}
+    </div>
+  );
+}
+export function Collection() {
+  const { name } = useParams(), [ns, rl] = useLoad('/notes?collection=' + encodeURIComponent(name), [name]), [open, setOpen] = useState(null), [txt, setTxt] = useState('');
+  const view = async n => { const d = await api('/notes/' + n.id); setOpen(d); setTxt(d.content); };
+  return (
+    <div><Back /><h1>{name}</h1>
+      <div className="grid">{L(ns).map(n => <div key={n.id} className="pp" onClick={() => view(n)}><div className="paper" style={paperStyle(n.paper, n.color)} />{n.title}</div>)}</div>
+      {open && <Modal onClose={() => setOpen(null)}><h3>{open.title}</h3>
+        {open.file_url ? <a href={open.file_url} target="_blank" rel="noreferrer">Open uploaded file</a> : <>
+          <textarea rows="10" value={txt} onChange={e => setTxt(e.target.value)} />
+          <button className="pill" style={{ width: '100%' }} onClick={async () => { await api('/notes/' + open.id, { method: 'PUT', body: { content: txt } }); setOpen(null); rl(); }}>Save</button></>}</Modal>}
+    </div>
+  );
+}
+
+/* ---------- Books & research ---------- */
+export function Items({ kind }) {
+  const book = kind === 'book', [mine, rl] = useLoad('/items?kind=' + kind), [q, setQ] = useState(''), [res, setRes] = useState(null), [sel, setSel] = useState(null), [add, setAdd] = useState(false), [f, setF] = useState({}), [msg, setMsg] = useState('');
+  const search = () => api(`/items/search?kind=${kind}&q=${encodeURIComponent(q)}`).then(setRes);
+  const del = async id => { await api('/items/' + id, { method: 'DELETE' }); rl(); };
+  const fields = [...new Set(L(mine).map(x => x.field || 'General'))];
+  return (
+    <div>
+      <h1>{book ? 'Search A Book' : 'Research Papers'}</h1>
+      <Search v={q} set={setQ} ph={book ? 'Type a book title or author name' : "Type a research topic or publication's name"} onEnter={search} />
+      {res && (res.length === 0 ? <p className="c">No members with sharing enabled have this.</p> : res.map(x => <div key={x.resource_id + x.owner_id} className="card row"><span><b>{x.title}</b> {x.author}<br /><small>{x.username} · {x.tier}</small></span>
+        <button className="pill sm" onClick={() => api('/requests', { method: 'POST', body: { resource_id: x.resource_id, owner_id: x.owner_id } }).then(() => setMsg('Request sent!')).catch(e => setMsg(e.message))}>Request</button></div>))}
+      <Err e={msg} />
+      <h2>{book ? 'My Books' : 'My Personal Collection'}</h2>
+      {book ? <div className="grid">{L(mine).map((x, i) => <div key={x.id} className="pp"><div className="cover" style={{ background: COV[i % COV.length] }}>{x.title}</div>{x.title}<button className="x" onClick={() => del(x.id)}>✕</button></div>)}
+        <button className="tile" onClick={() => setAdd(true)}>＋</button></div>
+        : <><div className="grid">{fields.map(t => <button key={t} className="tile" onClick={() => setSel(t)}>{t}</button>)}<button className="tile" onClick={() => setAdd(true)}>＋</button></div>
+          {sel && L(mine).filter(x => (x.field || 'General') === sel).map(x => <div key={x.id} className="card row">{x.title}<button className="x" onClick={() => del(x.id)}>✕</button></div>)}</>}
+      {add && <Modal onClose={() => setAdd(false)}><h3>Add {book ? 'a book' : 'a paper'}</h3>
+        <input placeholder="Title" onChange={e => setF({ ...f, title: e.target.value })} /><input placeholder="Author" onChange={e => setF({ ...f, author: e.target.value })} />
+        {!book && <input placeholder="Field (AI/ML, Cyber Security, Data Science…)" onChange={e => setF({ ...f, field: e.target.value })} />}
+        <button className="pill" style={{ width: '100%' }} onClick={async () => { await api('/items', { method: 'POST', body: { ...f, kind } }); setAdd(false); rl(); }}>Add</button></Modal>}
+    </div>
+  );
+}
+
+/* ---------- Courses & Q&A ---------- */
+export function Courses() {
+  const [sp] = useSearchParams(), [q, setQ] = useState(sp.get('q') || ''), showAll = q || sp.get('all');
+  const [res] = useLoad('/courses?all=1&q=' + encodeURIComponent(q), [q]), [mine] = useLoad('/my-courses');
+  return (
+    <div><h1>My Courses</h1><Search v={q} set={setQ} ph="Type a course or playlist name" />
+      {showAll && <><h2>All Courses</h2><Tiles list={res} to={c => '/courses/' + c.id} /></>}
+      <h2>My Personal Collection</h2><Tiles list={mine} to={c => '/courses/' + c.id} />
+    </div>
+  );
+}
+export function Course() {
+  const { id } = useParams(), [d] = useLoad('/courses/' + id), [pl, setPl] = useState(null), [q, setQ] = useState('');
+  const [qs, rl] = useLoad(pl ? `/playlists/${pl}/questions?q=${encodeURIComponent(q)}` : '/my-courses', [pl, q]);
+  const [t, setT] = useState(''), [b, setB] = useState(''), [er, setEr] = useState(''), [all, setAll] = useState(false);
+  useEffect(() => { if (d?.playlists?.[0] && !pl) setPl(d.playlists[0].id); }, [d]);
+  const ask = async () => { try { await api(`/playlists/${pl}/questions`, { method: 'POST', body: { title: t, body: b } }); setT(''); setB(''); setEr(''); rl(); } catch (x) { setEr(x.message); } };
+  return (
+    <div><Back /><h1>Search Courses</h1>
+      <div className="row2"><button className="pill sm" onClick={() => api('/my-courses/' + id, { method: 'POST' })}>+ My Courses</button><button className="pill alt sm" onClick={() => api('/my-courses/' + id, { method: 'DELETE' })}>Remove</button></div>
+      <div className="grid grid2">{L(d?.playlists).map(p => <button key={p.id} className={'tile pl' + (p.id === pl ? ' on' : '')} onClick={() => setPl(p.id)}>▶<small>Playlist by<br />{p.creator || '—'}</small></button>)}</div>
+      <p style={{ textAlign: 'right' }}><u>See more...</u></p>
+      <div className="pill alt" style={{ cursor: 'default' }}>Search related topics</div>
+      {L(d?.related).slice(0, all ? 99 : 3).map(r => <div key={r.topic} className="rel"><i />{r.topic}</div>)}
+      <button className="rel" onClick={() => setAll(!all)}><i />View more....</button>
+      <h2>Q&A</h2><Search v={q} set={setQ} ph="Search earlier questions" />
+      {L(qs).filter(x => x.snippet !== undefined).map(x => <Link key={x.id} to={'/questions/' + x.id} className="card" style={{ display: 'block', color: 'inherit', textDecoration: 'none' }}><b>{x.title}</b><br />{x.snippet}<br /><small>{x.answers} answers · {x.username}</small></Link>)}
+      <h3>Ask a question</h3><input placeholder="Title" value={t} onChange={e => setT(e.target.value)} /><textarea rows="3" placeholder="Describe your doubt" value={b} onChange={e => setB(e.target.value)} />
+      <Err e={er} /><button className="pill" style={{ width: '100%' }} onClick={ask}>Ask</button>
+    </div>
+  );
+}
+export function Question() {
+  const { id } = useParams(), [d, rl] = useLoad('/questions/' + id), [a, setA] = useState('');
+  const rep = (kind, target_id) => api('/reports', { method: 'POST', body: { kind, target_id, reason: 'inappropriate' } }).then(() => alert('Reported'));
+  if (!d?.question) return null;
+  return (
+    <div><Back /><h1>{d.question.title}</h1>
+      <div className="card">{d.question.body}<br /><small>by {d.question.username}</small> <button className="pill alt sm" onClick={() => rep('question', +id)}>Report</button></div>
+      {d.answers.map(x => <div key={x.id} className="card">{x.body}<br /><small>{x.username}</small> <button className="pill alt sm" onClick={() => rep('answer', x.id)}>Report</button></div>)}
+      <textarea rows="3" placeholder="Your answer" value={a} onChange={e => setA(e.target.value)} />
+      <button className="pill" style={{ width: '100%' }} onClick={async () => { await api(`/questions/${id}/answers`, { method: 'POST', body: { body: a } }); setA(''); rl(); }}>Answer</button>
+    </div>
+  );
+}
+
+/* ---------- Messages ---------- */
+export function Messages() {
+  const [tab, setTab] = useState('in'), [dir, setDir] = useState('to'), [inbox] = useLoad('/inbox', [tab]);
+  const [to, rt] = useLoad('/requests?dir=to', [tab, dir]), [from, rf] = useLoad('/requests?dir=from', [tab, dir]), [q, setQ] = useState(''), [us, setUs] = useState([]);
+  const act = (id, action) => api('/requests/' + id, { method: 'PATCH', body: { action } }).then(() => { rt(); rf(); });
+  const send = (id, ev) => { const form = new FormData(); form.append('file', ev.target.files[0]); api(`/requests/${id}/send`, { method: 'POST', form }).then(() => { rt(); alert('File sent'); }).catch(e => alert(e.message)); };
+  const list = dir === 'to' ? L(to) : L(from);
+  return (
+    <div><h1>Messages</h1>
+      <Search v={q} set={v => { setQ(v); if (v.length > 1) api('/users/search?q=' + encodeURIComponent(v)).then(setUs); }} ph="Type a username or mail address" />
+      {q && L(us).map(u => <Link key={u.id} to={'/chat/' + u.id} state={{ name: u.username }} className="card row" style={{ color: 'inherit', textDecoration: 'none' }}><Av n={u.username} />{u.username}</Link>)}
+      <div className="row2"><button className={'pill' + (tab === 'in' ? '' : ' alt')} onClick={() => setTab('in')}>Inbox</button><button className={'pill' + (tab === 'req' ? '' : ' alt')} onClick={() => setTab('req')}>Requests</button></div>
+      {tab === 'in' ? L(inbox).map(m => <Link key={m.partner_id} to={'/chat/' + m.partner_id} state={{ name: m.username }} className="row" style={{ color: 'inherit', textDecoration: 'none', margin: '14px 0' }}>
+        <Av n={m.username} /><div style={{ flex: 1 }}><div className="row"><b>{m.username}</b><b>{ago(m.created_at)}</b></div><small>{m.attachment ? 'Sent an attachment' : m.body}</small></div></Link>)
+        : <><div className="cap"><button className={dir === 'to' ? 'on' : ''} onClick={() => setDir('to')}>To Me</button><button className={dir === 'from' ? 'on' : ''} onClick={() => setDir('from')}>From Me</button></div>
+          {list.map(x => <div key={x.id} className="row" style={{ margin: '14px 0', alignItems: 'flex-start' }}><Av n={x.username} />
+            <div style={{ flex: 1 }}><div className="row"><b>{x.username}</b><b>{ago(x.created_at)}</b></div><small>"{x.title}" · {x.status}</small><br />
+              {dir === 'to' && x.status === 'pending' && <><button className="pill sm" onClick={() => act(x.id, 'accept')}>Accept</button><button className="pill alt sm" onClick={() => act(x.id, 'reject')}>Reject</button></>}
+              {dir === 'to' && x.status === 'accepted' && <label className="pill sm">Send file<input type="file" hidden onChange={ev => send(x.id, ev)} /></label>}
+              {dir === 'from' && x.status === 'pending' && <button className="pill sm" onClick={() => act(x.id, 'cancel')}>Cancel Request</button>}
+              {dir === 'from' && x.status === 'sent' && <><button className="pill sm" onClick={() => api(`/requests/${x.id}/save`, { method: 'POST' }).then(() => alert('Saved to your collection'))}>Save</button>
+                <button className="pill sm" onClick={() => api(`/requests/${x.id}/rate`, { method: 'POST', body: { right: true } }).then(rf)}>Right resource</button>
+                <button className="pill alt sm" onClick={() => api(`/requests/${x.id}/rate`, { method: 'POST', body: { right: false } }).then(rf)}>Wrong resource</button></>}
+            </div></div>)}</>}
+    </div>
+  );
+}
+export function Chat({ me }) {
+  const { uid } = useParams(), { state } = useLocation(), [ms, rl] = useLoad('/messages/' + uid), [t, setT] = useState(''), [er, setEr] = useState('');
+  useEffect(() => { const i = setInterval(rl, 4000); return () => clearInterval(i); }, [uid]);
+  const send = async form => { try { await api('/messages/' + uid, { method: 'POST', ...(form ? { form } : { body: { body: t } }) }); setT(''); setEr(''); rl(); } catch (x) { setEr(x.message); } };
+  return (
+    <div><div className="row"><Back /><Av n={state?.name} /><h2 style={{ flex: 1, textAlign: 'left' }}>{state?.name || 'Chat'}</h2><button className="pill alt sm" onClick={() => api('/blocks/' + uid, { method: 'POST' }).then(() => alert('Blocked'))}>Block</button></div>
+      {L(ms).map(m => <div key={m.id} className={'msg' + (m.sender_id === me?.id ? ' me' : '')}>{m.body}{m.attachment && <><br /><a href={m.attachment} target="_blank" rel="noreferrer">📎 Attachment</a></>}<br /><small>{new Date(m.created_at).toLocaleString()}</small></div>)}
+      <Err e={er} /><input value={t} placeholder="Message" onChange={e => setT(e.target.value)} onKeyDown={e => e.key === 'Enter' && send()} />
+      <div className="row"><button className="pill sm" onClick={() => send()}>Send</button><label className="pill alt sm">📎 Attach<input type="file" hidden onChange={ev => { const f = new FormData(); f.append('file', ev.target.files[0]); send(f); }} /></label></div>
+    </div>
+  );
+}
+
+/* ---------- AI assistant ---------- */
+export function Assistant() {
+  const [h, setH] = useState([]), [t, setT] = useState(''), [busy, setBusy] = useState(false);
+  const ask = async () => {
+    const hist = h, question = t; setH([...h, { role: 'user', content: question }]); setBusy(true); setT('');
+    try { const { answer } = await api('/ai', { method: 'POST', body: { question, history: hist } }); setH(x => [...x, { role: 'assistant', content: answer }]); }
+    catch (e) { setH(x => [...x, { role: 'assistant', content: e.message }]); }
+    setBusy(false);
+  };
+  return (
+    <div><h1>🤖 Study Assistant</h1><p className="c"><small>AI answers may be inaccurate.</small></p>
+      {h.map((m, i) => <div key={i} className={'msg' + (m.role === 'user' ? ' me' : '')}>{m.content}</div>)}{busy && <p className="c">Thinking…</p>}
+      <input value={t} placeholder="Explain Tchebysheff’s theorem…" onChange={e => setT(e.target.value)} onKeyDown={e => e.key === 'Enter' && t && ask()} />
+      <div className="row"><button className="pill sm" disabled={busy || !t} onClick={ask}>Ask</button><button className="pill alt sm" onClick={() => setH([])}>Clear</button></div>
+    </div>
+  );
+}
+
+/* ---------- Settings ---------- */
+export function Settings({ setMe }) {
+  const [m, setM] = useState(null), [f, setF] = useState({}), [msg, setMsg] = useState(''), [bl, rb] = useLoad('/blocks'), [cn] = useLoad('/connections');
+  const close = () => { setM(null); setMsg(''); setF({}); };
+  const submit = (path) => api(path, { method: 'POST', body: f }).then(d => setMsg(d?.needs_code ? 'A code was sent to the new e-mail. Enter it below to confirm.' : 'Updated!')).catch(e => setMsg(e.message));
+  const theme = t => api('/me', { method: 'PATCH', body: { theme: t } }).then(u => { setMe(u); document.body.dataset.theme = t; });
+  const rows = [['pw', 'Change Password'], ['mail', 'Change Mail Address'], ['theme', 'Theme'], ['conn', 'My Connections'], ['blk', 'Blocked Accounts']];
+  return (
+    <div><h1>⚙ Settings</h1><div style={{ marginTop: 40 }}>{rows.map(([k, t]) => <button key={k} className="set" onClick={() => setM(k)}>{t}<span>➤</span></button>)}</div>
+      <button className="pill alt" style={{ width: '100%', marginTop: 30 }} onClick={logout}>Log out</button>
+      {m && <Modal onClose={close}>
+        {m === 'pw' && <><h3>Change Password</h3><input type="password" placeholder="Enter New Pass:" onChange={e => setF({ ...f, password: e.target.value })} /><input type="password" placeholder="Confirm Pass:" onChange={e => setF({ ...f, confirm: e.target.value })} /><button className="pill" onClick={() => submit('/me/password')}>Change</button></>}
+        {m === 'mail' && <><h3>Change Mail</h3><input placeholder="Enter New Mail ID:" onChange={e => setF({ ...f, email: e.target.value })} /><input placeholder="Confirm Mail ID:" onChange={e => setF({ ...f, confirm: e.target.value })} /><button className="pill" onClick={() => submit('/me/email')}>Send code</button><input placeholder="Code from the new e-mail" onChange={e => setF({ ...f, code: e.target.value })} /><button className="pill alt" onClick={() => submit('/me/email/confirm')}>Confirm</button></>}
+        {m === 'theme' && <><h3>Theme</h3><div className="row2"><button className="pill" onClick={() => theme('dark')}>Dark</button><button className="pill" onClick={() => theme('light')}>Light</button></div></>}
+        {m === 'conn' && <><h3>My Connections</h3>{L(cn).length ? L(cn).map(u => <div key={u.id} className="card row"><Av n={u.username} />{u.username}</div>) : <p className="c">No connections yet.</p>}</>}
+        {m === 'blk' && <><h3>Blocked Accounts</h3>{L(bl).length ? L(bl).map(u => <div key={u.id} className="card row">{u.username}<button className="pill sm" onClick={async () => { await api('/blocks/' + u.id, { method: 'DELETE' }); rb(); }}>Unblock</button></div>) : <p className="c">No blocked accounts.</p>}</>}
+        <Err e={msg} />
+      </Modal>}
+    </div>
+  );
+}
+
+/* ---------- Admin ---------- */
+export function Admin() {
+  const [rp, rl] = useLoad('/admin/reports'), [st] = useLoad('/admin/stats'), [c, setC] = useState('');
+  const act = (id, action) => api('/admin/reports/' + id, { method: 'POST', body: { action } }).then(rl);
+  return (
+    <div><Back /><h1>Admin</h1>{st?.users !== undefined && <p className="c">{st.users} users · {st.questions} questions · {st.requests} requests</p>}
+      <h2>Moderation queue</h2>{L(rp).map(x => <div key={x.id} className="card">{x.kind} #{x.target_id}: {x.reason}<br /><button className="pill sm" onClick={() => act(x.id, 'remove')}>Remove</button><button className="pill alt sm" onClick={() => act(x.id, 'dismiss')}>Dismiss</button></div>)}
+      <h2>Add course</h2><input value={c} placeholder="Course title" onChange={e => setC(e.target.value)} />
+      <button className="pill" onClick={() => api('/admin/courses', { method: 'POST', body: { title: c } }).then(() => setC(''))}>Add</button>
+    </div>
+  );
+}
