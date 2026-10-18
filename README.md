@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # StudyPath
 
 Student study, discussion & resource-sharing platform (CSE 3102 project, Team Batman_Never_Studies).
@@ -114,3 +115,6 @@ accept → send → save → rate → rank → notes → to-do, plus blocking, m
 * Background jobs (to-do "resets within 1 h" reminder, orphan-file cleanup) run inside the API process; disable with `ENABLE_JOBS=0`.
 * Seed playlist URLs are YouTube search links – replace them with real playlist URLs through the admin endpoints.
 * Do not commit `backend/.env`.
+=======
+# StudyPath
+>>>>>>> d49f93ace9bce3047857d980090dcc5e0439eb07
