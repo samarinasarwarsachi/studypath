@@ -5,8 +5,19 @@ import { HttpError } from '../../src/middleware/errors.js';
  *  database, so the production trigger (public.handle_new_auth_user) is exercised by the tests. */
 export function makeFakes(pool) {
   const passwords = new Map(), tokens = new Map(), pendingEmail = new Map();
+  const signupOtps = new Map(), recoveryOtps = new Map();
+  const otpRequests = [], otpVerifications = [];
   const q = (t, p) => pool.query(t, p);
   const issue = userId => { const t = `tok_${crypto.randomUUID()}`; tokens.set(t, userId); return t; };
+  const recordOtp = (map, email, type) => {
+    const otp = { code: type === 'signup' ? '123456' : '654321', expiresAt: Date.now() + 10 * 60 * 1000 };
+    map.set(email, otp);
+    otpRequests.push({ email, type, code: otp.code });
+  };
+  const validOtp = (map, email, code) => {
+    const otp = map.get(email);
+    return otp?.code === code && otp.expiresAt > Date.now();
+  };
 
   const auth = {
     CODE: '123456',
@@ -14,24 +25,44 @@ export function makeFakes(pool) {
       if ((await q('select 1 from auth.users where email=$1', [email])).rowCount) return { userId: null, existing: true };
       const { rows: [u] } = await q('insert into auth.users(email, raw_user_meta_data) values ($1,$2) returning id', [email, JSON.stringify({ username })]);
       passwords.set(email, password);
+      recordOtp(signupOtps, email, 'signup');
       return { userId: u.id, existing: false };
     },
     async verifySignup({ email, code }) {
-      if (code !== this.CODE) throw new HttpError(400, 'Invalid or expired code');
+      otpVerifications.push({ email, type: 'signup' });
+      if (!validOtp(signupOtps, email, code)) throw new HttpError(400, 'Invalid or expired code');
       await q('update auth.users set email_confirmed_at = now() where email=$1', [email]);
     },
-    async resend() {},
+    async resend({ email }) {
+      const { rowCount } = await q('select 1 from auth.users where email=$1', [email]);
+      if (rowCount) recordOtp(signupOtps, email, 'signup');
+    },
     async login({ email, password }) {
       const { rows: [u] } = await q('select id, email_confirmed_at from auth.users where email=$1', [email]);
       if (!u || passwords.get(email) !== password) throw new HttpError(401, 'Invalid credentials');
       if (!u.email_confirmed_at) throw new HttpError(403, 'Please verify your e-mail first');
       return { token: issue(u.id), refresh_token: `ref_${u.id}`, expires_at: 0, userId: u.id };
     },
-    async refresh({ refreshToken }) { const id = refreshToken.replace('ref_', ''); return { token: issue(id), refresh_token: refreshToken, expires_at: 0 }; },
+    async refresh({ refreshToken }) {
+      const id = refreshToken.startsWith('ref_') ? refreshToken.slice(4) : '';
+      if (!id || !(await q('select 1 from auth.users where id=$1', [id])).rowCount) throw new HttpError(401, 'Session expired, please sign in again');
+      return { token: issue(id), refresh_token: refreshToken, expires_at: 0 };
+    },
     async logout({ token }) { tokens.delete(token); },
     async verifyToken(token) { const id = tokens.get(token); return id ? { id } : null; },
-    async forgotPassword() {},
-    async resetPassword({ email, code, password }) { if (code !== this.CODE) throw new HttpError(400, 'Invalid or expired code'); passwords.set(email, password); },
+    async forgotPassword({ email }) {
+      const { rowCount } = await q('select 1 from auth.users where email=$1', [email]);
+      if (rowCount) recordOtp(recoveryOtps, email, 'recovery');
+    },
+    async resetPassword({ email, code, password }) {
+      otpVerifications.push({ email, type: 'recovery' });
+      if (!validOtp(recoveryOtps, email, code)) throw new HttpError(400, 'Invalid or expired code');
+      passwords.set(email, password);
+    },
+    expireOtp({ email, type = 'signup' }) {
+      const otp = (type === 'recovery' ? recoveryOtps : signupOtps).get(email);
+      if (otp) otp.expiresAt = Date.now() - 1;
+    },
     async setPassword({ userId, password }) { const { rows: [u] } = await q('select email from auth.users where id=$1', [userId]); passwords.set(u.email, password); },
     async requestEmailChange({ token, email }) { pendingEmail.set(email, tokens.get(token)); },
     async confirmEmailChange({ email, code }) {
@@ -52,5 +83,5 @@ export function makeFakes(pool) {
     async signedUrls(keys) { return new Map(keys.filter(k => objects.has(k)).map(k => [k, `https://storage.test/${k}?token=x`])); },
     async remove(keys) { keys.forEach(k => objects.delete(k)); },
   };
-  return { auth, storage };
+  return { auth, storage, otpRequests, otpVerifications };
 }

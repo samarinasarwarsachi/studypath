@@ -11,6 +11,7 @@ import toolkitRoutes from './toolkit.js';
 import adminRoutes from './admin.js';
 import { ping } from '../db.js';
 import { wrap } from '../middleware/errors.js';
+import publicRoutes from './public.js';
 
 export default function buildRouter(deps) {
   const { requireAuth, requireAdmin } = makeAuthMiddleware(deps.auth);
@@ -19,6 +20,7 @@ export default function buildRouter(deps) {
   api.get('/health', (_req, res) => res.json({ ok: true }));
   api.get('/health/db', wrap(async (_req, res) => { await ping(); res.json({ ok: true }); }));
 
+  api.use(publicRoutes({ rows: deps.publicRows })); // public landing data
   api.use(authRoutes(deps));              // public: register, verify, login, refresh, forgot, reset
 
   api.use(requireAuth);                   // everything below needs a valid Supabase session

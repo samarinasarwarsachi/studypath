@@ -41,10 +41,16 @@ async function signUp(name, { admin = false } = {}) {
   const email = `${name}@test.dev`;
   let r = await call('POST', '/auth/register', { body: { username: name, email, password: 'passw0rdX' } });
   assert.equal(r.status, 201, JSON.stringify(r.data));
+  const beforeVerify = await pool.query('select is_verified from users where email=$1', [email]);
+  assert.equal(beforeVerify.rows[0].is_verified, false);
+  assert.ok(fakes.otpRequests.some(otp => otp.email === email && otp.type === 'signup' && /^\d{6}$/.test(otp.code)));
   r = await call('POST', '/auth/login', { body: { email, password: 'passw0rdX' } });
   assert.equal(r.status, 403, 'login before verification must be refused');
+  assert.equal(r.data.error, 'Please verify your e-mail first');
   r = await call('POST', '/auth/verify', { body: { email, code: '123456' } });
   assert.equal(r.status, 200);
+  const afterVerify = await pool.query('select is_verified from users where email=$1', [email]);
+  assert.equal(afterVerify.rows[0].is_verified, true);
   r = await call('POST', '/auth/login', { body: { email, password: 'passw0rdX' } });
   assert.equal(r.status, 200);
   if (admin) await pool.query(`update users set role='admin' where email=$1`, [email]);
@@ -83,6 +89,48 @@ test('health, auth guard and error shape', { skip }, async () => {
   assert.equal(badJson.status, 400); assert.equal((await badJson.json()).error, 'Invalid JSON body', 'parser internals are not echoed');
 });
 
+test('public landing returns cached static goals and at most six public course fields without a token', { skip }, async () => {
+  const res = await fetch(base + '/api/public/landing');
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('cache-control') || '', /public, max-age=60/);
+  const data = await res.json();
+  assert.equal(data.tagline, 'If it can make Batman study, it can get you through finals. Are you ready to master every topic ?');
+  assert.deepEqual(data.goals.map(goal => goal.icon), ['clock', 'phone', 'target', 'chart', 'trophy']);
+  assert.ok(data.popularCourses.length <= 6);
+  for (const course of data.popularCourses) {
+    assert.deepEqual(Object.keys(course).sort(), ['id', 'slug', 'title']);
+  }
+});
+
+test('public landing returns an empty course list when there are no active courses', { skip }, async () => {
+  const { rows: active } = await pool.query('select id from courses where is_active');
+  try {
+    await pool.query('update courses set is_active = false where is_active');
+    const res = await fetch(base + '/api/public/landing');
+    assert.equal(res.status, 200);
+    assert.deepEqual((await res.json()).popularCourses, []);
+  } finally {
+    if (active.length) {
+      await pool.query('update courses set is_active = true where id = any($1::bigint[])', [active.map(course => course.id)]);
+    }
+  }
+});
+
+test('public landing returns a clean 503 when its database query fails', { skip }, async () => {
+  const { createApp } = await import('../src/app.js');
+  const failingServer = createApp({ ...fakes, publicRows: async () => { throw new Error('database secret'); } }).listen(0);
+  await new Promise(resolve => failingServer.once('listening', resolve));
+  try {
+    const res = await fetch(`http://127.0.0.1:${failingServer.address().port}/api/public/landing`);
+    assert.equal(res.status, 503);
+    const body = await res.json();
+    assert.deepEqual(Object.keys(body), ['error']);
+    assert.doesNotMatch(body.error, /database secret|select|stack/i);
+  } finally {
+    await new Promise((resolve, reject) => failingServer.close(err => err ? reject(err) : resolve()));
+  }
+});
+
 test('registration -> e-mail code -> login; chosen username replaces the trigger suffix', { skip }, async () => {
   U.alice = await signUp('alice_1'); U.bob = await signUp('bob_2'); U.root = await signUp('root_admin', { admin: true });
   assert.equal(U.alice.me.username, 'alice_1');
@@ -92,10 +140,60 @@ test('registration -> e-mail code -> login; chosen username replaces the trigger
   assert.equal((await call('POST', '/auth/register', { body: { username: 'ok_name', email: 'bad', password: 'passw0rdX' } })).status, 400);
   assert.equal((await call('POST', '/auth/register', { body: { username: 'ok_name', email: 'ok@test.dev', password: 'short' } })).status, 400);
   // already-registered e-mail: same neutral answer, no account details leaked
-  assert.equal((await call('POST', '/auth/register', { body: { username: 'other_1', email: U.alice.email, password: 'passw0rdX' } })).status, 201);
-  assert.equal((await call('POST', '/auth/login', { body: { email: U.alice.email, password: 'wrong-pass1' } })).status, 401);
+  const existingEmail = await call('POST', '/auth/register', { body: { username: 'other_1', email: U.alice.email, password: 'passw0rdX' } });
+  const newEmail = await call('POST', '/auth/register', { body: { username: 'other_2', email: 'new-address@test.dev', password: 'passw0rdX' } });
+  assert.equal(existingEmail.status, 201);
+  assert.deepEqual(existingEmail.data, newEmail.data);
+  assert.equal((await call('POST', '/auth/verify', { body: { email: U.alice.email, code: '000000' } })).status, 400);
+  const expiredEmail = 'expired_otp@test.dev';
+  assert.equal((await call('POST', '/auth/register', { body: { username: 'expired_otp', email: expiredEmail, password: 'passw0rdX' } })).status, 201);
+  fakes.auth.expireOtp({ email: expiredEmail });
+  assert.equal((await call('POST', '/auth/verify', { body: { email: expiredEmail, code: '123456' } })).status, 400);
+  const knownResend = await call('POST', '/auth/resend', { body: { email: U.alice.email } });
+  const unknownResend = await call('POST', '/auth/resend', { body: { email: 'unknown-resend@test.dev' } });
+  assert.equal(knownResend.status, 200);
+  assert.deepEqual(knownResend, unknownResend);
+  const wrongPassword = await call('POST', '/auth/login', { body: { email: U.alice.email, password: 'wrong-pass1' } });
+  const unknownEmail = await call('POST', '/auth/login', { body: { email: 'unknown@test.dev', password: 'wrong-pass1' } });
+  assert.equal(wrongPassword.status, 401);
+  assert.deepEqual(wrongPassword.data, unknownEmail.data);
+  await pool.query("update users set status = 'suspended' where id = $1", [U.alice.id]);
+  try {
+    const suspended = await call('POST', '/auth/login', { body: { email: U.alice.email, password: 'passw0rdX' } });
+    assert.equal(suspended.status, 403);
+  } finally {
+    await pool.query("update users set status = 'active' where id = $1", [U.alice.id]);
+  }
+  const { rows: [sanction] } = await pool.query(
+    `insert into user_sanctions(user_id, admin_id, type, ends_at)
+     values ($1, $2, 'suspend', now() + interval '1 hour') returning id`,
+    [U.alice.id, U.root.id],
+  );
+  try {
+    assert.equal((await call('POST', '/auth/login', { body: { email: U.alice.email, password: 'passw0rdX' } })).status, 403);
+  } finally {
+    await pool.query('delete from user_sanctions where id=$1', [sanction.id]);
+  }
   const rf = await call('POST', '/auth/refresh', { body: { refresh_token: U.alice.refresh } });
   assert.equal(rf.status, 200); assert.ok(rf.data.token);
+  const failedRefresh = await call('POST', '/auth/refresh', { body: { refresh_token: 'not-a-real-refresh-token' } });
+  assert.equal(failedRefresh.status, 401);
+  assert.deepEqual(failedRefresh.data, { error: 'Session expired, please sign in again' });
+
+  const knownForgot = await call('POST', '/auth/forgot', { body: { email: U.alice.email } });
+  const unknownForgot = await call('POST', '/auth/forgot', { body: { email: 'unknown-forgot@test.dev' } });
+  assert.equal(knownForgot.status, 200);
+  assert.deepEqual(knownForgot, unknownForgot);
+  assert.ok(fakes.otpRequests.some(otp => otp.email === U.alice.email && otp.type === 'recovery' && /^\d{6}$/.test(otp.code)));
+  const signupCodeOnRecovery = await call('POST', '/auth/reset', {
+    body: { email: U.alice.email, code: '123456', password: 'newpass123' },
+  });
+  assert.equal(signupCodeOnRecovery.status, 400, 'a signup OTP must not be accepted as a recovery OTP');
+  assert.equal((await call('POST', '/auth/forgot', { body: { email: U.alice.email } })).status, 200);
+  assert.equal((await call('POST', '/auth/reset', {
+    body: { email: U.alice.email, code: '654321', password: 'newpass123' },
+  })).status, 200);
+  assert.equal(fakes.otpVerifications.at(-1).type, 'recovery');
 });
 
 test('profile: edit, 60-word bio limit, theme, sharing', { skip }, async () => {

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { scoreRequest } from '../src/services/membership.js';
 import { inspectUpload } from '../src/services/files.js';
 import * as v from '../src/middleware/validate.js';
+import { byIpAndEmail } from '../src/middleware/limits.js';
 
 const M = { rightPoints: 10, wrongPoints: -10, fastBonus: 5, fastSeconds: 3600, slowBonus: 2, slowSeconds: 86400 };
 
@@ -38,4 +39,8 @@ test('validators', () => {
   assert.equal(v.wordCount('  one two  three '), 3);
   assert.equal(v.slugify('Probability & Statistics'), 'probability-statistics');
   assert.throws(() => v.code('12ab56'));
+});
+
+test('email rate-limit key normalizes casing and surrounding whitespace', () => {
+  assert.equal(byIpAndEmail({ ip: '127.0.0.1', body: { email: '  Student@Example.com ' } }), '127.0.0.1|student@example.com');
 });

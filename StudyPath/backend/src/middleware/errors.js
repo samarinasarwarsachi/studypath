@@ -46,8 +46,7 @@ export function errorHandler(err, req, res, _next) {
   }
   status = status || 500;
   if (status >= 500) {
-    console.error(`[error] ${req.method} ${req.originalUrl}`, err);
-    if (!config.isProd && !message) message = err.message;
+    console.error(`[error] request failed (${err.name || 'Error'}${err.code ? `; code=${err.code}` : ''})`);
   }
   res.status(status).json({ error: message || (status >= 500 ? 'Server error' : 'Request failed'), ...(err.code && err.expose ? { code: err.code } : {}) });
 }

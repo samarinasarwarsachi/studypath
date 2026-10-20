@@ -23,7 +23,8 @@ export default function authRoutes({ auth }) {
       try {
         await query('update users set username = $2 where id = $1', [userId, name]);
       } catch (err) {
-        if (err.code === '23505') { await auth.deleteUser(userId); bad('Username already taken', 409); }
+        await auth.deleteUser(userId);
+        if (err.code === '23505') bad('Username already taken', 409);
         throw err;
       }
     }
@@ -45,8 +46,16 @@ export default function authRoutes({ auth }) {
     const mail = v.email(req.body.email);
     if (typeof req.body.password !== 'string' || !req.body.password) bad('Invalid credentials', 401);
     const s = await auth.login({ email: mail, password: req.body.password });
-    const u = await one(`select status from users where id = $1`, [s.userId]);
-    if (u?.status === 'suspended') bad('Your account is suspended', 403);
+    const u = await one(
+      `select status = 'suspended' or exists (
+         select 1 from user_sanctions
+          where user_id = $1 and type = 'suspend'
+            and starts_at <= now() and (ends_at is null or ends_at > now())
+       ) as suspended
+       from users where id = $1`,
+      [s.userId],
+    );
+    if (u?.suspended) bad('Your account is suspended', 403);
     res.json({ token: s.token, refresh_token: s.refresh_token, expires_at: s.expires_at });
   }));
 
