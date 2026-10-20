@@ -1,2 +1,1 @@
-{"name":"studypath-ui","private":true,"type":"module","scripts":{"dev":"vite","build":"vite build"},
-"dependencies":{"react":"^18.3.1","react-dom":"^18.3.1","react-router-dom":"^6.26.0"},"devDependencies":{"@vitejs/plugin-react":"^4.3.1","vite":"^5.4.0"}}
+{"name":"studypath-ui","private":true,"type":"module","scripts":{"dev":"vite","build":"vite build"},"dependencies":{"@supabase/supabase-js":"^2.118.0","react":"^18.3.1","react-dom":"^18.3.1","react-router-dom":"^6.26.0"},"devDependencies":{"@vitejs/plugin-react":"^4.3.1","vite":"^5.4.0"}}

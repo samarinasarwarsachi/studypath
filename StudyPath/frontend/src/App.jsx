@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Routes, Route, NavLink, Navigate } from 'react-router-dom';
 import { api } from './api';
+import { getSupabaseClient, isSupabaseConfigured } from './authClient';
 import * as P from './Pages.jsx';
 
 const LINKS = [
@@ -11,6 +12,44 @@ const LINKS = [
 
 export default function App() {
   const [me, setMe] = useState(null), [authed, setAuthed] = useState(!!localStorage.token), [unread, setUnread] = useState(0);
+  const [authReady, setAuthReady] = useState(!!localStorage.token), [authError, setAuthError] = useState('');
+
+  useEffect(() => {
+    if (authReady) return;
+    let active = true;
+    const restoreOAuthSession = async () => {
+      try {
+        if (!isSupabaseConfigured) return;
+        const { data, error } = await getSupabaseClient().auth.getSession();
+        if (error) throw error;
+        if (!data.session) return;
+
+        localStorage.token = data.session.access_token;
+        localStorage.refresh = data.session.refresh_token;
+        const profile = await api('/me');
+        if (!active) return;
+        setMe(profile);
+        setAuthed(true);
+      } catch (error) {
+        localStorage.removeItem('token');
+        localStorage.removeItem('refresh');
+        if (isSupabaseConfigured) {
+          try {
+            const { error: signOutError } = await getSupabaseClient().auth.signOut({ scope: 'local' });
+            if (signOutError) console.error('[auth] Could not clear failed Google session', signOutError);
+          } catch (signOutError) {
+            console.error('[auth] Could not clear failed Google session', signOutError);
+          }
+        }
+        if (active) setAuthError(error.message || 'Could not complete Google sign-in.');
+      } finally {
+        if (active) setAuthReady(true);
+      }
+    };
+    restoreOAuthSession();
+    return () => { active = false; };
+  }, []);
+
   useEffect(() => {
     if (!authed) return;
     api('/me').then(u => { setMe(u); document.body.dataset.theme = u.theme; }).catch(() => {});
@@ -18,7 +57,8 @@ export default function App() {
     poll(); const i = setInterval(poll, 15000); return () => clearInterval(i);
   }, [authed]);
 
-  if (!authed) return <div className="authpage"><div className="authin"><P.Auth onLogin={() => setAuthed(true)} /></div></div>;
+  if (!authReady) return <div className="authpage"><div className="authin"><p className="c">Finishing sign-in…</p></div></div>;
+  if (!authed) return <div className="authpage"><div className="authin"><P.Auth authError={authError} onLogin={() => setAuthed(true)} /></div></div>;
 
   const R = (path, el) => <Route path={path} element={el} />;
   const links = me?.role === 'admin' ? [...LINKS, ['/admin', '🛡️', 'Admin']] : LINKS;

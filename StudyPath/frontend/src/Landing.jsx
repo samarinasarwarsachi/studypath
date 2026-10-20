@@ -40,9 +40,11 @@ export function Reveal({ as: Tag = 'div', className = '', children, ...rest }) {
    Guest landing page. `lamp` is the lamp illustration (passed in from
    Pages.jsx so it lives in one place).
 ------------------------------------------------------------------ */
-export default function Landing({ onLogin, lamp }) {
+export default function Landing({ onLogin, lamp, authError }) {
   const [modal, setModal] = useState(null); // null | 'in' | 'up' | 'verify'
   const openSignIn = () => setModal('in'); // goals and courses ask guests to sign in
+
+  useEffect(() => { if (authError) setModal('in'); }, [authError]);
 
   return (
     <div className="landing">
@@ -78,7 +80,7 @@ export default function Landing({ onLogin, lamp }) {
         </Reveal>
       </section>
 
-      <AuthModal mode={modal} setMode={setModal} onLogin={onLogin} />
+      <AuthModal mode={modal} setMode={setModal} onLogin={onLogin} authError={authError} />
     </div>
   );
 }

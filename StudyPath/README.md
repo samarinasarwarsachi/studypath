@@ -23,7 +23,8 @@ StudyPath/
   `users` + `user_profiles` rows when someone signs up.
 * **The database is only reachable through the API.** RLS is enabled on every table with no policies, so the browser
   (anon key) cannot read anything directly. The API connects with the `postgres` role, which bypasses RLS.
-* The two Supabase keys and the DB password live **only** in `backend/.env`. Never put them in the frontend.
+* Keep the Supabase service-role key and DB password **only** in `backend/.env`. The frontend uses the public anon key
+  for Google OAuth; never put the service-role key in frontend variables.
 
 ## 2. One-time Supabase setup (10 minutes)
 
@@ -33,8 +34,11 @@ StudyPath/
    (do the same for "Reset password" and "Change email address"). The UI asks for the 6-digit code, not a link.
 4. **Authentication → Providers → Email:** keep *Confirm email* **on**. Turn **Secure email change off**
    (otherwise Supabase wants a code from both the old *and* the new address).
-5. **Project Settings → API:** copy the Project URL, the `anon` key and the `service_role` key.
-6. **Connect → Session pooler:** copy the connection string (user `postgres.<ref>`, port 5432). Use the *pooler*, not
+5. **Authentication → Providers → Google:** enable Google and add your Google OAuth client ID and secret. In Google Cloud,
+   add the Supabase callback URL shown on this provider page as an authorized redirect URI. In Supabase URL
+   Configuration, allow your frontend URL (for local development, `http://localhost:5173/`; add your production URL too).
+6. **Project Settings → API:** copy the Project URL, the `anon` key and the `service_role` key.
+7. **Connect → Session pooler:** copy the connection string (user `postgres.<ref>`, port 5432). Use the *pooler*, not
    "Direct connection": the direct host is IPv6-only and fails on many home/campus networks. Special characters in the
    password must be URL-encoded (`@` → `%40`).
 
@@ -48,6 +52,7 @@ npm run db:check            # ✓ / ✗ checklist: DB reachable, schema installe
 npm start                   # API on :4000 – fails fast with a clear message if anything is wrong
 
 cd ../frontend
+cp .env.example .env      # fill VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY for Google sign-in
 npm install && npm run dev  # UI on :5173
 ```
 

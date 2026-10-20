@@ -1,0 +1,17 @@
+import { createClient } from '@supabase/supabase-js';
+
+const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
+const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+let client;
+
+export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
+
+export const getSupabaseClient = () => {
+  if (!isSupabaseConfigured) {
+    throw new Error('Google sign-in is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.');
+  }
+  client ??= createClient(supabaseUrl, supabaseAnonKey, {
+    auth: { autoRefreshToken: false, detectSessionInUrl: true, persistSession: true },
+  });
+  return client;
+};
