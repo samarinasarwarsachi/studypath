@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useParams, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import { api, useLoad, logout } from './api';
+import { GOALS } from './content.js';
+import Landing from './Landing.jsx';
 
 const L = x => Array.isArray(x) ? x : [];
 const ago = d => { const m = Math.round((Date.now() - new Date(d)) / 6e4); return m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + 'h ago' : Math.round(m / 1440) + 'd ago'; };
@@ -10,8 +12,14 @@ const Modal = ({ onClose, children }) => <div className="modal"><div className="
 const Search = ({ v, set, ph, onEnter }) => <div className="search"><input value={v} placeholder={ph} onChange={e => set(e.target.value)} onKeyDown={e => e.key === 'Enter' && onEnter && onEnter()} /><span>🔍</span></div>;
 const Tiles = ({ list, to }) => <div className="grid">{L(list).map(c => <Link key={c.id || c.title} className="tile" to={to(c)}>{c.title}</Link>)}</div>;
 const Av = ({ n }) => <div className="av">{(n || '?').slice(0, 2).replace(/^./, c => c.toUpperCase())}</div>;
-const Goals = () => <div className="goals">{[['⏰', 1], ['📱', 2], ['🎯', 3], ['📈', 4], ['🏆', 5]].map(([i, n]) => <div key={n}><span>{i}</span><b>Goal<br />{n}</b></div>)}</div>;
-const Lamp = () => (
+// Goals strip (logged-in Home). Data comes from content.js
+const Goals = () => <div className="goals">{GOALS.map(g => <div key={g.id} className="goal"><span>{g.icon}</span><b>{g.label}</b></div>)}</div>;
+
+// Your own picture: save it as src/assets/lamp.png (or .webp / .jpg / .svg) and it replaces
+// the drawing below automatically. Delete the file to go back to the drawing.
+const lampFiles = import.meta.glob('./assets/lamp.{png,webp,jpg,jpeg,svg}', { eager: true, import: 'default' });
+const lampSrc = Object.values(lampFiles)[0];
+const Lamp = () => lampSrc ? <img className="lamp-img" src={lampSrc} alt="" /> : (
   <svg width="120" height="120" viewBox="0 0 120 120">
     <path d="M70 6c-22 0-36 14-36 30h72c0-16-14-30-36-30z" fill="#1d2a22" /><ellipse cx="70" cy="36" rx="30" ry="6" fill="#f2b64c" />
     <path d="M104 34V16c0-8-6-12-16-12" stroke="#1d2a22" strokeWidth="5" fill="none" /><path d="M104 34v70" stroke="#1d2a22" strokeWidth="5" />
@@ -19,6 +27,7 @@ const Lamp = () => (
     <path d="M42 100c0-18 6-26 12-26s12 8 12 26z" fill="#111" /><rect x="30" y="82" width="16" height="10" rx="2" fill="#e8b84a" />
   </svg>
 );
+
 const paperStyle = (p, c) => ({
   backgroundColor: c === 'peach' ? '#fdd8a8' : c === 'blue' ? '#8fd3f6' : '#fff',
   backgroundImage: p === 'plain' ? 'none' : p === 'grid' ? 'linear-gradient(#bfe0e0 1px,transparent 1px),linear-gradient(90deg,#bfe0e0 1px,transparent 1px)' : 'linear-gradient(#e6b8c0 1px,transparent 1px),linear-gradient(90deg,#e6b8c0 1px,transparent 1px)',
@@ -27,37 +36,8 @@ const paperStyle = (p, c) => ({
 const COV = ['linear-gradient(#0e3b5c,#1b6a8f)', 'linear-gradient(#ff6b4a,#4b3f8f)', 'linear-gradient(#2e5a2e,#9c3b1b)', 'linear-gradient(#e8d8a8,#5a9a6a)', 'linear-gradient(#222,#a33)', '#7a5c8f'];
 
 /* ---------- Landing / auth ---------- */
-export function Auth({ onLogin }) {
-  const [mode, setMode] = useState('in'), [f, setF] = useState({}), [er, setEr] = useState(''), [info, setInfo] = useState('');
-  const set = k => ev => setF({ ...f, [k]: ev.target.value });
-  const go = async () => {
-    setEr('');
-    try {
-      if (mode === 'in') { const { token, refresh_token } = await api('/auth/login', { method: 'POST', body: f }); localStorage.token = token; localStorage.refresh = refresh_token || ''; onLogin(); }
-      else if (mode === 'up') { await api('/auth/register', { method: 'POST', body: f }); setMode('verify'); setInfo('Enter the 6-digit code sent to your e-mail.'); }
-      else { await api('/auth/verify', { method: 'POST', body: f }); setMode('in'); setInfo('Verified! Please sign in.'); }
-    } catch (x) { setEr(x.message); }
-  };
-  return (
-    <div>
-      <div className="hd"><h1 className="big">STUDY<br />PATH</h1><Lamp /></div>
-      <p>If it can make Batman study, it can get you through finals. Are you ready to master every topic ?</p>
-      <div className="row2">
-        <button className={'pill' + (mode === 'in' ? '' : ' alt')} onClick={() => setMode('in')}>Sign In</button>
-        <button className={'pill' + (mode === 'up' ? '' : ' alt')} onClick={() => setMode('up')}>Sign Up</button>
-      </div>
-      {mode === 'up' && <input placeholder="Username" onChange={set('username')} />}
-      <input placeholder="E-mail" onChange={set('email')} />
-      {mode === 'verify' ? <input placeholder="6-digit code" onChange={set('code')} /> : <input type="password" placeholder="Password" onChange={set('password')} />}
-      <Err e={er} />{info && <p className="c">{info}</p>}
-      <button className="pill" style={{ width: '100%' }} onClick={go}>{mode === 'verify' ? 'Verify' : mode === 'in' ? 'Sign In' : 'Sign Up'}</button>
-      {mode !== 'verify' && <p className="c"><a href="#" onClick={e => { e.preventDefault(); setMode('verify'); }}>Have a verification code?</a></p>}
-      {mode === 'verify' && <button className="pill alt" style={{ width: '100%', marginTop: 8 }} onClick={() => api('/auth/resend', { method: 'POST', body: f }).then(() => setInfo('New code sent.'))}>Resend code</button>}
-      <Goals /><h2>Popular Courses</h2>
-      <div className="grid">{[1, 2, 3, 4, 5, 6].map(n => <div key={n} className="tile">Course {n}</div>)}</div>
-    </div>
-  );
-}
+// The page lives in Landing.jsx, the sign in/up popup in AuthModal.jsx.
+export const Auth = props => <Landing {...props} lamp={<Lamp />} />;
 
 /* ---------- Home ---------- */
 export function Home({ me }) {
