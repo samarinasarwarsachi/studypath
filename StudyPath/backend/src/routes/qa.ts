@@ -5,8 +5,9 @@ import { upload, saveUpload, discardFile } from '../services/files.js';
 import { notify } from '../services/notify.js';
 import { limit, byUser } from '../middleware/limits.js';
 import * as v from '../middleware/validate.js';
+import type { AppDependencies } from '../types/app.js';
 
-export default function qaRoutes({ storage }) {
+export default function qaRoutes({ storage }: Pick<AppDependencies, 'storage'>) {
   const r = Router();
 
   // Search earlier questions in a playlist, or across playlists with ?all=1&q=... FR-16, UC-04.

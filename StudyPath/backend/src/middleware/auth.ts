@@ -1,5 +1,7 @@
 import { HttpError } from './errors.js';
 import { one } from '../db.js';
+import type { AuthenticatedUser } from '../types/express.js';
+import type { RequestHandler } from 'express';
 
 /**
  * Authentication = Supabase Auth issues the JWT; we verify it with Supabase (auth.getUser) and then load the
@@ -32,14 +34,14 @@ const LOAD_USER = `
     from users u join user_profiles p on p.user_id = u.id
    where u.id = $1`;
 
-export function makeAuthMiddleware(authService) {
+export function makeAuthMiddleware(authService: typeof import('../services/auth.js').authService) {
   const requireAuth = async (req, res, next) => {
     try {
       const header = req.headers.authorization || '';
       const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
       if (!token) throw new HttpError(401, 'Unauthorized');
 
-      let user = fromCache(token);
+      let user: AuthenticatedUser | null = fromCache(token);
       if (!user) {
         const identity = await authService.verifyToken(token); // { id } or null
         if (!identity) throw new HttpError(401, 'Unauthorized');
@@ -56,7 +58,7 @@ export function makeAuthMiddleware(authService) {
     }
   };
 
-  const requireAdmin = (req, _res, next) =>
+  const requireAdmin: RequestHandler = (req, _res, next) =>
     req.user?.role === 'admin' ? next() : next(new HttpError(403, 'Forbidden'));
 
   return { requireAuth, requireAdmin };

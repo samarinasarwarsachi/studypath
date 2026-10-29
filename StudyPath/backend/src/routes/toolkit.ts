@@ -4,12 +4,13 @@ import { wrap, bad, notFound } from '../middleware/errors.js';
 import { upload, saveUpload, discardFile } from '../services/files.js';
 import { colorToHex } from './me.js';
 import * as v from '../middleware/validate.js';
+import type { AppDependencies } from '../types/app.js';
 
 const COLOR_NAME = `case upper(n.paper_color) when '#FFFFFF' then 'white' when '#FDD8A8' then 'peach' when '#8FD3F6' then 'blue' else n.paper_color end`;
 const collectionName = raw => v.str(raw, { name: 'Collection', min: 1, max: 30 }).replace(/\s+/g, ' ');
 
 /** Notifications (FR-40..42), notes (FR-44..46) and the daily to-do list (FR-47). */
-export default function toolkitRoutes({ storage }) {
+export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storage'>) {
   const r = Router();
 
   // ---------- Notifications

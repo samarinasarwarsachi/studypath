@@ -4,9 +4,10 @@ import helmet from 'helmet';
 import { config } from './config.js';
 import buildRouter from './routes/index.js';
 import { errorHandler, notFoundHandler } from './middleware/errors.js';
+import type { AppDependencies } from './types/app.js';
 
 /** Builds the Express app. `deps` = { auth, storage } so tests can inject fakes. */
-export function createApp(deps) {
+export function createApp(deps: AppDependencies) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', config.trustProxy);

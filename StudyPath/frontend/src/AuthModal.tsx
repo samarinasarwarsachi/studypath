@@ -2,7 +2,15 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from './api';
 import { getSupabaseClient } from './authClient';
-import { TEXT } from './content.js';
+import { TEXT } from './content.ts';
+
+type AuthMode = 'in' | 'up' | 'verify' | null;
+type AuthModalProps = {
+  mode: AuthMode;
+  setMode: (mode: AuthMode) => void;
+  onLogin: () => void;
+  authError: string;
+};
 
 /**
  * Sign In / Sign Up popup.
@@ -11,15 +19,15 @@ import { TEXT } from './content.js';
  *   onLogin: called after a successful login
  * Same API calls as before: /auth/login, /auth/register, /auth/verify, /auth/resend.
  */
-export default function AuthModal({ mode, setMode, onLogin, authError }) {
-  const [f, setF] = useState({}), [er, setEr] = useState(''), [info, setInfo] = useState(''), [busy, setBusy] = useState(false);
-  const firstField = useRef(null);
+export default function AuthModal({ mode, setMode, onLogin, authError }: AuthModalProps) {
+  const [f, setF] = useState<Record<string, string>>({}), [er, setEr] = useState(''), [info, setInfo] = useState(''), [busy, setBusy] = useState(false);
+  const firstField = useRef<HTMLInputElement | null>(null);
   const isOpen = !!mode;
 
   // Esc closes, page behind does not scroll while the popup is open
   useEffect(() => {
     if (!isOpen) return;
-    const onKey = e => e.key === 'Escape' && setMode(null);
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setMode(null);
     document.addEventListener('keydown', onKey);
     const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
@@ -31,8 +39,8 @@ export default function AuthModal({ mode, setMode, onLogin, authError }) {
 
   if (!isOpen) return null;
 
-  const set = k => e => setF({ ...f, [k]: e.target.value });
-  const switchTo = m => { setInfo(''); setMode(m); };
+  const set = (k: string) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value });
+  const switchTo = (m: AuthMode) => { setInfo(''); setMode(m); };
 
   const signInWithGoogle = async () => {
     setEr(''); setBusy(true);
@@ -48,7 +56,7 @@ export default function AuthModal({ mode, setMode, onLogin, authError }) {
     }
   };
 
-  const submit = async e => {
+  const submit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setEr(''); setBusy(true);
     try {
@@ -72,7 +80,7 @@ export default function AuthModal({ mode, setMode, onLogin, authError }) {
   const submitLabel = mode === 'verify' ? 'Verify' : mode === 'in' ? TEXT.signIn : TEXT.signUp;
 
   return createPortal(
-    <div className="am" onMouseDown={e => e.target === e.currentTarget && setMode(null)}>
+    <div className="am" onMouseDown={(e: React.MouseEvent<HTMLDivElement>) => e.target === e.currentTarget && setMode(null)}>
       <div className="am__panel" role="dialog" aria-modal="true" aria-label={submitLabel}>
         <div className="am__top">
           {mode === 'verify' ? (

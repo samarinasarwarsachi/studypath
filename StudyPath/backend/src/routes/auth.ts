@@ -3,9 +3,10 @@ import { one, query } from '../db.js';
 import { wrap, bad } from '../middleware/errors.js';
 import { limit, byIpAndEmail } from '../middleware/limits.js';
 import * as v from '../middleware/validate.js';
+import type { AppDependencies } from '../types/app.js';
 
 /** Public auth endpoints. Supabase Auth owns passwords, e-mail codes, sessions and resets. */
-export default function authRoutes({ auth }) {
+export default function authRoutes({ auth }: Pick<AppDependencies, 'auth'>) {
   const r = Router();
 
   // UC-01 step 1-3: create the account; Supabase e-mails a numeric code.

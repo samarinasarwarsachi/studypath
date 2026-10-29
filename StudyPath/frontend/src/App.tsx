@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Routes, Route, NavLink, Navigate } from 'react-router-dom';
 import { api } from './api';
 import { getSupabaseClient, isSupabaseConfigured } from './authClient';
-import * as P from './Pages.jsx';
+import * as P from './Pages.tsx';
 
 const LINKS = [
   ['/', '🏠', 'Home'], ['/courses', '🎓', 'Courses'], ['/notes', '✍️', 'Notes'], ['/books', '📖', 'Books'],
@@ -53,14 +53,14 @@ export default function App() {
   useEffect(() => {
     if (!authed) return;
     api('/me').then(u => { setMe(u); document.body.dataset.theme = u.theme; }).catch(() => {});
-    const poll = () => api('/notifications').then(n => setUnread(n.filter(x => !x.read).length)).catch(() => {});
+    const poll = () => api('/notifications').then((n: any[]) => setUnread(n.filter((x: any) => !x.read).length)).catch(() => {});
     poll(); const i = setInterval(poll, 15000); return () => clearInterval(i);
   }, [authed]);
 
   if (!authReady) return <div className="authpage"><div className="authin"><p className="c">Finishing sign-in…</p></div></div>;
   if (!authed) return <div className="authpage"><div className="authin"><P.Auth authError={authError} onLogin={() => setAuthed(true)} /></div></div>;
 
-  const R = (path, el) => <Route path={path} element={el} />;
+  const R = (path: string, el: React.ReactNode) => <Route path={path} element={el} />;
   const links = me?.role === 'admin' ? [...LINKS, ['/admin', '🛡️', 'Admin']] : LINKS;
   return (
     <div className="app">

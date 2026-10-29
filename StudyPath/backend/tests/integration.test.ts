@@ -5,6 +5,8 @@ import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import pg from 'pg';
+import type { AddressInfo } from 'node:net';
+import type { makeFakes } from './helpers/fakes.js';
 
 const URL = process.env.TEST_DATABASE_URL;
 const skip = URL ? false : 'set TEST_DATABASE_URL to run integration tests';
@@ -18,26 +20,26 @@ if (!skip) {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ choices: [{ message: { content: 'Bayes theorem relates conditional probabilities.' } }] }));
   });
-  await new Promise(r => aiServer.listen(0, '127.0.0.1', r));
-  process.env.AI_API_URL = `http://127.0.0.1:${aiServer.address().port}/chat`;
+  await new Promise<void>(r => aiServer.listen(0, '127.0.0.1', r));
+  process.env.AI_API_URL = `http://127.0.0.1:${(aiServer.address() as AddressInfo).port}/chat`;
   process.env.AI_API_KEY = 'test-key'; process.env.AI_DAILY_LIMIT = '3';
   process.env.NODE_ENV = 'test'; process.env.DATABASE_URL = URL; process.env.DATABASE_SSL = 'false';
 }
 
-let base, server, pool, fakes;
+let base: string, server: http.Server, pool: pg.Pool, fakes: ReturnType<typeof makeFakes>;
 const PDF = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\n%%EOF');
 
-async function call(method, path, { token, body, form } = {}) {
-  const headers = {};
+async function call(method: string, path: string, { token, body, form }: { token?: string; body?: Record<string, unknown>; form?: BodyInit } = {}) {
+  const headers: Record<string, string> = {};
   if (token) headers.Authorization = `Bearer ${token}`;
   if (body) headers['Content-Type'] = 'application/json';
   const res = await fetch(base + '/api' + path, { method, headers, body: form ?? (body ? JSON.stringify(body) : undefined) });
   const data = await res.json().catch(() => ({}));
   return { status: res.status, data };
 }
-const fileForm = (name, buf, extra = {}) => { const f = new FormData(); f.append('file', new Blob([buf]), name); for (const [k, v] of Object.entries(extra)) f.append(k, v); return f; };
+const fileForm = (name: string, buf: Buffer, extra: Record<string, string> = {}) => { const f = new FormData(); f.append('file', new Blob([Uint8Array.from(buf)]), name); for (const [k, v] of Object.entries(extra)) f.append(k, v); return f; };
 
-async function signUp(name, { admin = false } = {}) {
+async function signUp(name: string, { admin = false }: { admin?: boolean } = {}) {
   const email = `${name}@test.dev`;
   let r = await call('POST', '/auth/register', { body: { username: name, email, password: 'passw0rdX' } });
   assert.equal(r.status, 201, JSON.stringify(r.data));
@@ -57,7 +59,7 @@ async function signUp(name, { admin = false } = {}) {
   const me = (await call('GET', '/me', { token: r.data.token })).data;
   return { token: r.data.token, refresh: r.data.refresh_token, id: me.id, email, me };
 }
-const U = {};
+const U: Record<string, any> = {};
 
 before(async () => {
   if (skip) return;
@@ -74,7 +76,7 @@ before(async () => {
   fakes = makeFakes(pool);
   server = createApp(fakes).listen(0);
   await new Promise(r => server.once('listening', r));
-  base = `http://127.0.0.1:${server.address().port}`;
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
 after(async () => { server?.close(); aiServer?.close(); await pool?.end(); });
 
@@ -121,13 +123,13 @@ test('public landing returns a clean 503 when its database query fails', { skip 
   const failingServer = createApp({ ...fakes, publicRows: async () => { throw new Error('database secret'); } }).listen(0);
   await new Promise(resolve => failingServer.once('listening', resolve));
   try {
-    const res = await fetch(`http://127.0.0.1:${failingServer.address().port}/api/public/landing`);
+    const res = await fetch(`http://127.0.0.1:${(failingServer.address() as AddressInfo).port}/api/public/landing`);
     assert.equal(res.status, 503);
     const body = await res.json();
     assert.deepEqual(Object.keys(body), ['error']);
     assert.doesNotMatch(body.error, /database secret|select|stack/i);
   } finally {
-    await new Promise((resolve, reject) => failingServer.close(err => err ? reject(err) : resolve()));
+    await new Promise<void>((resolve, reject) => failingServer.close(err => err ? reject(err) : resolve()));
   }
 });
 

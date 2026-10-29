@@ -42,8 +42,12 @@ const refresh = () => (refreshing ??= (async () => {
   return false;
 }).finally(() => { refreshing = null; }));
 
-export const api = async (path, { method = 'GET', body, form } = {}, retried = false) => {
-  const h = { Authorization: 'Bearer ' + (localStorage.token || '') }; if (body) h['Content-Type'] = 'application/json';
+export const api = async <T = any>(
+  path: string,
+  { method = 'GET', body, form }: { method?: string; body?: unknown; form?: BodyInit } = {},
+  retried = false,
+): Promise<T> => {
+  const h: Record<string, string> = { Authorization: 'Bearer ' + (localStorage.token || '') }; if (body) h['Content-Type'] = 'application/json';
   const res = await fetch('/api' + path, { method, headers: h, body: form || (body && JSON.stringify(body)) });
   const d = await res.json().catch(() => ({}));
   if (res.status === 401 && localStorage.token && !path.startsWith('/auth/')) {
@@ -57,4 +61,4 @@ export const logout = async () => {
   await clearSession();
   location.reload();
 };
-export const useLoad = (path, deps = []) => { const [d, setD] = React.useState(null); const load = () => api(path).then(setD).catch(() => setD([])); React.useEffect(() => { load(); }, [path, ...deps]); return [d, load]; };
+export const useLoad = (path: string, deps: unknown[] = []) => { const [d, setD] = React.useState<any>(null); const load = () => api(path).then(setD).catch(() => setD([])); React.useEffect(() => { load(); }, [path, ...deps]); return [d, load] as const; };

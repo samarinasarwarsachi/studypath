@@ -12,8 +12,9 @@ import adminRoutes from './admin.js';
 import { ping } from '../db.js';
 import { wrap } from '../middleware/errors.js';
 import publicRoutes from './public.js';
+import type { AppDependencies } from '../types/app.js';
 
-export default function buildRouter(deps) {
+export default function buildRouter(deps: AppDependencies) {
   const { requireAuth, requireAdmin } = makeAuthMiddleware(deps.auth);
   const api = Router();
 
@@ -25,12 +26,12 @@ export default function buildRouter(deps) {
 
   api.use(requireAuth);                   // everything below needs a valid Supabase session
   api.use(meRoutes(deps));
-  api.use(courseRoutes(deps));
+  api.use(courseRoutes());
   api.use(qaRoutes(deps));
-  api.use(aiRoutes(deps));
+  api.use(aiRoutes());
   api.use(resourceRoutes(deps));
   api.use(messageRoutes(deps));
   api.use(toolkitRoutes(deps));
-  api.use('/admin', requireAdmin, adminRoutes(deps));
+  api.use('/admin', requireAdmin, adminRoutes());
   return api;
 }

@@ -2,9 +2,10 @@ import { Router } from 'express';
 import { rows as dbRows } from '../db.js';
 import { wrap } from '../middleware/errors.js';
 import { limit } from '../middleware/limits.js';
+import type { PublicRoutesOptions } from '../types/app.js';
 
 /** Public endpoints used before a student signs in. */
-export default function publicRoutes({ rows = dbRows } = {}) {
+export default function publicRoutes({ rows = dbRows }: PublicRoutesOptions = {}) {
   const r = Router();
 
   r.get('/public/landing', limit({ max: 120, windowMs: 60 * 1000 }), wrap(async (_req, res) => {

@@ -6,9 +6,10 @@ import { notify } from '../services/notify.js';
 import { scoreRequest } from '../services/membership.js';
 import { limit, byUser } from '../middleware/limits.js';
 import * as v from '../middleware/validate.js';
+import type { AppDependencies } from '../types/app.js';
 
 /** Books, research papers, and the request -> accept -> send -> save -> rate workflow (UC-07..09). */
-export default function resourceRoutes({ storage }) {
+export default function resourceRoutes({ storage }: Pick<AppDependencies, 'storage'>) {
   const r = Router();
   const kindOf = q => v.oneOf(q, ['book', 'paper'], 'kind');
 

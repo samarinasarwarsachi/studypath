@@ -8,10 +8,12 @@
     "node": ">=20"
   },
   "scripts": {
-    "start": "node src/server.js",
-    "dev": "node --watch src/server.js",
-    "db:check": "node scripts/db-check.js",
-    "test": "node --test tests/unit.test.js tests/integration.test.js"
+    "start": "node dist/src/server.js",
+    "dev": "tsx watch src/server.ts",
+    "db:check": "tsx scripts/db-check.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test tests/unit.test.ts tests/integration.test.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.45.0",
@@ -22,5 +24,14 @@
     "helmet": "^8.0.0",
     "multer": "^2.0.0",
     "pg": "^8.13.0"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.17",
+    "@types/express": "^4.17.21",
+    "@types/multer": "^1.4.12",
+    "@types/node": "^22.10.0",
+    "@types/pg": "^8.11.10",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
   }
 }

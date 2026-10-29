@@ -1,20 +1,26 @@
+import type { ErrorRequestHandler, RequestHandler } from 'express';
 import { config } from '../config.js';
 
 export class HttpError extends Error {
-  constructor(status, message, code) {
+  status: number;
+  code?: string;
+  expose: boolean;
+
+  constructor(status: number, message: string, code?: string) {
     super(message);
     this.status = status;
     this.code = code;
     this.expose = true;
   }
 }
-export const bad = (message, status = 400, code) => { throw new HttpError(status, message, code); };
-export const notFound = (what = 'Resource') => { throw new HttpError(404, `${what} not found`); };
+export const bad = (message: string, status = 400, code?: string): never => { throw new HttpError(status, message, code); };
+export const notFound = (what = 'Resource'): never => { throw new HttpError(404, `${what} not found`); };
 
 /** Wrap an async route handler so rejections reach the error middleware (Express 4 does not do this). */
-export const wrap = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+export const wrap = (fn: RequestHandler): RequestHandler => (req, res, next) =>
+  Promise.resolve(fn(req, res, next)).catch(next);
 
-export const notFoundHandler = (_req, res) => res.status(404).json({ error: 'Not found' });
+export const notFoundHandler: RequestHandler = (_req, res) => res.status(404).json({ error: 'Not found' });
 
 // PostgreSQL / driver error codes -> safe HTTP answers (never leak SQL details to the client).
 const PG = {
@@ -30,7 +36,7 @@ const PG = {
 };
 
 // eslint-disable-next-line no-unused-vars
-export function errorHandler(err, req, res, _next) {
+export const errorHandler: ErrorRequestHandler = (err: NodeJS.ErrnoException & { status?: number; statusCode?: number; expose?: boolean; type?: string }, req, res, _next) => {
   let status = err.status || err.statusCode;
   let message = err.expose === true && err instanceof HttpError ? err.message : undefined;
 
@@ -43,7 +49,7 @@ export function errorHandler(err, req, res, _next) {
       message = err.code === 'LIMIT_FILE_SIZE' ? `File too large (max ${Math.round(config.limits.maxFileBytes / 1048576)} MB)` : 'Invalid upload';
     } else if (err.code && PG[err.code]) { [status, message] = PG[err.code]; }
     else if (status && status < 500) message = 'Request failed';
-  }
+  };
   status = status || 500;
   if (status >= 500) {
     console.error(`[error] request failed (${err.name || 'Error'}${err.code ? `; code=${err.code}` : ''})`);

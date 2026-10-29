@@ -6,7 +6,7 @@ pg.types.setTypeParser(20, v => Number(v));
 // date -> 'YYYY-MM-DD' string (no timezone shifting of a calendar date such as todo_tasks.task_date).
 pg.types.setTypeParser(1082, v => v);
 
-let pool;
+let pool: pg.Pool | undefined;
 
 export function getPool() {
   if (pool) return pool;
@@ -27,7 +27,15 @@ export function getPool() {
   return pool;
 }
 
-const wrap = runner => ({
+type DbRunner = {
+  query: (text: string, params?: any[]) => Promise<pg.QueryResult>;
+};
+type DbHelpers = {
+  query: DbRunner['query'];
+  rows: (text: string, params?: any[]) => Promise<any[]>;
+  one: (text: string, params?: any[]) => Promise<any | null>;
+};
+const wrap = (runner: DbRunner): DbHelpers => ({
   query: (text, params) => runner.query(text, params),
   rows: async (text, params) => (await runner.query(text, params)).rows,
   one: async (text, params) => (await runner.query(text, params)).rows[0] ?? null,
@@ -42,7 +50,7 @@ export const one = base.one;
  * Run fn(t) inside a transaction. `t` has the same query/rows/one helpers.
  * Commits on success, rolls back on any throw, always releases the client.
  */
-export async function tx(fn) {
+export async function tx<T>(fn: (transaction: DbHelpers) => Promise<T> | T): Promise<T> {
   const client = await getPool().connect();
   let broken = false;
   try {
@@ -68,4 +76,4 @@ export async function closePool() {
 }
 
 /** Test helper: use an already-created pool (keeps tests independent of .env). */
-export function __setPoolForTests(p) { pool = p; }
+export function __setPoolForTests(p: pg.Pool) { pool = p; }

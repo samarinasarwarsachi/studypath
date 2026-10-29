@@ -5,12 +5,13 @@ import { upload, saveUpload, discardFile } from '../services/files.js';
 import { notifyNewMessage } from '../services/notify.js';
 import { limit, byUser } from '../middleware/limits.js';
 import * as v from '../middleware/validate.js';
+import type { AppDependencies } from '../types/app.js';
 
 const isBlocked = (db, a, b) => db.one(
   'select 1 from blocks where (blocker_id = $1 and blocked_id = $2) or (blocker_id = $2 and blocked_id = $1)', [a, b]);
 
 /** 1-to-1 messaging, user search, blocking (FR-32..36, UC-10). */
-export default function messageRoutes({ storage }) {
+export default function messageRoutes({ storage }: Pick<AppDependencies, 'storage'>) {
   const r = Router();
 
   r.get('/users/search', wrap(async (req, res) => {

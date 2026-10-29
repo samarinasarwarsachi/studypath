@@ -49,6 +49,7 @@ cd backend
 cp .env.example .env        # fill DATABASE_URL, SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY, AI_API_KEY
 npm install
 npm run db:check            # ✓ / ✗ checklist: DB reachable, schema installed, RLS bypass, Auth + Storage reachable
+npm run build               # compile the TypeScript API into backend/dist
 npm start                   # API on :4000 – fails fast with a clear message if anything is wrong
 
 cd ../frontend

@@ -5,6 +5,7 @@ import { limit, byUser } from '../middleware/limits.js';
 import * as v from '../middleware/validate.js';
 import { config } from '../config.js';
 import { clearAuthCache } from '../middleware/auth.js';
+import type { AppDependencies } from '../types/app.js';
 
 const PROFILE = `
   select u.id, u.username, u.email, u.role,
@@ -37,7 +38,7 @@ const TOUCH_STREAK = `
 const COLORS = { white: '#FFFFFF', peach: '#FDD8A8', blue: '#8FD3F6' };
 export const colorToHex = c => (COLORS[c] ?? (/^#[0-9a-fA-F]{6}$/.test(c || '') ? c.toUpperCase() : COLORS.white));
 
-export default function meRoutes({ auth }) {
+export default function meRoutes({ auth }: Pick<AppDependencies, 'auth'>) {
   const r = Router();
 
   r.get('/me', wrap(async (req, res) => {
