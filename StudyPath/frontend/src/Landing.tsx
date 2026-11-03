@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import AuthModal from './AuthModal.tsx';
-import { TITLE, TAGLINE, TEXT, GOALS, GUEST_COURSES } from './content.ts';
+import { TITLE, TEXT, GOALS, GUEST_COURSES } from './content.ts';
 
 type AuthMode = 'in' | 'up' | 'verify' | null;
 type LandingProps = {
@@ -18,7 +18,6 @@ type CustomCSSProperties = React.CSSProperties & {
 /* ------------------------------------------------------------------
    Reusable hover effect: put {...spot} and className="tilt spot" on any
    card. It tilts toward the mouse and a soft "lamp light" follows it.
-   (Exported so the logged-in homepage can reuse it later.)
 ------------------------------------------------------------------ */
 const MAX_TILT = 9; // degrees
 export const spot = {
@@ -56,12 +55,11 @@ export function Reveal({ as = 'div', className = '', children, ...rest }: Reveal
 }
 
 /* ------------------------------------------------------------------
-   Guest landing page. `lamp` is the lamp illustration (passed in from
-   Pages.jsx so it lives in one place).
+   Guest landing page.
 ------------------------------------------------------------------ */
 export default function Landing({ onLogin, lamp, authError }: LandingProps) {
   const [modal, setModal] = useState<AuthMode>(null);
-  const openSignIn = () => setModal('in'); // goals and courses ask guests to sign in
+  const openSignIn = () => setModal('in');
 
   useEffect(() => { if (authError) setModal('in'); }, [authError]);
 
@@ -69,8 +67,12 @@ export default function Landing({ onLogin, lamp, authError }: LandingProps) {
     <div className="landing">
       <header className="hero">
         <div className="hero__text">
+          <div className="hero__badge">✨ All-in-One Academic Workspace</div>
           <h1 className="hero__title">{TITLE.map(w => <span key={w}>{w}</span>)}</h1>
-          <p className="hero__tagline">{TAGLINE}</p>
+          <p className="hero__tagline">
+            If it can make Batman study, it can get you through finals.<br />
+            <strong>Are you ready to master every topic?</strong>
+          </p>
           <div className="hero__cta">
             <button type="button" className="pill" onClick={() => setModal('in')}>{TEXT.signIn}</button>
             <button type="button" className="pill alt" onClick={() => setModal('up')}>{TEXT.signUp}</button>

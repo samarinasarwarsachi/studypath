@@ -3,6 +3,7 @@ import { Routes, Route, NavLink, Navigate } from 'react-router-dom';
 import { api } from './api';
 import { getSupabaseClient, isSupabaseConfigured } from './authClient';
 import * as P from './Pages.tsx';
+import { applyTheme, getSavedThemeId } from './themes';
 
 const LINKS = [
   ['/', '🏠', 'Home'], ['/courses', '🎓', 'Courses'], ['/notes', '✍️', 'Notes'], ['/books', '📖', 'Books'],
@@ -11,8 +12,14 @@ const LINKS = [
 ];
 
 export default function App() {
-  const [me, setMe] = useState(null), [authed, setAuthed] = useState(!!localStorage.token), [unread, setUnread] = useState(0);
+  const [me, setMe] = useState<any>(null), [authed, setAuthed] = useState(!!localStorage.token), [unread, setUnread] = useState(0);
   const [authReady, setAuthReady] = useState(!!localStorage.token), [authError, setAuthError] = useState('');
+
+  // Preload and apply theme immediately
+  useEffect(() => {
+    const saved = getSavedThemeId();
+    applyTheme(saved);
+  }, []);
 
   useEffect(() => {
     if (authReady) return;
@@ -30,7 +37,7 @@ export default function App() {
         if (!active) return;
         setMe(profile);
         setAuthed(true);
-      } catch (error) {
+      } catch (error: any) {
         localStorage.removeItem('token');
         localStorage.removeItem('refresh');
         if (isSupabaseConfigured) {
@@ -52,7 +59,12 @@ export default function App() {
 
   useEffect(() => {
     if (!authed) return;
-    api('/me').then(u => { setMe(u); document.body.dataset.theme = u.theme; }).catch(() => {});
+    api('/me').then(u => {
+      setMe(u);
+      const savedTheme = getSavedThemeId();
+      // Keep saved custom palette, or fall back to user profile theme
+      applyTheme(savedTheme || u.theme || 'ocean');
+    }).catch(() => {});
     const poll = () => api('/notifications').then((n: any[]) => setUnread(n.filter((x: any) => !x.read).length)).catch(() => {});
     poll(); const i = setInterval(poll, 15000); return () => clearInterval(i);
   }, [authed]);
