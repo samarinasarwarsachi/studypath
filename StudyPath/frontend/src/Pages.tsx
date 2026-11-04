@@ -46,9 +46,8 @@ const Tiles = ({ list, to }: { list: any; to: (item: any) => string }) => (
   <div className="grid">
     {L(list).map(c => (
       <Link key={c.id || c.title} className="tile" to={to(c)}>
-        <span style={{ fontSize: 26 }}>🎓</span>
+        <span style={{ fontSize: 26 }}>🗂️</span>
         <span style={{ fontWeight: 800 }}>{c.title}</span>
-        <small style={{ opacity: 0.85 }}>Click to view syllabus & Q&A →</small>
       </Link>
     ))}
   </div>
@@ -120,9 +119,8 @@ export function Home({ me }: { me: any }) {
       {/* Modern Dashboard Hero Card */}
       <div className="hd">
         <div>
-          <span className="badge" style={{ marginBottom: 10 }}>🎓 StudyPath Academic Workspace</span>
           <h1 className="big" style={{ margin: '6px 0' }}>
-            WELCOME,<br />{(me?.username || 'STUDENT').toUpperCase()}
+            WELCOME<br />{(me?.username || 'STUDENT').toUpperCase()}
           </h1>
           <p style={{ maxWidth: 500, opacity: 0.9, fontSize: 15 }}>
             {me?.bio || 'Stay consistent, master your modules, and conquer this semester’s targets.'}
@@ -139,24 +137,22 @@ export function Home({ me }: { me: any }) {
       </div>
 
       {/* Quick Search & Actions Bar */}
-      <div className="card" style={{ padding: '20px 24px', margin: '20px 0' }}>
-        <div style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap' }}>
-          <div style={{ flex: 1, minWidth: 260 }}>
+      <div style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap' }}>
+        <div style={{ flex: 1, minWidth: 260 }}>
             <Search
               v={q}
               set={setQ}
               ph="Search across all courses, topics, or subjects…"
               onEnter={() => n('/courses?q=' + encodeURIComponent(q))}
             />
-          </div>
+        </div>
           <Link className="pill" to="/profile" style={{ flexShrink: 0 }}>
             👤 View My Profile
           </Link>
-        </div>
       </div>
 
-      {/* Goals Strip */}
-      <Goals />
+      {/* Goals Strip 
+      <Goals /> */}
 
       {/* Popular Courses Section */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', margin: '30px 0 16px', flexWrap: 'wrap', gap: 10 }}>
@@ -165,7 +161,7 @@ export function Home({ me }: { me: any }) {
           <small style={{ opacity: 0.8 }}>Featured courses trending among your peers</small>
         </div>
         <Link to="/courses?all=1" className="pill alt sm" style={{ textDecoration: 'none' }}>
-          Browse All Courses →
+          Browse All Courses
         </Link>
       </div>
 
@@ -533,7 +529,7 @@ export function Notes() {
     <div>
       <div className="page-hero">
         <div className="page-hero__info">
-          <h1><span>✍️</span> My Study Notes</h1>
+          <h1>My Study Notes</h1>
           <p>Organize, create, and review class notes and daily schedules</p>
         </div>
       </div>
@@ -672,13 +668,11 @@ export function Items({ kind }: { kind: 'book' | 'paper' }) {
     <div>
       <div className="page-hero">
         <div className="page-hero__info">
-          <h1><span>{book ? '📖' : '⏱️'}</span> {book ? 'Books & Library' : 'Research Publications'}</h1>
+          <h1>{book ? 'Books & Library' : 'Research Publications'}</h1>
           <p>{book ? 'Find, lend, and exchange textbooks with classmates' : 'Explore research papers across academic topics'}</p>
         </div>
         <div className="page-hero__actions">
-          <button className="pill sm" onClick={() => setAdd(true)}>
-            ＋ Add {book ? 'Book' : 'Paper'}
-          </button>
+         
         </div>
       </div>
 
@@ -822,7 +816,7 @@ export function Courses() {
     <div>
       <div className="page-hero">
         <div className="page-hero__info">
-          <h1><span>🎓</span> Courses Directory</h1>
+          <h1>Courses Directory</h1>
           <p>Explore syllabi, curated playlist guides, and student discussions</p>
         </div>
       </div>
@@ -1016,7 +1010,7 @@ export function Messages() {
     <div>
       <div className="page-hero">
         <div className="page-hero__info">
-          <h1><span>✈️</span> Student Messages</h1>
+          <h1>Student Messages</h1>
           <p>Collaborate with classmates and exchange study resources</p>
         </div>
       </div>
@@ -1246,7 +1240,7 @@ export function Assistant() {
     <div>
       <div className="page-hero">
         <div className="page-hero__info">
-          <h1><span>🤖</span> AI Study Assistant</h1>
+          <h1>AI Study Assistant</h1>
           <p>Get instant concept explanations, paper summaries, and exam prep</p>
         </div>
         <div className="page-hero__actions">
@@ -1337,7 +1331,7 @@ export function Settings({ setMe }: { setMe: (profile: any) => void }) {
     <div>
       <div className="page-hero">
         <div className="page-hero__info">
-          <h1><span>⚙</span> Settings & Preferences</h1>
+          <h1>Settings & Preferences</h1>
           <p>Manage themes, account credentials, and study network preferences</p>
         </div>
       </div>
