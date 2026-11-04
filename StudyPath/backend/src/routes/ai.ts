@@ -37,7 +37,15 @@ export default function aiRoutes() {
       ?? (await one('insert into ai_conversations(user_id) values ($1) returning id', [req.user.id]));
     await query(`insert into ai_messages(conversation_id, role, content) values ($1,'user',$2), ($1,'assistant',$3)`, [conv.id, question, answer]);
 
-    res.json({ answer });
+    // How many of today's messages are left (a failed call above was already given back).
+    res.json({ answer, limit: config.ai.dailyLimit, remaining: Math.max(0, config.ai.dailyLimit - quota.request_count) });
+  }));
+
+  // Lets the Assistant page show "X of 20 messages left today" as soon as it opens.
+  r.get('/ai/usage', wrap(async (req, res) => {
+    const row = await one('select request_count from ai_usage_daily where user_id = $1 and usage_date = current_date', [req.user.id]);
+    const used = row?.request_count ?? 0;
+    res.json({ used, limit: config.ai.dailyLimit, remaining: Math.max(0, config.ai.dailyLimit - used) });
   }));
 
   // "Clear" button: remove the stored session conversation.

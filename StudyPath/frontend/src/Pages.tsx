@@ -281,19 +281,28 @@ export function Chat({ me }: { me: any }) {
 }
 
 /* ---------- AI assistant ---------- */
+/* ---------- AI assistant ---------- */
 export function Assistant() {
   const [h, setH] = useState([]), [t, setT] = useState(''), [busy, setBusy] = useState(false);
+  const [left, setLeft] = useState<number | null>(null), [max, setMax] = useState(20);
+  const loadUsage = () => api('/ai/usage').then(u => { setLeft(u.remaining); setMax(u.limit); }).catch(() => {});
+  useEffect(() => { loadUsage(); }, []);
   const ask = async () => {
     const hist = h, question = t; setH([...h, { role: 'user', content: question }]); setBusy(true); setT('');
-    try { const { answer } = await api('/ai', { method: 'POST', body: { question, history: hist } }); setH(x => [...x, { role: 'assistant', content: answer }]); }
-    catch (e) { setH(x => [...x, { role: 'assistant', content: e.message }]); }
+    try {
+      const { answer, remaining, limit } = await api('/ai', { method: 'POST', body: { question, history: hist } });
+      setH(x => [...x, { role: 'assistant', content: answer }]);
+      setLeft(remaining); setMax(limit);
+    }
+    catch (e) { setH(x => [...x, { role: 'assistant', content: e.message }]); loadUsage(); }
     setBusy(false);
   };
   return (
-    <div><h1>🤖 Study Assistant</h1><p className="c"><small>AI answers may be inaccurate.</small></p>
+    <div><h1>🤖 Study Assistant</h1>
+      <p className="c"><small>{left === null ? '' : `${left} of ${max} messages left today`}</small></p>
       {h.map((m, i) => <div key={i} className={'msg' + (m.role === 'user' ? ' me' : '')}>{m.content}</div>)}{busy && <p className="c">Thinking…</p>}
-      <input value={t} placeholder="Explain Tchebysheff’s theorem…" onChange={e => setT(e.target.value)} onKeyDown={e => e.key === 'Enter' && t && ask()} />
-      <div className="row"><button className="pill sm" disabled={busy || !t} onClick={ask}>Ask</button><button className="pill alt sm" onClick={() => setH([])}>Clear</button></div>
+      <input value={t} placeholder="Explain Tchebysheff’s theorem…" onChange={e => setT(e.target.value)} onKeyDown={e => e.key === 'Enter' && t && left !== 0 && ask()} />
+      <div className="row"><button className="pill sm" disabled={busy || !t || left === 0} onClick={ask}>Ask</button><button className="pill alt sm" onClick={() => setH([])}>Clear</button></div>
     </div>
   );
 }
