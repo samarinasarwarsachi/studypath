@@ -67,7 +67,6 @@ export default function Landing({ onLogin, lamp, authError }: LandingProps) {
     <div className="landing">
       <header className="hero">
         <div className="hero__text">
-          <div className="hero__badge">✨ All-in-One Academic Workspace</div>
           <h1 className="hero__title">{TITLE.map(w => <span key={w}>{w}</span>)}</h1>
           <p className="hero__tagline">
             If it can make Batman study, it can get you through finals.<br />
