@@ -4,7 +4,16 @@ import { getPool, closePool } from '../src/db.js';
 import { adminClient } from '../src/services/supabase.js';
 
 const EXPECTED = ['users', 'user_profiles', 'courses', 'playlists', 'questions', 'answers', 'resources', 'user_resources',
-  'resource_requests', 'membership_events', 'membership_tiers', 'conversations', 'messages', 'notifications', 'notes', 'todo_tasks', 'reports', 'audit_logs', 'files'];
+  'resource_requests', 'membership_events', 'membership_tiers', 'conversations', 'messages', 'notifications', 'notes', 'todo_tasks', 'reports', 'audit_logs', 'files',
+  'ai_conversations', 'ai_messages', 'ai_usage_daily'];
+const EXPECTED_AI_COLUMNS = [
+  ['ai_conversations', 'id'], ['ai_conversations', 'user_id'], ['ai_conversations', 'title'],
+  ['ai_conversations', 'created_at'], ['ai_conversations', 'updated_at'],
+  ['ai_messages', 'id'], ['ai_messages', 'conversation_id'], ['ai_messages', 'role'],
+  ['ai_messages', 'encrypted_content'], ['ai_messages', 'nonce'], ['ai_messages', 'authentication_tag'],
+  ['ai_messages', 'encryption_version'], ['ai_messages', 'created_at'],
+  ['ai_usage_daily', 'user_id'], ['ai_usage_daily', 'usage_date'], ['ai_usage_daily', 'request_count'],
+];
 const ok = m => console.log(`  \u2713 ${m}`);
 const fail = m => { console.error(`  \u2717 ${m}`); process.exitCode = 1; };
 
@@ -18,6 +27,20 @@ try {
   const have = new Set(t.map(x => x.tablename));
   const missing = EXPECTED.filter(x => !have.has(x));
   missing.length ? fail(`missing tables: ${missing.join(', ')} -> run database/schema.sql in the Supabase SQL editor`) : ok(`schema installed (${have.size} tables)`);
+  if (EXPECTED.every(x => have.has(x))) {
+    const { rows: actualColumns } = await pool.query(
+      `select table_name, column_name from information_schema.columns
+        where table_schema = current_schema()
+          and table_name in ('ai_conversations', 'ai_messages', 'ai_usage_daily')`,
+    );
+    const haveColumns = new Set(actualColumns.map(x => `${x.table_name}.${x.column_name}`));
+    const missingColumns = EXPECTED_AI_COLUMNS
+      .map(([table, column]) => `${table}.${column}`)
+      .filter(column => !haveColumns.has(column));
+    missingColumns.length
+      ? fail(`AI chat schema is outdated (missing: ${missingColumns.join(', ')}) -> configure CHAT_ENCRYPTION_KEYS and run npm run chat:migrate-encryption`)
+      : ok('AI chat encryption schema installed');
+  }
 
   const { rows: [bypass] } = await pool.query('select rolbypassrls as b from pg_roles where rolname = current_user');
   bypass?.b ? ok('role bypasses RLS (required: RLS is on and no policies exist)') : fail('this DB role does NOT bypass RLS - use the "postgres" user from the Supabase connection string');

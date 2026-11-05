@@ -11,6 +11,7 @@
     "start": "node dist/src/server.js",
     "dev": "tsx watch src/server.ts",
     "db:check": "tsx scripts/db-check.ts",
+    "chat:migrate-encryption": "tsx scripts/migrate-ai-chat-encryption.ts",
     "ai:check": "tsx scripts/ai-check.ts",
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",

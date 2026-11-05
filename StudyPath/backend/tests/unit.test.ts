@@ -4,6 +4,9 @@ import { scoreRequest } from '../src/services/membership.js';
 import { inspectUpload } from '../src/services/files.js';
 import * as v from '../src/middleware/validate.js';
 import { byIpAndEmail } from '../src/middleware/limits.js';
+import { randomBytes } from 'node:crypto';
+import { decryptChatContent, encryptChatContent, parseChatEncryptionConfig } from '../src/services/chat-crypto.js';
+
 
 const M = { rightPoints: 10, wrongPoints: -10, fastBonus: 5, fastSeconds: 3600, slowBonus: 2, slowSeconds: 86400 };
 
@@ -44,3 +47,32 @@ test('validators', () => {
 test('email rate-limit key normalizes casing and surrounding whitespace', () => {
   assert.equal(byIpAndEmail({ ip: '127.0.0.1', body: { email: '  Student@Example.com ' } }), '127.0.0.1|student@example.com');
 });
+
+test('AES-256-GCM chat encryption authenticates content and uses a fresh nonce', () => {
+  const keys = `test:${randomBytes(32).toString('base64')}`;
+  const first = encryptChatContent('private study message', keys, 'test');
+  const second = encryptChatContent('private study message', keys, 'test');
+  assert.equal(decryptChatContent(first, keys, 'test'), 'private study message');
+  assert.notDeepEqual(first.nonce, second.nonce);
+  assert.notDeepEqual(first.encrypted_content, second.encrypted_content);
+  assert.throws(() => decryptChatContent({ ...first, encrypted_content: Buffer.from(first.encrypted_content).fill(0) }, keys, 'test'));
+  assert.throws(() => decryptChatContent({ ...first, nonce: Buffer.alloc(11) }, keys, 'test'));
+  assert.throws(() => decryptChatContent({ ...first, authentication_tag: Buffer.alloc(16) }, keys, 'test'));
+});
+
+test('chat encryption rejects missing, malformed, and unconfigured keys', () => {
+  assert.throws(() => parseChatEncryptionConfig('', 'v1'), /required/);
+  assert.throws(() => parseChatEncryptionConfig(`v1:${Buffer.alloc(16).toString('base64')}`, 'v1'), /32-byte/);
+  assert.throws(() => parseChatEncryptionConfig(`v1:${randomBytes(32).toString('base64')}`, 'v2'), /match/);
+});
+
+test('chat messages remain decryptable across key rotation using their stored version', () => {
+  const oldKey = randomBytes(32).toString('base64');
+  const newKey = randomBytes(32).toString('base64');
+  const oldMessage = encryptChatContent('before rotation', `v1:${oldKey}`, 'v1');
+  const newMessage = encryptChatContent('after rotation', `v1:${oldKey},v2:${newKey}`, 'v2');
+  assert.equal(decryptChatContent(oldMessage, `v1:${oldKey},v2:${newKey}`, 'v2'), 'before rotation');
+  assert.equal(decryptChatContent(newMessage, `v1:${oldKey},v2:${newKey}`, 'v2'), 'after rotation');
+});
+
+

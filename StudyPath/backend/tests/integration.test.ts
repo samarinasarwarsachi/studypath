@@ -4,6 +4,7 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { randomBytes } from 'node:crypto';
 import pg from 'pg';
 import type { AddressInfo } from 'node:net';
 import type { makeFakes } from './helpers/fakes.js';
@@ -23,6 +24,8 @@ if (!skip) {
   await new Promise<void>(r => aiServer.listen(0, '127.0.0.1', r));
   process.env.AI_API_URL = `http://127.0.0.1:${(aiServer.address() as AddressInfo).port}/chat`;
   process.env.AI_API_KEY = 'test-key'; process.env.AI_DAILY_LIMIT = '3';
+  process.env.CHAT_ENCRYPTION_KEYS = `v1:${randomBytes(32).toString('base64')}`;
+  process.env.CHAT_ENCRYPTION_ACTIVE_VERSION = 'v1';
   process.env.NODE_ENV = 'test'; process.env.DATABASE_URL = URL; process.env.DATABASE_SSL = 'false';
 }
 
@@ -84,6 +87,8 @@ test('health, auth guard and error shape', { skip }, async () => {
   assert.equal((await call('GET', '/health')).status, 200);
   assert.equal((await call('GET', '/health/db')).status, 200);
   assert.equal((await call('GET', '/me')).status, 401);
+  assert.equal((await call('GET', '/ai/conversations')).status, 401);
+  assert.equal((await call('POST', '/ai')).status, 401);
   assert.equal((await call('GET', '/me', { token: 'garbage' })).status, 401);
   assert.equal((await call('GET', '/nope')).status, 401, 'unknown API paths do not reveal anything without a session');
   assert.equal((await fetch(base + '/elsewhere')).status, 404);
@@ -429,17 +434,48 @@ test('reminder job notifies once, only users with unfinished tasks at local 23:x
 test('AI assistant: success, daily quota, failure refunds quota, clear', { skip }, async () => {
   const t = U.alice.token;
   assert.equal((await call('POST', '/ai', { token: t, body: { question: '' } })).status, 400);
-  const ok = await call('POST', '/ai', { token: t, body: { question: "Explain Bayes's theorem", history: [{ role: 'user', content: 'hi' }] } });
+  const ok = await call('POST', '/ai', { token: t, body: { question: "Explain Bayes's theorem", history: [{ role: 'user', content: 'ignored client history' }] } });
   assert.equal(ok.status, 200); assert.match(ok.data.answer, /Bayes/);
-  assert.equal((await pool.query('select count(*)::int n from ai_messages')).rows[0].n, 2);
+  const conversationId = ok.data.conversation_id;
+  const stored = await pool.query(
+    'select id, encrypted_content, nonce, authentication_tag, encryption_version from ai_messages order by id',
+  );
+  assert.equal(stored.rowCount, 2);
+  assert.ok(stored.rows.every(message => Buffer.isBuffer(message.encrypted_content) && message.nonce.length === 12 &&
+    message.authentication_tag.length === 16 && message.encryption_version === 'v1'));
+  assert.ok(stored.rows.every(message => !message.encrypted_content.includes(Buffer.from("Explain Bayes's theorem"))));
+  assert.ok(stored.rows.every(message => !message.encrypted_content.includes(Buffer.from('Bayes theorem relates conditional probabilities.'))));
+  assert.equal((await pool.query(`select count(*)::int n from information_schema.columns
+    where table_schema=current_schema() and table_name='ai_messages' and column_name='content'`)).rows[0].n, 0);
+
+  const ownConversation = await call('GET', `/ai/conversations/${conversationId}`, { token: t });
+  assert.equal(ownConversation.status, 200);
+  assert.equal(ownConversation.data.messages[0].content, "Explain Bayes's theorem");
+  assert.equal((await call('GET', '/ai/conversations', { token: t })).data.length, 1);
+  const rename = await call('PATCH', `/ai/conversations/${conversationId}`, { token: t, body: { title: 'Bayes theorem review' } });
+  assert.equal(rename.status, 200);
+  assert.equal(rename.data.title, 'Bayes theorem review');
+  const messageId = ownConversation.data.messages[0].id;
+  const bob = U.bob.token;
+  assert.equal((await call('GET', `/ai/conversations/${conversationId}`, { token: bob })).status, 404);
+  assert.equal((await call('PATCH', `/ai/conversations/${conversationId}`, { token: bob, body: { title: 'Unauthorized rename' } })).status, 404);
+  assert.equal((await call('GET', `/ai/messages/${messageId}`, { token: bob })).status, 404);
+  assert.equal((await call('POST', '/ai', { token: bob, body: { question: 'not yours', conversation_id: conversationId } })).status, 404);
+  assert.equal((await call('PATCH', `/ai/messages/${messageId}`, { token: bob, body: { content: 'unauthorized' } })).status, 404);
+  assert.equal((await call('DELETE', `/ai/messages/${messageId}`, { token: bob })).status, 404);
+  assert.equal((await call('DELETE', `/ai/conversations/${conversationId}`, { token: bob })).status, 404);
+  assert.equal((await call('PATCH', `/ai/messages/${messageId}`, { token: t, body: { content: 'Corrected question' } })).status, 200);
+  assert.equal((await call('GET', `/ai/messages/${messageId}`, { token: t })).data.content, 'Corrected question');
   aiFail = true;
-  const f = await call('POST', '/ai', { token: t, body: { question: 'again' } });
+  const f = await call('POST', '/ai', { token: t, body: { question: 'again', conversation_id: conversationId } });
   assert.equal(f.status, 503); assert.match(f.data.error, /unavailable/);
+  assert.equal((await pool.query('select count(*)::int n from ai_messages')).rows[0].n, 2, 'AI failures do not store plaintext or partial messages');
   aiFail = false;
   const used = (await pool.query('select request_count from ai_usage_daily where user_id=$1', [U.alice.id])).rows[0].request_count;
   assert.equal(used, 1, 'the failed call did not use up quota');
   await call('POST', '/ai', { token: t, body: { question: 'two' } }); await call('POST', '/ai', { token: t, body: { question: 'three' } });
   assert.equal((await call('POST', '/ai', { token: t, body: { question: 'four' } })).status, 429, 'daily limit (3) enforced');
+  assert.equal((await call('DELETE', `/ai/conversations/${conversationId}`, { token: t })).status, 200);
   assert.equal((await call('DELETE', '/ai/conversation', { token: t })).status, 200);
   assert.equal((await pool.query('select count(*)::int n from ai_messages')).rows[0].n, 0);
 });

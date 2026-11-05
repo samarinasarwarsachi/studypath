@@ -270,16 +270,22 @@ FOR EACH ROW EXECUTE FUNCTION trg_answer_count();
 CREATE TABLE ai_conversations (
   id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   user_id    UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  title      TEXT NOT NULL DEFAULT 'Study session',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE TABLE ai_messages (
-  id              BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  conversation_id BIGINT NOT NULL REFERENCES ai_conversations(id) ON DELETE CASCADE,
-  role            ai_role NOT NULL,
-  content         TEXT NOT NULL,
-  created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+  id                  BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  conversation_id     BIGINT NOT NULL REFERENCES ai_conversations(id) ON DELETE CASCADE,
+  role                ai_role NOT NULL,
+  encrypted_content   BYTEA NOT NULL,
+  nonce               BYTEA NOT NULL CONSTRAINT ai_messages_nonce_length CHECK (octet_length(nonce) = 12),
+  authentication_tag  BYTEA NOT NULL CONSTRAINT ai_messages_authentication_tag_length CHECK (octet_length(authentication_tag) = 16),
+  encryption_version  TEXT NOT NULL,
+  created_at          TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX ix_ai_messages_conv ON ai_messages(conversation_id, created_at);
+CREATE INDEX ix_ai_conversations_owner_updated ON ai_conversations(user_id, updated_at DESC);
 CREATE TABLE ai_usage_daily (           -- per-user rate limit
   user_id       UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   usage_date    DATE   NOT NULL,
@@ -507,7 +513,6 @@ CREATE TABLE audit_logs (               -- no FK on target: history must outlive
 CREATE INDEX ix_audit_time ON audit_logs(created_at DESC);
 
 -- ---------- ADDITIONAL FOREIGN-KEY INDEXES ----------
-CREATE INDEX ix_ai_conversations_user ON ai_conversations(user_id);
 CREATE INDEX ix_messages_sender ON messages(sender_id);
 CREATE INDEX ix_files_owner_live ON files(owner_id) WHERE deleted_at IS NULL;
 CREATE INDEX ix_questions_attachment ON questions(attachment_file_id);

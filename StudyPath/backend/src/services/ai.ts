@@ -4,9 +4,9 @@ import { HttpError } from '../middleware/errors.js';
 const SYSTEM = 'You are a concise study assistant for university students. Explain topics or words simply, with a short example when useful. If you are unsure, say so.';
 const UNAVAILABLE = 'Assistant unavailable, please try again';
 
-/** Log the REAL reason in the backend terminal (never the API key, never shown to students). */
-function logAiFailure(reason: string, status?: number, body?: string) {
-  console.error(`[ai] ${reason}${status ? ` | HTTP ${status}` : ''}${body ? ` | ${body.slice(0, 600)}` : ''}`);
+/** Provider errors can echo prompts or responses, so log only non-sensitive metadata. */
+function logAiFailure(reason: string, status?: number) {
+  console.error(`[ai] ${reason}${status ? ` | HTTP ${status}` : ''}`);
 }
 
 /**
@@ -33,19 +33,18 @@ export async function askAssistant({ question, history = [] }) {
       body: JSON.stringify({ model: config.ai.model, messages, max_tokens: 700 }),
     });
   } catch (err) {
-    logAiFailure(`network error or timeout calling ${config.ai.url}: ${(err as Error)?.name}: ${(err as Error)?.message}`);
+    logAiFailure(`network error or timeout (${(err as Error)?.name || 'Error'})`);
     throw new HttpError(503, UNAVAILABLE);
   }
   if (!res.ok) {
-    const body = await res.text().catch(() => '');
-    logAiFailure(`Gemini rejected the request (model "${config.ai.model}")`, res.status, body);
+    logAiFailure('AI provider rejected the request', res.status);
     if (res.status === 429) throw new HttpError(503, 'The AI provider is busy or its free quota is used up. Please try again in a minute.');
     throw new HttpError(503, UNAVAILABLE);
   }
   const data = await res.json().catch(() => null);
   const answer = data?.choices?.[0]?.message?.content;
   if (!answer) {
-    logAiFailure('Gemini answered 200 but with no text', res.status, JSON.stringify(data));
+    logAiFailure('AI provider returned no text', res.status);
     throw new HttpError(503, UNAVAILABLE);
   }
   return String(answer).trim();

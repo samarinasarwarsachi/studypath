@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Routes, Route, NavLink, Navigate } from 'react-router-dom';
+import { Routes, Route, NavLink, Navigate, useLocation } from 'react-router-dom';
 import { api } from './api';
 import { getSupabaseClient, isSupabaseConfigured } from './authClient';
 import * as P from './Pages.tsx';
+import Assistant from './Assistant';
 
 const LINKS = [
   ['/', '🏠', 'Home'], ['/courses', '🎓', 'Courses'], ['/notes', '✍️', 'Notes'], ['/books', '📖', 'Books'],
@@ -11,6 +12,7 @@ const LINKS = [
 ];
 
 export default function App() {
+  const location = useLocation();
   const [me, setMe] = useState(null), [authed, setAuthed] = useState(!!localStorage.token), [unread, setUnread] = useState(0);
   const [authReady, setAuthReady] = useState(!!localStorage.token), [authError, setAuthError] = useState('');
 
@@ -63,7 +65,7 @@ export default function App() {
   const R = (path: string, el: React.ReactNode) => <Route path={path} element={el} />;
   const links = me?.role === 'admin' ? [...LINKS, ['/admin', '🛡️', 'Admin']] : LINKS;
   return (
-    <div className="app">
+    <div className={`app${location.pathname === '/assistant' ? ' assistant-active' : ''}`}>
       <main className="main">
         <div className="page">
           <Routes>
@@ -71,7 +73,7 @@ export default function App() {
             {R('/courses', <P.Courses />)}{R('/courses/:id', <P.Course />)}{R('/questions/:id', <P.Question />)}
             {R('/notes', <P.Notes />)}{R('/notes/:name', <P.Collection />)}
             {R('/books', <P.Items kind="book" />)}{R('/research', <P.Items kind="paper" />)}
-            {R('/messages', <P.Messages />)}{R('/chat/:uid', <P.Chat me={me} />)}{R('/assistant', <P.Assistant />)}
+            {R('/messages', <P.Messages />)}{R('/chat/:uid', <P.Chat me={me} />)}{R('/assistant', <Assistant me={me} />)}
             {R('/settings', <P.Settings setMe={setMe} />)}{R('/admin', <P.Admin />)}{R('*', <Navigate to="/" />)}
           </Routes>
         </div>

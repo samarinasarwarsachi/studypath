@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { parseChatEncryptionConfig } from './services/chat-crypto.js';
 
 const env = process.env;
 const num = (v, d) => (v === undefined || v === '' || Number.isNaN(Number(v)) ? d : Number(v));
@@ -35,6 +36,11 @@ export const config = Object.freeze({
     timeoutMs: num(env.AI_TIMEOUT_MS, 30000),
   }),
 
+  chatEncryption: Object.freeze({
+    keys: env.CHAT_ENCRYPTION_KEYS || '',
+    activeVersion: env.CHAT_ENCRYPTION_ACTIVE_VERSION || '',
+  }),
+
   // NFR-M7: thresholds are configuration, not hard-coded in business logic.
   limits: Object.freeze({
     maxFileBytes: num(env.MAX_FILE_BYTES, 20 * 1024 * 1024), // matches files.size_bytes CHECK (20 MB)
@@ -62,9 +68,12 @@ export function assertConfig() {
   if (!config.supabase.url) missing.push('SUPABASE_URL');
   if (!config.supabase.anonKey) missing.push('SUPABASE_ANON_KEY');
   if (!config.supabase.serviceRoleKey) missing.push('SUPABASE_SERVICE_ROLE_KEY');
+  if (!config.chatEncryption.keys) missing.push('CHAT_ENCRYPTION_KEYS');
+  if (!config.chatEncryption.activeVersion) missing.push('CHAT_ENCRYPTION_ACTIVE_VERSION');
   if (missing.length) {
     throw new Error(`Missing required environment variables: ${missing.join(', ')}. Copy backend/.env.example to backend/.env and fill them in.`);
   }
+  parseChatEncryptionConfig(config.chatEncryption.keys, config.chatEncryption.activeVersion);
   if (/YOUR|PROJECT_REF|REGION/.test(config.db.url)) {
     throw new Error('DATABASE_URL still contains placeholder text. Paste the real Supabase connection string.');
   }
