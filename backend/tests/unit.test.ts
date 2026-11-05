@@ -38,6 +38,8 @@ test('validators', () => {
   assert.equal(v.like('50%_off'), '%50\\%\\_off%');
   assert.equal(v.wordCount('  one two  three '), 3);
   assert.equal(v.slugify('Probability & Statistics'), 'probability-statistics');
+  assert.equal(v.code('123456'), '123456');
+  assert.throws(() => v.code('1234567'));
   assert.throws(() => v.code('12ab56'));
 });
 

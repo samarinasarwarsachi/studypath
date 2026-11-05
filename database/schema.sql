@@ -2,7 +2,7 @@
 -- StudyPath - Supabase PostgreSQL schema
 -- Uses Supabase Auth (auth.users) for identity; Express backend uses service-role key only.
 -- RLS is enabled on application tables; direct client table access is intentionally blocked.
--- 30 application tables. Run on a NEW/empty Supabase project. Review deployment notes at the end.
+-- 31 application tables. Run on a NEW/empty Supabase project. Review deployment notes at the end.
 -- =====================================================================
 CREATE EXTENSION IF NOT EXISTS citext;
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
@@ -34,6 +34,7 @@ INSERT INTO membership_tiers VALUES (1,'Bronze',0),(2,'Silver',50),(3,'Golden',1
 CREATE TABLE users (
   id                 UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
   username           CITEXT NOT NULL UNIQUE,
+  full_name          TEXT NOT NULL DEFAULT '',
   email              CITEXT NOT NULL UNIQUE,
   role               user_role NOT NULL DEFAULT 'student',
   status             account_status NOT NULL DEFAULT 'active',
@@ -72,6 +73,14 @@ CREATE TABLE user_activity_days (
   activity_date DATE NOT NULL,
   PRIMARY KEY (user_id, activity_date)
 );
+
+CREATE TABLE auth_verification_attempts (
+  email_hash        CHAR(64) PRIMARY KEY,
+  failed_attempts   SMALLINT NOT NULL DEFAULT 0 CHECK (failed_attempts >= 0),
+  window_started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  locked_until      TIMESTAMPTZ
+);
+REVOKE ALL ON TABLE public.auth_verification_attempts FROM anon, authenticated;
 
 -- ---------- COURSES ----------
 CREATE TABLE creators (
@@ -154,19 +163,27 @@ SET search_path = ''
 AS $$
 DECLARE
   base_username TEXT;
+  full_name TEXT;
 BEGIN
+  full_name := COALESCE(
+    NULLIF(NEW.raw_user_meta_data ->> 'full_name', ''),
+    NULLIF(NEW.raw_user_meta_data ->> 'name', ''),
+    ''
+  );
   base_username := COALESCE(
     NULLIF(NEW.raw_user_meta_data ->> 'username', ''),
+    NULLIF(full_name, ''),
     split_part(COALESCE(NEW.email, 'student'), '@', 1)
   );
   base_username := regexp_replace(lower(base_username), '[^a-z0-9_.-]', '_', 'g');
   base_username := left(COALESCE(NULLIF(base_username, ''), 'student'), 40)
                    || '_' || left(replace(NEW.id::text, '-', ''), 8);
 
-  INSERT INTO public.users (id, username, email, is_verified)
-  VALUES (NEW.id, base_username, NEW.email, NEW.email_confirmed_at IS NOT NULL)
+  INSERT INTO public.users (id, username, full_name, email, is_verified)
+  VALUES (NEW.id, base_username, full_name, NEW.email, NEW.email_confirmed_at IS NOT NULL)
   ON CONFLICT (id) DO UPDATE
     SET email = EXCLUDED.email,
+        full_name = COALESCE(NULLIF(public.users.full_name, ''), NULLIF(EXCLUDED.full_name, ''), public.users.full_name),
         is_verified = EXCLUDED.is_verified,
         updated_at = now();
 

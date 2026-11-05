@@ -3,6 +3,7 @@
 //   TEST_DATABASE_URL=postgresql://user:pass@127.0.0.1:5432/sp_test npm test
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import http from 'node:http';
 import pg from 'pg';
 import type { AddressInfo } from 'node:net';
@@ -135,6 +136,12 @@ test('public landing returns a clean 503 when its database query fails', { skip 
 
 test('registration -> e-mail code -> login; chosen username replaces the trigger suffix', { skip }, async () => {
   U.alice = await signUp('alice_1'); U.bob = await signUp('bob_2'); U.root = await signUp('root_admin', { admin: true });
+  const { clearAuthCache } = await import('../src/middleware/auth.js');
+  await pool.query('update users set is_verified = false where id = $1', [U.alice.id]);
+  clearAuthCache();
+  assert.equal((await call('GET', '/me', { token: U.alice.token })).status, 403, 'unverified accounts cannot use protected routes');
+  await pool.query('update users set is_verified = true where id = $1', [U.alice.id]);
+  clearAuthCache();
   assert.equal(U.alice.me.username, 'alice_1');
   assert.equal(U.alice.me.tier, 'Bronze');
   assert.equal(U.alice.me.streak, 1);
@@ -198,21 +205,45 @@ test('registration -> e-mail code -> login; chosen username replaces the trigger
   assert.equal(fakes.otpVerifications.at(-1).type, 'recovery');
 });
 
+test('verification locks after five incorrect codes and clears after a valid code', { skip }, async () => {
+  const email = 'verify_lock@test.dev';
+  const attemptKey = createHash('sha256').update(email).digest('hex');
+  try {
+    const registration = await call('POST', '/auth/register', { body: { full_name: 'Verify Lock', email, password: 'passw0rdX' } });
+    assert.equal(registration.status, 201);
+    const statuses = [];
+    for (let i = 0; i < 5; i++) statuses.push((await call('POST', '/auth/verify', { body: { email, code: '000000' } })).status);
+    assert.deepEqual(statuses, [400, 400, 400, 400, 429]);
+    assert.equal((await call('POST', '/auth/verify', { body: { email, code: '123456' } })).status, 429);
+    await pool.query('update auth_verification_attempts set locked_until = now() - interval \'1 second\' where email_hash = $1', [attemptKey]);
+    assert.equal((await call('POST', '/auth/verify', { body: { email, code: '123456' } })).status, 200);
+    assert.equal((await pool.query('select 1 from auth_verification_attempts where email_hash = $1', [attemptKey])).rowCount, 0);
+  } finally {
+    await pool.query('delete from auth.users where email=$1', [email]);
+  }
+});
+
 test('profile: edit, 60-word bio limit, theme, sharing', { skip }, async () => {
   const t = U.alice.token;
   assert.equal((await call('PATCH', '/me', { token: t, body: { bio: 'word '.repeat(61) } })).status, 400);
-  const r = await call('PATCH', '/me', { token: t, body: { bio: 'CSE student', status: 'Busy', theme: 'dark', sharing: true } });
+  const r = await call('PATCH', '/me', { token: t, body: { full_name: 'Alice Student', username: 'alice_custom', bio: 'CSE student', status: 'Busy', theme: 'dark', sharing: true } });
   assert.equal(r.status, 200);
   assert.deepEqual([r.data.bio, r.data.status, r.data.theme, r.data.sharing], ['CSE student', 'Busy', 'dark', true]);
+  assert.deepEqual([r.data.full_name, r.data.username], ['Alice Student', 'alice_custom']);
+  const invalidPartial = await call('PATCH', '/me', { token: t, body: { full_name: 'Should not save', bio: 'word '.repeat(61) } });
+  assert.equal(invalidPartial.status, 400);
+  assert.equal((await call('GET', '/me', { token: t })).data.full_name, 'Alice Student');
   assert.equal((await call('PATCH', '/me', { token: t, body: { theme: 'neon' } })).status, 400);
   assert.equal((await call('PATCH', '/me', { token: t, body: { sharing: 'yes' } })).status, 400);
   await call('PATCH', '/me', { token: t, body: { sharing: false } });
+  await call('PATCH', '/me', { token: t, body: { username: 'alice_1' } });
 });
 
 test('settings: change password and e-mail with code', { skip }, async () => {
   const t = U.bob.token;
   assert.equal((await call('POST', '/me/password', { token: t, body: { password: 'newpass123', confirm: 'different1' } })).status, 400);
-  assert.equal((await call('POST', '/me/password', { token: t, body: { password: 'newpass123', confirm: 'newpass123' } })).status, 200);
+  assert.equal((await call('POST', '/me/password', { token: t, body: { current_password: 'wrong-password', password: 'newpass123', confirm: 'newpass123' } })).status, 400);
+  assert.equal((await call('POST', '/me/password', { token: t, body: { current_password: 'passw0rdX', password: 'newpass123', confirm: 'newpass123' } })).status, 200);
   assert.equal((await call('POST', '/me/email', { token: t, body: { email: 'bob_new@test.dev', confirm: 'bob_new@test.dev' } })).data.needs_code, true);
   assert.equal((await call('POST', '/me/email/confirm', { token: t, body: { email: 'bob_new@test.dev', code: '000000' } })).status, 400);
   assert.equal((await call('POST', '/me/email/confirm', { token: t, body: { email: 'bob_new@test.dev', code: '123456' } })).status, 200);

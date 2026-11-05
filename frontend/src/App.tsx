@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Routes, Route, NavLink, Navigate } from 'react-router-dom';
-import { api } from './api';
+import { api, logout } from './api';
 import { getSupabaseClient, isSupabaseConfigured } from './authClient';
 import * as P from './Pages.tsx';
 
@@ -13,6 +13,7 @@ const LINKS = [
 export default function App() {
   const [me, setMe] = useState(null), [authed, setAuthed] = useState(!!localStorage.token), [unread, setUnread] = useState(0);
   const [authReady, setAuthReady] = useState(!!localStorage.token), [authError, setAuthError] = useState('');
+  const [profileLoading, setProfileLoading] = useState(!!localStorage.token), [profileError, setProfileError] = useState('');
 
   useEffect(() => {
     if (authReady) return;
@@ -52,13 +53,49 @@ export default function App() {
 
   useEffect(() => {
     if (!authed) return;
-    api('/me').then(u => { setMe(u); document.body.dataset.theme = u.theme; }).catch(() => {});
     const poll = () => api('/notifications').then((n: any[]) => setUnread(n.filter((x: any) => !x.read).length)).catch(() => {});
     poll(); const i = setInterval(poll, 15000); return () => clearInterval(i);
   }, [authed]);
 
+  useEffect(() => {
+    if (!authed) return;
+    let active = true;
+    setProfileLoading(true);
+    setProfileError('');
+    api('/me')
+      .then(profile => {
+        if (!active) return;
+        setMe(profile);
+        document.body.dataset.theme = profile.theme;
+      })
+      .catch(error => {
+        if (active) setProfileError(error.message || 'Could not load your profile.');
+      })
+      .finally(() => { if (active) setProfileLoading(false); });
+    return () => { active = false; };
+  }, [authed]);
+
+  const retryProfile = async () => {
+    setProfileLoading(true);
+    setProfileError('');
+    try {
+      const profile = await api('/me');
+      setMe(profile);
+      document.body.dataset.theme = profile.theme;
+    } catch (error) {
+      setProfileError(error.message || 'Could not load your profile.');
+    } finally {
+      setProfileLoading(false);
+    }
+  };
+
   if (!authReady) return <div className="authpage"><div className="authin"><p className="c">Finishing sign-in…</p></div></div>;
   if (!authed) return <div className="authpage"><div className="authin"><P.Auth authError={authError} onLogin={() => setAuthed(true)} /></div></div>;
+  if (!me || profileLoading) return (
+    <div className="authpage"><div className="authin">
+      {profileError ? <><p className="err">Your profile could not be loaded: {profileError}</p><button className="pill" onClick={retryProfile}>Try again</button><button className="pill alt" onClick={logout}>Sign out</button></> : <p className="c">Loading your StudyPath profile…</p>}
+    </div></div>
+  );
 
   const R = (path: string, el: React.ReactNode) => <Route path={path} element={el} />;
   const links = me?.role === 'admin' ? [...LINKS, ['/admin', '🛡️', 'Admin']] : LINKS;

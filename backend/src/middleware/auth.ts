@@ -25,7 +25,7 @@ const toCache = (key, user) => {
 export const clearAuthCache = () => cache.clear();
 
 const LOAD_USER = `
-  select u.id, u.username, u.email, u.role, u.status,
+  select u.id, u.username, u.email, u.role, u.status, u.is_verified,
          p.timezone,
          (u.status = 'suspended' or exists (
             select 1 from user_sanctions s
@@ -47,6 +47,7 @@ export function makeAuthMiddleware(authService: typeof import('../services/auth.
         if (!identity) throw new HttpError(401, 'Unauthorized');
         user = await one(LOAD_USER, [identity.id]);
         if (!user) throw new HttpError(401, 'Account not found');
+        if (!user.is_verified) throw new HttpError(403, 'Please verify your e-mail first');
         toCache(token, user);
       }
       if (user.suspended) throw new HttpError(403, 'Your account is suspended');

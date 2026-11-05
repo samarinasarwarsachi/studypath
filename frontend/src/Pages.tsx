@@ -9,6 +9,7 @@ const ago = (d: string | number | Date) => { const m = Math.round((Date.now() - 
 const Err = ({ e }: { e?: string }) => e ? <p className="err">{e}</p> : null;
 const Back = () => { const n = useNavigate(); return <button className="ci" onClick={() => n(-1)}>‹</button>; };
 const Modal = ({ onClose, children }: { onClose: () => void; children: React.ReactNode }) => <div className="modal"><div className="mbox"><button className="ci" onClick={onClose}>‹</button>{children}</div></div>;
+const wordCount = (s: string) => s.trim() ? s.trim().split(/\s+/).length : 0;
 const Search = ({ v, set, ph, onEnter }: { v: string; set: (value: string) => void; ph: string; onEnter?: () => void }) => <div className="search"><input value={v} placeholder={ph} onChange={e => set(e.target.value)} onKeyDown={e => e.key === 'Enter' && onEnter && onEnter()} /><span>🔍</span></div>;
 const Tiles = ({ list, to }: { list: any; to: (item: any) => string }) => <div className="grid">{L(list).map(c => <Link key={c.id || c.title} className="tile" to={to(c)}>{c.title}</Link>)}</div>;
 const Av = ({ n }: { n?: string }) => <div className="av">{(n || '?').slice(0, 2).replace(/^./, c => c.toUpperCase())}</div>;
@@ -55,27 +56,54 @@ export function Home({ me }: { me: any }) {
 
 /* ---------- Profile ---------- */
 export function Profile({ me, setMe }: { me: any; setMe: (profile: any) => void }) {
-  const [ed, setEd] = useState(false), [f, setF] = useState<{ bio?: string; status?: string; sharing?: boolean }>({}), [er, setEr] = useState(''), [nt] = useLoad('/notifications');
+  const [ed, setEd] = useState(false), [f, setF] = useState<{ full_name?: string; username?: string; bio?: string; status?: string }>({}), [er, setEr] = useState(''), [busy, setBusy] = useState(false), [nt] = useLoad('/notifications');
   if (!me) return null;
   const unread = L(nt).filter(x => !x.read).length;
-  const save = async () => { try { setMe(await api('/me', { method: 'PATCH', body: f })); setEd(false); } catch (x) { setEr(x.message); } };
+  const save = async () => {
+    setEr('');
+    if (wordCount(f.bio || '') > 60) { setEr('Bio must be 60 words or fewer'); return; }
+    if (!/^[A-Za-z0-9_.-]{3,30}$/.test(f.username || '')) { setEr('Username must be 3-30 characters and use letters, digits, dot, dash, or underscore'); return; }
+    setBusy(true);
+    try { setMe(await api('/me', { method: 'PATCH', body: f })); setEd(false); }
+    catch (x) { setEr(x.message); }
+    finally { setBusy(false); }
+  };
+  const changeSharing = async (sharing: boolean) => {
+    setEr('');
+    try { setMe(await api('/me', { method: 'PATCH', body: { sharing } })); }
+    catch (x) { setEr(x.message); }
+  };
+  const changeAvatar = async (file?: File) => {
+    if (!file) return;
+    setEr(''); setBusy(true);
+    const form = new FormData(); form.append('file', file);
+    try { setMe(await api('/me/avatar', { method: 'POST', form })); }
+    catch (x) { setEr(x.message); }
+    finally { setBusy(false); }
+  };
   return (
     <div>
       <div className="hd">
-        <div><h1 className="big sm">{me.username}</h1><p>🔥 Current Streak {me.streak}d</p><p>◌ Status: {me.status}</p><p>⭐ Membership: {me.tier}</p></div>
-        <div className="avwrap"><Link to="/notifications" className="bellb">🔔{unread > 0 && <i>{unread}</i>}</Link><div className="avbig">🐻</div>
-          <button className="pill sm" onClick={() => { setF({ bio: me.bio, status: me.status, sharing: me.sharing }); setEd(true); }}>Edit Profile</button></div>
+        <div><h1 className="big sm">{me.full_name || me.username}</h1><p>@{me.username} · {me.email}</p><p>🔥 Current Streak {me.streak}d</p><p>◌ Status: {me.status}</p><p>⭐ Membership: {me.tier}</p><p>Resource sharing: {me.sharing ? 'On' : 'Off'}</p></div>
+        <div className="avwrap"><Link to="/notifications" className="bellb">🔔{unread > 0 && <i>{unread}</i>}</Link>
+          <div className="avbig">{me.avatar_url ? <img src={me.avatar_url} alt="Profile" /> : <span>{(me.full_name || me.username || '?').slice(0, 1).toUpperCase()}</span>}</div>
+          <label className="pill alt sm avatar-upload">{busy ? 'Uploading…' : 'Change picture'}<input type="file" accept="image/png,image/jpeg,image/gif,image/webp" disabled={busy} onChange={e => { changeAvatar(e.target.files?.[0]); e.currentTarget.value = ''; }} /></label>
+          <button className="pill sm" onClick={() => { setEr(''); setF({ full_name: me.full_name || '', username: me.username, bio: me.bio || '', status: me.status }); setEd(true); }}>Edit Profile</button></div>
       </div>
+      <div className="card row profile-sharing"><span>Allow students to find resources in my collection</span><button className={'pill sm' + (me.sharing ? '' : ' alt')} aria-pressed={!!me.sharing} onClick={() => changeSharing(!me.sharing)}>{me.sharing ? 'Sharing on' : 'Sharing off'}</button></div>
+      <Err e={er} />
       <div className="grid grid2" style={{ marginTop: 20 }}>
         {([['Courses', '🎓', '/courses'], ['Notes', '✍️', '/notes'], ['Books', '📖', '/books'], ['Research', '⏱️', '/research']] as const).map(([t, i, to]) => <Link key={t} className="tile big" to={to}>{t}<span>{i}</span></Link>)}
       </div>
       <p className="c b">More Features Coming Soon</p>
       {me.role === 'admin' && <p className="c"><Link to="/admin">Admin dashboard</Link></p>}
       {ed && <Modal onClose={() => setEd(false)}><h3>Edit Profile</h3>
-        <textarea rows={3} placeholder="Student bio (under 60 words)" value={f.bio || ''} onChange={e => setF({ ...f, bio: e.target.value })} />
-        <select value={f.status} onChange={e => setF({ ...f, status: e.target.value })}><option>Open For Research</option><option>Busy</option><option>Studying</option></select>
-        <label><input type="checkbox" style={{ width: 'auto' }} checked={!!f.sharing} onChange={e => setF({ ...f, sharing: e.target.checked })} /> Enable resource sharing</label>
-        <Err e={er} /><button className="pill" style={{ width: '100%' }} onClick={save}>Save</button></Modal>}
+        <label>Full name<input maxLength={80} value={f.full_name || ''} onChange={e => setF({ ...f, full_name: e.target.value })} /></label>
+        <label>Username<input maxLength={30} value={f.username || ''} onChange={e => setF({ ...f, username: e.target.value })} /></label>
+        <label>Bio<textarea rows={3} maxLength={600} placeholder="Tell other students about yourself" value={f.bio || ''} onChange={e => setF({ ...f, bio: e.target.value })} /></label>
+        <p className="c">{wordCount(f.bio || '')}/60 words</p>
+        <label>Status<input maxLength={40} placeholder="Open for Research" value={f.status || ''} onChange={e => setF({ ...f, status: e.target.value })} /></label>
+        <Err e={er} /><div className="row"><button className="pill alt" onClick={() => setEd(false)}>Cancel</button><button className="pill" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save changes'}</button></div></Modal>}
     </div>
   );
 }
@@ -300,21 +328,29 @@ export function Assistant() {
 
 /* ---------- Settings ---------- */
 export function Settings({ setMe }: { setMe: (profile: any) => void }) {
-  const [m, setM] = useState(null), [f, setF] = useState({}), [msg, setMsg] = useState(''), [bl, rb] = useLoad('/blocks'), [cn] = useLoad('/connections');
+  const [m, setM] = useState(null), [f, setF] = useState({}), [msg, setMsg] = useState(''), [bl, setBl] = useState(null), [cn, setCn] = useState(null), [listError, setListError] = useState(''), [listLoading, setListLoading] = useState(false);
+  useEffect(() => {
+    if (m !== 'blk' && m !== 'conn') return;
+    setListLoading(true); setListError('');
+    api(m === 'blk' ? '/blocks' : '/connections')
+      .then(m === 'blk' ? setBl : setCn)
+      .catch(e => setListError(e.message))
+      .finally(() => setListLoading(false));
+  }, [m]);
   const close = () => { setM(null); setMsg(''); setF({}); };
   const submit = (path: string) => api(path, { method: 'POST', body: f }).then(d => setMsg(d?.needs_code ? 'A code was sent to the new e-mail. Enter it below to confirm.' : 'Updated!')).catch(e => setMsg(e.message));
-  const theme = (t: string) => api('/me', { method: 'PATCH', body: { theme: t } }).then(u => { setMe(u); document.body.dataset.theme = t; });
+  const theme = (t: string) => api('/me', { method: 'PATCH', body: { theme: t } }).then(u => { setMe(u); document.body.dataset.theme = t; setMsg('Theme updated.'); }).catch(e => setMsg(e.message));
   const rows = [['pw', 'Change Password'], ['mail', 'Change Mail Address'], ['theme', 'Theme'], ['conn', 'My Connections'], ['blk', 'Blocked Accounts']];
   return (
     <div><h1>⚙ Settings</h1><div style={{ marginTop: 40 }}>{rows.map(([k, t]) => <button key={k} className="set" onClick={() => setM(k)}>{t}<span>➤</span></button>)}</div>
       <button className="pill alt" style={{ width: '100%', marginTop: 30 }} onClick={logout}>Log out</button>
       {m && <Modal onClose={close}>
-        {m === 'pw' && <><h3>Change Password</h3><input type="password" placeholder="Enter New Pass:" onChange={e => setF({ ...f, password: e.target.value })} /><input type="password" placeholder="Confirm Pass:" onChange={e => setF({ ...f, confirm: e.target.value })} /><button className="pill" onClick={() => submit('/me/password')}>Change</button></>}
+        {m === 'pw' && <><h3>Change Password</h3><input type="password" autoComplete="current-password" placeholder="Current password" onChange={e => setF({ ...f, current_password: e.target.value })} /><input type="password" autoComplete="new-password" placeholder="New password (8+ characters, letters and digits)" onChange={e => setF({ ...f, password: e.target.value })} /><input type="password" autoComplete="new-password" placeholder="Confirm new password" onChange={e => setF({ ...f, confirm: e.target.value })} /><button className="pill" onClick={() => submit('/me/password')}>Change</button></>}
         {m === 'mail' && <><h3>Change Mail</h3><input placeholder="Enter New Mail ID:" onChange={e => setF({ ...f, email: e.target.value })} /><input placeholder="Confirm Mail ID:" onChange={e => setF({ ...f, confirm: e.target.value })} /><button className="pill" onClick={() => submit('/me/email')}>Send code</button><input placeholder="Code from the new e-mail" onChange={e => setF({ ...f, code: e.target.value })} /><button className="pill alt" onClick={() => submit('/me/email/confirm')}>Confirm</button></>}
         {m === 'theme' && <><h3>Theme</h3><div className="row2"><button className="pill" onClick={() => theme('dark')}>Dark</button><button className="pill" onClick={() => theme('light')}>Light</button></div></>}
-        {m === 'conn' && <><h3>My Connections</h3>{L(cn).length ? L(cn).map(u => <div key={u.id} className="card row"><Av n={u.username} />{u.username}</div>) : <p className="c">No connections yet.</p>}</>}
-        {m === 'blk' && <><h3>Blocked Accounts</h3>{L(bl).length ? L(bl).map(u => <div key={u.id} className="card row">{u.username}<button className="pill sm" onClick={async () => { await api('/blocks/' + u.id, { method: 'DELETE' }); rb(); }}>Unblock</button></div>) : <p className="c">No blocked accounts.</p>}</>}
-        <Err e={msg} />
+        {m === 'conn' && <><h3>My Connections</h3>{listLoading ? <p className="c">Loading connections…</p> : listError ? <Err e={listError} /> : L(cn).length ? L(cn).map(u => <div key={u.id} className="card row"><Av n={u.full_name || u.username} /><div style={{ flex: 1 }}><b>{u.full_name || u.username}</b><br /><small>@{u.username} · {u.status} · {u.tier}</small></div></div>) : <p className="c">No connections yet.</p>}</>}
+        {m === 'blk' && <><h3>Blocked Accounts</h3>{listLoading ? <p className="c">Loading blocked accounts…</p> : listError ? <Err e={listError} /> : L(bl).length ? L(bl).map(u => <div key={u.id} className="card row"><div><b>{u.full_name || u.username}</b><br /><small>@{u.username} · {u.status}</small></div><button className="pill sm" onClick={async () => { try { await api('/blocks/' + u.id, { method: 'DELETE' }); setBl(L(bl).filter(x => x.id !== u.id)); } catch (e) { setListError(e.message); } }}>Unblock</button></div>) : <p className="c">No blocked accounts.</p>}</>}
+        {msg && <p className="c">{msg}</p>}
       </Modal>}
     </div>
   );
