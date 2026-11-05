@@ -4,6 +4,7 @@ export interface AuthenticatedUser {
   email: string;
   role: 'student' | 'admin';
   status: string;
+  is_verified: boolean;
   timezone: string;
   suspended: boolean;
 }

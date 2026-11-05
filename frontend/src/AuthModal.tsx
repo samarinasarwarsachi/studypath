@@ -4,7 +4,7 @@ import { api } from './api';
 import { getSupabaseClient } from './authClient';
 import { TEXT } from './content.ts';
 
-type AuthMode = 'in' | 'up' | 'verify' | null;
+type AuthMode = 'in' | 'up' | 'verify' | 'forgot' | 'reset' | null;
 type AuthModalProps = {
   mode: AuthMode;
   setMode: (mode: AuthMode) => void;
@@ -21,6 +21,7 @@ type AuthModalProps = {
  */
 export default function AuthModal({ mode, setMode, onLogin, authError }: AuthModalProps) {
   const [f, setF] = useState<Record<string, string>>({}), [er, setEr] = useState(''), [info, setInfo] = useState(''), [busy, setBusy] = useState(false);
+  const [showPassword, setShowPassword] = useState(false), [seconds, setSeconds] = useState(0), [expiresAt, setExpiresAt] = useState(0);
   const firstField = useRef<HTMLInputElement | null>(null);
   const isOpen = !!mode;
 
@@ -36,11 +37,23 @@ export default function AuthModal({ mode, setMode, onLogin, authError }: AuthMod
 
   // every time the mode changes: clear the error and focus the first field
   useEffect(() => { if (isOpen) { setEr(authError || ''); firstField.current?.focus(); } }, [mode, authError]);
+  useEffect(() => {
+    if (mode === 'verify' && expiresAt) setSeconds(Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000)));
+  }, [mode, expiresAt]);
+  useEffect(() => {
+    if (mode !== 'verify' || seconds <= 0) return;
+    const timer = window.setTimeout(() => setSeconds(seconds - 1), 1000);
+    return () => window.clearTimeout(timer);
+  }, [mode, seconds]);
 
   if (!isOpen) return null;
 
   const set = (k: string) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value });
-  const switchTo = (m: AuthMode) => { setInfo(''); setMode(m); };
+  const switchTo = (m: AuthMode) => {
+    setEr(''); setInfo(''); setShowPassword(false);
+    if (m === 'verify' && !expiresAt) setExpiresAt(Date.now() + 10 * 60 * 1000);
+    setMode(m);
+  };
 
   const signInWithGoogle = async () => {
     setEr(''); setBusy(true);
@@ -65,26 +78,48 @@ export default function AuthModal({ mode, setMode, onLogin, authError }: AuthMod
         localStorage.token = token; localStorage.refresh = refresh_token || '';
         onLogin();
       } else if (mode === 'up') {
-        await api('/auth/register', { method: 'POST', body: { username: f.username, email: f.email, password: f.password } });
+        if (f.password !== f.confirm) throw new Error('Passwords must match');
+        await api('/auth/register', { method: 'POST', body: { full_name: f.full_name, email: f.email, password: f.password } });
+        setExpiresAt(Date.now() + 10 * 60 * 1000);
         setMode('verify'); setInfo('Enter the 6-digit code sent to your e-mail.');
-      } else {
+      } else if (mode === 'verify') {
         await api('/auth/verify', { method: 'POST', body: { email: f.email, code: f.code } });
         setMode('in'); setInfo('Verified! Please sign in.');
+      } else if (mode === 'forgot') {
+        await api('/auth/forgot', { method: 'POST', body: { email: f.email } });
+        setMode('reset'); setInfo('If an account exists for that address, a recovery code has been sent.');
+      } else {
+        if (f.password !== f.confirm) throw new Error('Passwords must match');
+        await api('/auth/reset', { method: 'POST', body: { email: f.email, code: f.code, password: f.password } });
+        setMode('in'); setInfo('Password updated. Please sign in.');
       }
     } catch (x) { setEr(x.message); }
     finally { setBusy(false); }
   };
 
-  const resend = () => api('/auth/resend', { method: 'POST', body: { email: f.email } }).then(() => setInfo('New code sent.')).catch(x => setEr(x.message));
+  const resend = async () => {
+    setEr(''); setBusy(true);
+    try { await api('/auth/resend', { method: 'POST', body: { email: f.email } }); setInfo('If the account can be verified, a new code has been sent.'); setExpiresAt(Date.now() + 10 * 60 * 1000); }
+    catch (x) { setEr(x.message); }
+    finally { setBusy(false); }
+  };
 
-  const submitLabel = mode === 'verify' ? 'Verify' : mode === 'in' ? TEXT.signIn : TEXT.signUp;
+  const submitLabel = mode === 'verify' ? 'Verify' : mode === 'in' ? TEXT.signIn : mode === 'up' ? TEXT.signUp : mode === 'forgot' ? 'Send recovery code' : 'Reset password';
+  const passwordInput = (key: 'password' | 'confirm', placeholder: string, autoComplete: string) => (
+    <div className="password-field">
+      <input type={showPassword ? 'text' : 'password'} placeholder={placeholder} autoComplete={autoComplete} value={f[key] || ''} onChange={set(key)} required minLength={8} />
+      <button type="button" className="password-toggle" aria-label={showPassword ? 'Hide password' : 'Show password'} onClick={() => setShowPassword(!showPassword)}>
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z" /><circle cx="12" cy="12" r="3" />{showPassword && <path d="m3 3 18 18" />}</svg>
+      </button>
+    </div>
+  );
 
   return createPortal(
     <div className="am" onMouseDown={(e: React.MouseEvent<HTMLDivElement>) => e.target === e.currentTarget && setMode(null)}>
       <div className="am__panel" role="dialog" aria-modal="true" aria-label={submitLabel}>
         <div className="am__top">
-          {mode === 'verify' ? (
-            <h2 className="am__title">Verify</h2>
+          {mode === 'verify' || mode === 'forgot' || mode === 'reset' ? (
+            <h2 className="am__title">{mode === 'verify' ? 'Verify e-mail' : mode === 'forgot' ? 'Forgot password' : 'Reset password'}</h2>
           ) : (
             <div className="am__tabs">
               <button type="button" className={'am__tab' + (mode === 'in' ? ' on' : '')} onClick={() => switchTo('in')}>{TEXT.signIn}</button>
@@ -94,7 +129,7 @@ export default function AuthModal({ mode, setMode, onLogin, authError }: AuthMod
           <button type="button" className="am__close" onClick={() => setMode(null)} aria-label="Close">×</button>
         </div>
 
-        {mode !== 'verify' && (
+        {(mode === 'in' || mode === 'up') && (
           <>
             <button type="button" className="pill alt am__google" onClick={signInWithGoogle} disabled={busy}>
               <svg aria-hidden="true" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5Z" /><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.74 7.18l7.73 6C44.43 38.03 46.98 31.8 46.98 24.55Z" /><path fill="#FBBC05" d="M10.53 28.59A14.4 14.4 0 0 1 9.75 24c0-1.59.27-3.13.76-4.59l-7.98-6.19A23.9 23.9 0 0 0 0 24c0 3.87.93 7.52 2.56 10.78l7.97-6.19Z" /><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.91-5.8l-7.73-6c-2.13 1.43-4.86 2.28-8.18 2.28-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48Z" /></svg>
@@ -105,11 +140,12 @@ export default function AuthModal({ mode, setMode, onLogin, authError }: AuthMod
         )}
 
         <form className="am__form" onSubmit={submit}>
-          {mode === 'up' && <input ref={firstField} placeholder="Username" autoComplete="username" value={f.username || ''} onChange={set('username')} />}
-          <input ref={mode === 'up' ? null : firstField} type="email" placeholder="E-mail" autoComplete="email" value={f.email || ''} onChange={set('email')} />
-          {mode === 'verify'
-            ? <input placeholder="6-digit code" inputMode="numeric" autoComplete="one-time-code" value={f.code || ''} onChange={set('code')} />
-            : <input type="password" placeholder="Password" autoComplete={mode === 'up' ? 'new-password' : 'current-password'} value={f.password || ''} onChange={set('password')} />}
+          {mode === 'up' && <input ref={firstField} placeholder="Full name" autoComplete="name" value={f.full_name || ''} onChange={set('full_name')} required maxLength={80} />}
+          {mode !== 'verify' && <input ref={mode === 'up' ? null : firstField} type="email" placeholder="E-mail" autoComplete="email" value={f.email || ''} onChange={set('email')} required readOnly={mode === 'reset'} />}
+          {(mode === 'in' || mode === 'up') && passwordInput('password', 'Password (8+ characters, letters and digits)', mode === 'up' ? 'new-password' : 'current-password')}
+          {(mode === 'up' || mode === 'reset') && passwordInput('confirm', 'Confirm password', 'new-password')}
+          {(mode === 'verify' || mode === 'reset') && <input placeholder="6-digit code" inputMode="numeric" autoComplete="one-time-code" value={f.code || ''} onChange={set('code')} required pattern="[0-9]{6}" maxLength={6} />}
+          {mode === 'verify' && <p className="c">Code expires in {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}.</p>}
 
           {er && <p className="err">{er}</p>}
           {info && <p className="c">{info}</p>}
@@ -117,8 +153,10 @@ export default function AuthModal({ mode, setMode, onLogin, authError }: AuthMod
           <button type="submit" className="pill am__submit" disabled={busy}>{busy ? '...' : submitLabel}</button>
         </form>
 
-        {mode !== 'verify' && <p className="c"><button type="button" className="am__link" onClick={() => switchTo('verify')}>Have a verification code?</button></p>}
-        {mode === 'verify' && <button type="button" className="pill alt am__submit" onClick={resend}>Resend code</button>}
+        {mode === 'in' && <p className="c"><button type="button" className="am__link" onClick={() => switchTo('forgot')}>Forgot password?</button></p>}
+        {mode === 'in' && <p className="c"><button type="button" className="am__link" onClick={() => switchTo('verify')}>Have a verification code?</button></p>}
+        {mode === 'verify' && <button type="button" className="pill alt am__submit" onClick={resend} disabled={busy}>Resend code</button>}
+        {(mode === 'forgot' || mode === 'reset' || mode === 'verify') && <p className="c"><button type="button" className="am__link" onClick={() => switchTo('in')}>Back to Sign In</button></p>}
       </div>
     </div>,
     document.body

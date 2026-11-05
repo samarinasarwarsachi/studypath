@@ -1,20 +1,23 @@
 import { Router } from 'express';
-import { one, tx } from '../db.js';
+import { one, query, tx } from '../db.js';
 import { wrap, bad } from '../middleware/errors.js';
 import { limit, byUser } from '../middleware/limits.js';
 import * as v from '../middleware/validate.js';
 import { config } from '../config.js';
 import { clearAuthCache } from '../middleware/auth.js';
 import type { AppDependencies } from '../types/app.js';
+import { upload, saveUpload, discardFile, extOf } from '../services/files.js';
 
 const PROFILE = `
-  select u.id, u.username, u.email, u.role,
+  select u.id, u.username, u.full_name, u.email, u.role,
          p.bio, p.status_text as status, p.resource_sharing_enabled as sharing,
          p.membership_points as points, t.name as tier, p.theme,
-         p.streak_current as streak, p.streak_best, p.timezone, p.avatar_file_id
+         p.streak_current as streak, p.streak_best, p.timezone, p.avatar_file_id,
+         f.storage_key as avatar_storage_key
     from users u
     join user_profiles p on p.user_id = u.id
     join membership_tiers t on t.id = p.tier_id
+    left join files f on f.id = p.avatar_file_id and f.deleted_at is null
    where u.id = $1`;
 
 // Records today's activity (user's own time zone) and maintains the streak in one atomic statement.
@@ -38,19 +41,34 @@ const TOUCH_STREAK = `
 const COLORS = { white: '#FFFFFF', peach: '#FDD8A8', blue: '#8FD3F6' };
 export const colorToHex = c => (COLORS[c] ?? (/^#[0-9a-fA-F]{6}$/.test(c || '') ? c.toUpperCase() : COLORS.white));
 
-export default function meRoutes({ auth }: Pick<AppDependencies, 'auth'>) {
+export default function meRoutes({ auth, storage }: Pick<AppDependencies, 'auth' | 'storage'>) {
   const r = Router();
+
+  const profile = async userId => {
+    const row = await one(PROFILE, [userId]);
+    if (!row) return null;
+    const avatar_url = row.avatar_storage_key ? await storage.signedUrl(row.avatar_storage_key) : null;
+    const { avatar_storage_key, ...data } = row;
+    return { ...data, avatar_url };
+  };
 
   r.get('/me', wrap(async (req, res) => {
     await tx(t => t.query(TOUCH_STREAK, [req.user.id]));
-    res.json(await one(PROFILE, [req.user.id]));
+    res.json(await profile(req.user.id));
   }));
 
   r.patch('/me', wrap(async (req, res) => {
-    const { bio, status, sharing, theme } = req.body;
-    const sets = [], params = [req.user.id];
+    const { bio, status, sharing, theme, username, full_name } = req.body;
+    const sets = [], params = [req.user.id], userSets = [], userParams = [req.user.id];
     const add = (col, val) => { params.push(val); sets.push(`${col} = $${params.length}`); };
+    const addUser = (col, val) => { userParams.push(val); userSets.push(`${col} = $${userParams.length}`); };
 
+    if (username !== undefined) {
+      addUser('username', v.username(username));
+    }
+    if (full_name !== undefined) {
+      addUser('full_name', v.str(full_name, { name: 'Full name', min: 1, max: 80 }));
+    }
     if (bio !== undefined) {
       const text = v.str(bio, { name: 'Bio', max: 600 });
       if (v.wordCount(text) > config.limits.bioWords) bad('Bio must be 60 words or fewer');
@@ -67,14 +85,34 @@ export default function meRoutes({ auth }: Pick<AppDependencies, 'auth'>) {
       if (!(await one('select 1 from pg_timezone_names where name = $1', [tz]))) bad('Unknown time zone');
       add('timezone', tz);
     }
-    if (sets.length) await one(`update user_profiles set ${sets.join(', ')} where user_id = $1`, params);
-    res.json(await one(PROFILE, [req.user.id]));
+    if (sets.length || userSets.length) await tx(async t => {
+      if (userSets.length) await t.query(`update users set ${userSets.join(', ')} where id = $1`, userParams);
+      if (sets.length) await t.query(`update user_profiles set ${sets.join(', ')} where user_id = $1`, params);
+    });
+    if (userSets.length) clearAuthCache();
+    res.json(await profile(req.user.id));
+  }));
+
+  r.post('/me/avatar', limit({ max: 10, key: byUser }), upload.single('file'), wrap(async (req, res) => {
+    if (!req.file || !['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(extOf(req.file.originalname))) {
+      bad('Choose a PNG, JPEG, GIF, or WebP profile picture');
+    }
+    const db = { one, query };
+    const file = await saveUpload({ db, storage, userId: req.user.id, file: req.file });
+    try {
+      await one('update user_profiles set avatar_file_id = $2 where user_id = $1', [req.user.id, file.id]);
+    } catch (err) {
+      await discardFile({ db, storage, fileRow: file });
+      throw err;
+    }
+    res.json(await profile(req.user.id));
   }));
 
   // FR-50
   r.post('/me/password', limit({ max: 10, key: byUser }), wrap(async (req, res) => {
     if (req.body.password !== req.body.confirm) bad('Passwords must match');
-    await auth.setPassword({ userId: req.user.id, password: v.password(req.body.password) });
+    const currentPassword = v.str(req.body.current_password, { name: 'Current password', min: 1, max: 72 });
+    await auth.setPassword({ userId: req.user.id, email: req.user.email, currentPassword, password: v.password(req.body.password) });
     res.json({ ok: true });
   }));
 
