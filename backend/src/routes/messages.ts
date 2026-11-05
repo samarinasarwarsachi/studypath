@@ -92,7 +92,13 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
 
   // ---- Blocking (FR-36, FR-54)
   r.get('/blocks', wrap(async (req, res) => {
-    res.json(await rows(`select u.id, u.username from blocks k join users u on u.id = k.blocked_id where k.blocker_id = $1 order by u.username`, [req.user.id]));
+    res.json(await rows(
+      `select u.id, u.username, u.full_name, p.status_text as status, t.name as tier
+         from blocks k
+         join users u on u.id = k.blocked_id
+         join user_profiles p on p.user_id = u.id
+         join membership_tiers t on t.id = p.tier_id
+        where k.blocker_id = $1 order by u.username`, [req.user.id]));
   }));
   r.post('/blocks/:uid', wrap(async (req, res) => {
     const target = v.uuid(req.params.uid, 'user id');
@@ -108,7 +114,13 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
 
   // My Connections (FR-53)
   r.get('/connections', wrap(async (req, res) => {
-    res.json(await rows(`select u.id, u.username from v_connections c join users u on u.id = c.peer_id where c.user_id = $1 order by u.username`, [req.user.id]));
+    res.json(await rows(
+      `select u.id, u.username, u.full_name, p.status_text as status, t.name as tier
+         from v_connections c
+         join users u on u.id = c.peer_id
+         join user_profiles p on p.user_id = u.id
+         join membership_tiers t on t.id = p.tier_id
+        where c.user_id = $1 order by u.username`, [req.user.id]));
   }));
 
   return r;

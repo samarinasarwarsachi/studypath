@@ -21,9 +21,9 @@ export function makeFakes(pool) {
 
   const auth = {
     CODE: '123456',
-    async signUp({ email, password, username }) {
+    async signUp({ email, password, fullName, username }) {
       if ((await q('select 1 from auth.users where email=$1', [email])).rowCount) return { userId: null, existing: true };
-      const { rows: [u] } = await q('insert into auth.users(email, raw_user_meta_data) values ($1,$2) returning id', [email, JSON.stringify({ username })]);
+      const { rows: [u] } = await q('insert into auth.users(email, raw_user_meta_data) values ($1,$2) returning id', [email, JSON.stringify({ username, full_name: fullName })]);
       passwords.set(email, password);
       recordOtp(signupOtps, email, 'signup');
       return { userId: u.id, existing: false };
@@ -63,7 +63,11 @@ export function makeFakes(pool) {
       const otp = (type === 'recovery' ? recoveryOtps : signupOtps).get(email);
       if (otp) otp.expiresAt = Date.now() - 1;
     },
-    async setPassword({ userId, password }) { const { rows: [u] } = await q('select email from auth.users where id=$1', [userId]); passwords.set(u.email, password); },
+    async setPassword({ userId, email, currentPassword, password }) {
+      if (passwords.get(email) !== currentPassword) throw new HttpError(400, 'Current password is incorrect');
+      const { rows: [u] } = await q('select email from auth.users where id=$1', [userId]);
+      passwords.set(u.email, password);
+    },
     async requestEmailChange({ token, email }) { pendingEmail.set(email, tokens.get(token)); },
     async confirmEmailChange({ email, code }) {
       if (code !== this.CODE || !pendingEmail.has(email)) throw new HttpError(400, 'Invalid or expired code');

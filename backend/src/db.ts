@@ -71,6 +71,41 @@ export async function ping() {
   return r.rows[0];
 }
 
+
+export async function checkProfileAuthSchema() {
+  const result = await getPool().query(`
+    SELECT
+      current_database() AS database_name,
+      current_user AS database_user,
+      inet_server_addr()::text AS server_address,
+      EXISTS (
+        SELECT 1
+        FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'users'
+          AND column_name = 'full_name'
+      ) AS has_full_name,
+      to_regclass('public.auth_verification_attempts') IS NOT NULL
+        AS has_verification_attempts
+  `);
+
+  console.log('[db] schema diagnostic:', result.rows[0]);
+
+  const schema = result.rows[0];
+  const missing = [];
+
+  if (!schema.has_full_name) missing.push('users.full_name');
+  if (!schema.has_verification_attempts) {
+    missing.push('auth_verification_attempts');
+  }
+
+  if (missing.length) {
+    throw new Error(
+      `Database schema is missing ${missing.join(' and ')}.`
+    );
+  }
+}
+
 export async function closePool() {
   if (pool) { const p = pool; pool = undefined; await p.end(); }
 }

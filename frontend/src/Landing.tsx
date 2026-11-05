@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import AuthModal from './AuthModal.tsx';
 import { TITLE, TAGLINE, TEXT, GOALS, GUEST_COURSES } from './content.ts';
 
-type AuthMode = 'in' | 'up' | 'verify' | null;
+type AuthMode = 'in' | 'up' | 'verify' | 'forgot' | 'reset' | null;
 type LandingProps = {
   onLogin: () => void;
   lamp: React.ReactNode;

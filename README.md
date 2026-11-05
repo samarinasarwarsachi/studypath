@@ -1,12 +1,11 @@
-<<<<<<< HEAD
 # StudyPath
 
 Student study, discussion & resource-sharing platform (CSE 3102 project, Team Batman_Never_Studies).
 
 ```
 StudyPath/
-├─ database/   schema.sql (30 tables, Supabase Auth based) + seed.sql (courses, topics, research fields)
-├─ backend/    Express API  – PostgreSQL via `pg`, Supabase Auth + private Storage, 3 unit + 17 integration tests
+├─ database/   schema.sql (31 tables, Supabase Auth based) + seed.sql (courses, topics, research fields)
+├─ backend/    Express API  – PostgreSQL via `pg`, Supabase Auth + private Storage, 4 unit + 21 integration tests
 └─ frontend/   React + Vite UI (calls /api, proxied to the backend in dev)
 ```
 
@@ -30,8 +29,10 @@ StudyPath/
 
 1. **Create a new, empty Supabase project.** (`schema.sql` creates types/tables and cannot be re-run on a project that already has them.)
 2. **SQL Editor →** run `database/schema.sql`, then `database/seed.sql` (seed is safe to re-run).
+   For an existing StudyPath database, run `database/migrations/20261103_profile_auth.sql` instead of rerunning the schema.
 3. **Authentication → Email Templates → "Confirm signup"**: make the body show the code, e.g. `Your StudyPath code: {{ .Token }}`
    (do the same for "Reset password" and "Change email address"). The UI asks for the 6-digit code, not a link.
+   Set the email OTP expiry to **600 seconds (10 minutes)** in Supabase Auth settings.
 4. **Authentication → Providers → Email:** keep *Confirm email* **on**. Turn **Secure email change off**
    (otherwise Supabase wants a code from both the old *and* the new address).
 5. **Authentication → Providers → Google:** enable Google and add your Google OAuth client ID and secret. In Google Cloud,
@@ -86,7 +87,7 @@ accept → send → save → rate → rank → notes → to-do, plus blocking, m
 | Area | Endpoints |
 |---|---|
 | Auth (public) | `POST /auth/register` `/auth/verify` `/auth/resend` `/auth/login` `/auth/refresh` `/auth/forgot` `/auth/reset` · `POST /auth/logout` (signed in) |
-| Profile & settings | `GET/PATCH /me` · `POST /me/password` · `POST /me/email` + `/me/email/confirm` · `GET/POST/DELETE /blocks` · `GET /connections` |
+| Profile & settings | `GET/PATCH /me` · `POST /me/avatar` · `POST /me/password` (current password required) · `POST /me/email` + `/me/email/confirm` · `GET/POST/DELETE /blocks` · `GET /connections` |
 | Courses | `GET /courses[?q&all]` · `GET /courses/:id` · `GET/POST/DELETE /my-courses[/:id]` · `GET /search?q` |
 | Q&A | `GET/POST /playlists/:id/questions` · `GET /questions/:id` · `POST /questions/:id/answers` · `PATCH/DELETE /questions/:id` `/answers/:id` · `POST /reports` |
 | AI assistant | `POST /ai` · `DELETE /ai/conversation` |
@@ -115,12 +116,12 @@ accept → send → save → rate → rank → notes → to-do, plus blocking, m
 
 * **Usernames**: the sign-up trigger appends a suffix (`name_ab12cd34`) so it can never collide; the API renames the new account to
   the username the student typed right after sign-up. (Cleaner long-term: change the trigger to use the raw username when free.)
+* **Profile and auth UI**: sign-up collects a full name and email, then verifies a 6-digit code; Google OAuth remains available through Supabase.
+  Profile pictures use the existing private file bucket and signed URLs. Verification requests allow at most five unsuccessful attempts per
+  IP/email in 15 minutes; resend requests are limited to three per hour. Change the OTP expiry in Supabase as described above.
 * **Deleting an admin** who has audit entries or sanctions fails by design (`ON DELETE RESTRICT` keeps history). Demote the
   account (`role = 'student'`) instead of deleting it.
 * Files are buffered in memory (≤ 20 MB) before upload; fine for a class project, use streaming uploads if you expect heavy traffic.
 * Background jobs (to-do "resets within 1 h" reminder, orphan-file cleanup) run inside the API process; disable with `ENABLE_JOBS=0`.
 * Seed playlist URLs are YouTube search links – replace them with real playlist URLs through the admin endpoints.
 * Do not commit `backend/.env`.
-=======
-# StudyPath
->>>>>>> d49f93ace9bce3047857d980090dcc5e0439eb07

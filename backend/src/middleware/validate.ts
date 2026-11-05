@@ -51,7 +51,7 @@ export function oneOf(v, allowed, name = 'value') {
 export const wordCount = s => (s.trim() ? s.trim().split(/\s+/).length : 0);
 export function code(v) {
   const s = String(v ?? '').trim();
-  if (!/^\d{6,10}$/.test(s)) bad('Enter the numeric code from your e-mail');
+  if (!/^\d{6}$/.test(s)) bad('Enter the 6-digit code from your e-mail');
   return s;
 }
 /** Escape LIKE wildcards so user input cannot turn into a pattern. */

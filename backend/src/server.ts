@@ -1,6 +1,6 @@
 import { config, assertConfig } from './config.js';
 import { createApp } from './app.js';
-import { ping, closePool } from './db.js';
+import { ping, checkProfileAuthSchema, closePool } from './db.js';
 import { authService } from './services/auth.js';
 import { storageService } from './services/storage.js';
 import { startJobs, stopJobs } from './jobs/index.js';
@@ -12,9 +12,13 @@ async function main() {
   try {
     const { now } = await ping();
     console.log(`[db] connected (server time ${now.toISOString()})`);
+    await checkProfileAuthSchema();
+    console.log('[db] profile and authentication schema ready');
   } catch (err) {
-    console.error(`[db] cannot connect: ${err.message}`);
-    console.error('     Check DATABASE_URL. For Supabase use the "Session pooler" string (IPv4) and the real database password.');
+    console.error(`[db] cannot connect or schema is not ready: ${err.message}`);
+    if (!err.message.startsWith('Database schema is missing')) {
+      console.error('     Check DATABASE_URL. For Supabase use the "Session pooler" string (IPv4) and the real database password.');
+    }
     process.exit(1);
   }
   try { await storageService.ensureBucket(); console.log(`[storage] bucket "${config.supabase.bucket}" ready`); }

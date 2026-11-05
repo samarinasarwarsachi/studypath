@@ -14,10 +14,10 @@ const providerUnavailable = () => new HttpError(503, 'Authentication service is 
 
 export const authService = {
   /** Returns { userId, existing }. `existing` = the e-mail is already registered (Supabase hides this on purpose). */
-  async signUp({ email, password, username }) {
+  async signUp({ email, password, fullName, username }) {
     let result;
     try {
-      result = await anonClient().auth.signUp({ email, password, options: { data: { username } } });
+      result = await anonClient().auth.signUp({ email, password, options: { data: { full_name: fullName, username } } });
     } catch {
       throw providerUnavailable();
     }
@@ -48,9 +48,13 @@ export const authService = {
   async resend({ email }) {
     try {
       const { error } = await anonClient().auth.resend({ type: 'signup', email });
-      if (error) console.warn('[auth] signup OTP resend failed');
-    } catch {
-      console.warn('[auth] signup OTP resend failed');
+      if (error) {
+        if (isRateLimited(error)) throwRate();
+        throw providerUnavailable();
+      }
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      throw providerUnavailable();
     }
   },
 
@@ -101,9 +105,13 @@ export const authService = {
   async forgotPassword({ email }) {
     try {
       const { error } = await anonClient().auth.resetPasswordForEmail(email);
-      if (error) console.warn('[auth] password recovery request failed');
-    } catch {
-      console.warn('[auth] password recovery request failed');
+      if (error) {
+        if (isRateLimited(error)) throwRate();
+        throw providerUnavailable();
+      }
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      throw providerUnavailable();
     }
   },
 
@@ -126,7 +134,16 @@ export const authService = {
     }
   },
 
-  async setPassword({ userId, password }) {
+  async setPassword({ userId, email, currentPassword, password }) {
+    let verification;
+    try {
+      verification = await anonClient().auth.signInWithPassword({ email, password: currentPassword });
+    } catch {
+      throw providerUnavailable();
+    }
+    if (verification.error || !verification.data?.user || verification.data.user.id !== userId) {
+      throw new HttpError(400, 'Current password is incorrect');
+    }
     try {
       const { error } = await adminClient().auth.admin.updateUserById(userId, { password });
       if (error) throw new HttpError(400, 'Could not change the password');
