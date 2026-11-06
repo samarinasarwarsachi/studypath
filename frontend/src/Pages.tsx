@@ -396,14 +396,18 @@ function Upload({ onClose, done }: { onClose: () => void; done: () => void }) {
 }
 
 function Paper({ onClose, done }: { onClose: () => void; done: () => void }) {
-  const [p, setP] = useState('plain'), [c, setC] = useState('white'), [col, setCol] = useState(''), [er, setEr] = useState('');
+  const navigate = useNavigate();
+  const [p, setP] = useState('plain'), [c, setC] = useState('white'), [col, setCol] = useState(''), [er, setEr] = useState(''), [busy, setBusy] = useState(false);
   const ok = async () => {
+    setBusy(true);
     try {
-      await api('/notes', { method: 'POST', body: { collection: col || 'General', paper: p, color: c } });
+      const note = await api<{ id: number }>('/notes', { method: 'POST', body: { collection: col || 'General', paper: p, color: c } });
       done();
       onClose();
+      navigate('/notes/edit/' + note.id);
     } catch (x: any) {
       setEr(x.message);
+      setBusy(false);
     }
   };
 
@@ -448,8 +452,8 @@ function Paper({ onClose, done }: { onClose: () => void; done: () => void }) {
 
       <Err e={er} />
       <div className="row2" style={{ marginTop: 20 }}>
-        <button className="pill alt" onClick={onClose}>Cancel</button>
-        <button className="pill" onClick={ok}>Create Note</button>
+        <button className="pill alt" onClick={onClose} disabled={busy}>Cancel</button>
+        <button className="pill" onClick={ok} disabled={busy}>{busy ? 'Creating…' : 'Create Note'}</button>
       </div>
     </Modal>
   );
@@ -597,12 +601,9 @@ export function Notes() {
 }
 
 export function Collection() {
-  const { name } = useParams(), [ns, rl] = useLoad('/notes?collection=' + encodeURIComponent(name || ''), [name]), [open, setOpen] = useState<any>(null), [txt, setTxt] = useState('');
-  const view = async (n: Record<string, any>) => {
-    const d = await api('/notes/' + n.id);
-    setOpen(d);
-    setTxt(d.content || '');
-  };
+  const { name } = useParams();
+  const navigate = useNavigate();
+  const [ns] = useLoad('/notes?collection=' + encodeURIComponent(name || ''), [name]);
 
   return (
     <div>
@@ -615,46 +616,18 @@ export function Collection() {
       </div>
 
       <div className="grid">
-        {L(ns).map(n => (
-          <div key={n.id} className="pp" onClick={() => view(n)}>
+        {L(ns).map((n: any) => (
+          <div
+            key={n.id}
+            className="pp"
+            style={{ cursor: 'pointer' }}
+            onClick={() => navigate('/notes/edit/' + n.id)}
+          >
             <div className="paper" style={paperStyle(n.paper, n.color)} />
             <span style={{ display: 'block', marginTop: 8, fontWeight: 700 }}>{n.title}</span>
           </div>
         ))}
       </div>
-
-      {open && (
-        <Modal onClose={() => setOpen(null)}>
-          <h3>{open.title}</h3>
-          {open.file_url ? (
-            <div style={{ textAlign: 'center', padding: '24px 0' }}>
-              <a href={open.file_url} target="_blank" rel="noreferrer" className="pill">
-                📄 Open Attached Document
-              </a>
-            </div>
-          ) : (
-            <>
-              <textarea
-                rows={12}
-                value={txt}
-                placeholder="Write your study notes here…"
-                onChange={e => setTxt(e.target.value)}
-              />
-              <button
-                className="pill"
-                style={{ width: '100%', marginTop: 14 }}
-                onClick={async () => {
-                  await api('/notes/' + open.id, { method: 'PUT', body: { content: txt } });
-                  setOpen(null);
-                  rl();
-                }}
-              >
-                Save Note
-              </button>
-            </>
-          )}
-        </Modal>
-      )}
     </div>
   );
 }
