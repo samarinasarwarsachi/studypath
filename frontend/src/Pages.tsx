@@ -536,6 +536,35 @@ function Todo({ onClose }: { onClose: () => void }) {
 export function Notes() {
   const [q, setQ] = useState(''), [notes, rl] = useLoad('/notes?q=' + encodeURIComponent(q), [q]), [m, setM] = useState<string | null>(null);
   const cols = [...new Set(L(notes).map(x => x.collection))];
+  const [renameCol, setRenameCol] = useState<string | null>(null);
+  const [renameVal, setRenameVal] = useState('');
+  const [renameErr, setRenameErr] = useState('');
+  const [renameBusy, setRenameBusy] = useState(false);
+
+  const handleRenameCol = async () => {
+    const trimmed = renameVal.trim();
+    if (!trimmed) {
+      setRenameErr('Folder name is required');
+      return;
+    }
+    if (trimmed === renameCol) {
+      setRenameCol(null);
+      return;
+    }
+    setRenameBusy(true);
+    setRenameErr('');
+    try {
+      await api('/notes/collections/' + encodeURIComponent(renameCol || ''), {
+        method: 'PATCH',
+        body: { name: trimmed },
+      });
+      setRenameCol(null);
+      rl();
+    } catch (e: any) {
+      setRenameErr(e?.message || 'Failed to rename folder');
+      setRenameBusy(false);
+    }
+  };
 
   return (
     <div>
@@ -583,7 +612,39 @@ export function Notes() {
 
           <h2 style={{ textAlign: 'center', marginTop: 38, marginBottom: 20, fontSize: 26 }}>Course Collection</h2>
           {cols.length ? (
-            <Tiles list={cols.map(c => ({ title: c }))} to={c => '/notes/' + encodeURIComponent(c.title)} />
+            <div className="grid">
+              {cols.map(c => (
+                <div key={c} style={{ position: 'relative' }}>
+                  <Link className="tile" to={'/notes/' + encodeURIComponent(c)}>
+                    <span style={{ fontSize: 26 }}>🗂️</span>
+                    <span style={{ fontWeight: 800 }}>{c}</span>
+                  </Link>
+                  <button
+                    type="button"
+                    className="pill sm alt"
+                    style={{
+                      position: 'absolute',
+                      top: 10,
+                      right: 10,
+                      padding: '2px 8px',
+                      fontSize: 11,
+                      zIndex: 2,
+                    }}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setRenameCol(c);
+                      setRenameVal(c);
+                      setRenameErr('');
+                      setRenameBusy(false);
+                    }}
+                    title={`Rename folder "${c}"`}
+                  >
+                    Rename
+                  </button>
+                </div>
+              ))}
+            </div>
           ) : (
             <div className="card" style={{ textAlign: 'center', padding: '36px 16px', opacity: 0.85 }}>
               <p className="b" style={{ fontSize: 16 }}>No note collections yet.</p>
@@ -591,6 +652,28 @@ export function Notes() {
             </div>
           )}
         </>
+      )}
+
+      {renameCol && (
+        <Modal onClose={() => !renameBusy && setRenameCol(null)}>
+          <h3>Rename Folder</h3>
+          <p style={{ fontSize: 13, opacity: 0.8, marginBottom: 12 }}>
+            Enter a new name for <b>"{renameCol}"</b>:
+          </p>
+          <input
+            placeholder="Folder name (e.g. CSE 3109)"
+            value={renameVal}
+            onChange={e => { setRenameVal(e.target.value); setRenameErr(''); }}
+            onKeyDown={e => e.key === 'Enter' && handleRenameCol()}
+            maxLength={30}
+            autoFocus
+          />
+          <Err e={renameErr} />
+          <div className="row2" style={{ marginTop: 20 }}>
+            <button className="pill alt" onClick={() => setRenameCol(null)} disabled={renameBusy}>Cancel</button>
+            <button className="pill" onClick={handleRenameCol} disabled={renameBusy}>{renameBusy ? 'Renaming…' : 'Rename'}</button>
+          </div>
+        </Modal>
       )}
 
       {m === 'up' && <Upload onClose={() => setM(null)} done={rl} />}
@@ -603,31 +686,202 @@ export function Notes() {
 export function Collection() {
   const { name } = useParams();
   const navigate = useNavigate();
-  const [ns] = useLoad('/notes?collection=' + encodeURIComponent(name || ''), [name]);
+  const [ns, rl] = useLoad('/notes?collection=' + encodeURIComponent(name || ''), [name]);
+  const [allCols] = useLoad('/notes/collections');
+
+  const [renameModal, setRenameModal] = useState(false);
+  const [renameVal, setRenameVal] = useState(name || '');
+  const [renameErr, setRenameErr] = useState('');
+  const [renameBusy, setRenameBusy] = useState(false);
+
+  const [moveNote, setMoveNote] = useState<any | null>(null);
+  const [moveTarget, setMoveTarget] = useState(name || '');
+  const [newFolderName, setNewFolderName] = useState('');
+  const [moveErr, setMoveErr] = useState('');
+  const [moveBusy, setMoveBusy] = useState(false);
+
+  const existingFolders = Array.from(
+    new Set([
+      name || '',
+      ...L(allCols).map((c: any) => c.title || c.course_code || '').filter(Boolean),
+    ])
+  );
+
+  const handleRename = async () => {
+    const trimmed = renameVal.trim();
+    if (!trimmed) {
+      setRenameErr('Folder name is required');
+      return;
+    }
+    if (trimmed === name) {
+      setRenameModal(false);
+      return;
+    }
+    setRenameBusy(true);
+    setRenameErr('');
+    try {
+      await api('/notes/collections/' + encodeURIComponent(name || ''), {
+        method: 'PATCH',
+        body: { name: trimmed },
+      });
+      setRenameModal(false);
+      navigate('/notes/' + encodeURIComponent(trimmed), { replace: true });
+    } catch (err: any) {
+      setRenameErr(err?.message || 'Failed to rename folder');
+      setRenameBusy(false);
+    }
+  };
+
+  const handleMove = async () => {
+    const finalFolder = moveTarget === '__NEW__' ? newFolderName.trim() : moveTarget.trim();
+    if (!finalFolder) {
+      setMoveErr('Folder name is required');
+      return;
+    }
+    if (finalFolder === name) {
+      setMoveNote(null);
+      return;
+    }
+    setMoveBusy(true);
+    setMoveErr('');
+    try {
+      await api('/notes/' + moveNote.id, {
+        method: 'PUT',
+        body: { collection: finalFolder },
+      });
+      setMoveNote(null);
+      rl();
+    } catch (err: any) {
+      setMoveErr(err?.message || 'Failed to move note');
+      setMoveBusy(false);
+    }
+  };
 
   return (
     <div>
       <Back />
-      <div className="page-hero">
+      <div className="page-hero" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
         <div className="page-hero__info">
           <h1><span>📁</span> {name}</h1>
           <p>{L(ns).length} notes in this collection</p>
         </div>
+        <button
+          type="button"
+          className="pill sm alt"
+          onClick={() => {
+            setRenameVal(name || '');
+            setRenameErr('');
+            setRenameModal(true);
+          }}
+          style={{ display: 'flex', alignItems: 'center', gap: 6 }}
+        >
+          <span>✏️</span> Rename Folder
+        </button>
       </div>
 
       <div className="grid">
         {L(ns).map((n: any) => (
           <div
             key={n.id}
-            className="pp"
-            style={{ cursor: 'pointer' }}
-            onClick={() => navigate('/notes/edit/' + n.id)}
+            style={{ position: 'relative' }}
           >
-            <div className="paper" style={paperStyle(n.paper, n.color)} />
-            <span style={{ display: 'block', marginTop: 8, fontWeight: 700 }}>{n.title}</span>
+            <div
+              className="pp"
+              style={{ cursor: 'pointer' }}
+              onClick={() => navigate('/notes/edit/' + n.id)}
+            >
+              <div className="paper" style={paperStyle(n.paper, n.color)} />
+              <span style={{ display: 'block', marginTop: 8, fontWeight: 700 }}>{n.title}</span>
+            </div>
+            <button
+              type="button"
+              className="pill sm alt"
+              style={{
+                position: 'absolute',
+                top: 10,
+                right: 10,
+                padding: '2px 8px',
+                fontSize: 11,
+                zIndex: 2,
+              }}
+              onClick={(e) => {
+                e.stopPropagation();
+                setMoveNote(n);
+                setMoveTarget(name || '');
+                setNewFolderName('');
+                setMoveErr('');
+              }}
+              title={`Move "${n.title}" to another folder`}
+            >
+              📁 Move
+            </button>
           </div>
         ))}
       </div>
+
+      {renameModal && (
+        <Modal onClose={() => !renameBusy && setRenameModal(false)}>
+          <h3>Rename Folder</h3>
+          <p style={{ fontSize: 13, opacity: 0.8, marginBottom: 12 }}>
+            Enter a new name for <b>"{name}"</b>:
+          </p>
+          <input
+            placeholder="Folder name (e.g. CSE 3109)"
+            value={renameVal}
+            onChange={e => { setRenameVal(e.target.value); setRenameErr(''); }}
+            onKeyDown={e => e.key === 'Enter' && handleRename()}
+            maxLength={30}
+            autoFocus
+          />
+          <Err e={renameErr} />
+          <div className="row2" style={{ marginTop: 20 }}>
+            <button className="pill alt" onClick={() => setRenameModal(false)} disabled={renameBusy}>Cancel</button>
+            <button className="pill" onClick={handleRename} disabled={renameBusy}>{renameBusy ? 'Renaming…' : 'Rename'}</button>
+          </div>
+        </Modal>
+      )}
+
+      {moveNote && (
+        <Modal onClose={() => !moveBusy && setMoveNote(null)}>
+          <h3>Move Note</h3>
+          <p style={{ fontSize: 13, opacity: 0.8, marginBottom: 12 }}>
+            Move <b>"{moveNote.title}"</b> to another folder:
+          </p>
+
+          <label style={{ fontSize: 13, fontWeight: 700, display: 'block', marginBottom: 6 }}>
+            Destination folder:
+          </label>
+          <select
+            value={moveTarget}
+            onChange={e => setMoveTarget(e.target.value)}
+            style={{ width: '100%', marginBottom: 12 }}
+          >
+            {existingFolders.map(f => (
+              <option key={f} value={f}>
+                {f} {f === name ? '(current)' : ''}
+              </option>
+            ))}
+            <option value="__NEW__">+ Create a new folder…</option>
+          </select>
+
+          {moveTarget === '__NEW__' && (
+            <input
+              placeholder="New folder name (e.g. STAT 3107)"
+              value={newFolderName}
+              onChange={e => { setNewFolderName(e.target.value); setMoveErr(''); }}
+              onKeyDown={e => e.key === 'Enter' && handleMove()}
+              maxLength={30}
+              autoFocus
+            />
+          )}
+
+          <Err e={moveErr} />
+          <div className="row2" style={{ marginTop: 20 }}>
+            <button className="pill alt" onClick={() => setMoveNote(null)} disabled={moveBusy}>Cancel</button>
+            <button className="pill" onClick={handleMove} disabled={moveBusy}>{moveBusy ? 'Moving…' : 'Move Note'}</button>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }

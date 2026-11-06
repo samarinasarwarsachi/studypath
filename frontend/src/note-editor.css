@@ -77,6 +77,110 @@
 .ne-save-status.saved  { color: #22c55e; }
 .ne-save-status.error  { color: #ef4444; cursor: pointer; text-decoration: underline; }
 
+.ne-folder-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--soft);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: all 0.15s ease;
+  font-family: inherit;
+}
+.ne-folder-btn:hover {
+  background: var(--soft-hover);
+  border-color: var(--pill);
+}
+
+.ne-lock-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--soft);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: all 0.18s ease;
+  font-family: inherit;
+}
+.ne-lock-btn:hover {
+  background: var(--soft-hover);
+  border-color: var(--pill);
+}
+.ne-lock-btn.locked {
+  background: rgba(245, 158, 11, 0.18);
+  color: #d97706;
+  border-color: rgba(245, 158, 11, 0.5);
+  box-shadow: 0 0 10px rgba(245, 158, 11, 0.2);
+}
+.ne-lock-btn.locked:hover {
+  background: rgba(245, 158, 11, 0.28);
+}
+
+.ne-locked-tools {
+  opacity: 0.42;
+  pointer-events: none;
+  filter: grayscale(0.6);
+  user-select: none;
+  transition: opacity 0.2s ease, filter 0.2s ease;
+}
+
+.ne-paper.is-locked .ProseMirror {
+  cursor: default;
+}
+
+.ne-modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(2px);
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+.ne-modal-box {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.2);
+  width: 100%;
+  max-width: 420px;
+  padding: 24px;
+}
+.ne-modal-select,
+.ne-modal-input {
+  width: 100%;
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 14px;
+  color: var(--ink);
+  font-family: inherit;
+  margin-bottom: 12px;
+  box-sizing: border-box;
+}
+.ne-modal-select:focus,
+.ne-modal-input:focus {
+  outline: none;
+  border-color: var(--pill);
+  background: var(--card);
+}
+
 /* ---- sticky toolbar ---- */
 .ne-toolbar-container {
   position: sticky;
@@ -616,23 +720,32 @@
   width: 100%;
   margin: 0;
   overflow: hidden;
+  background: #ffffff;
+  border-radius: 6px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.06);
 }
 
 .ne-paper table td,
 .ne-paper table th {
-  border: 1px solid var(--line);
-  padding: 8px 12px;
+  border: 2px solid rgba(0, 95, 126, 0.38);
+  padding: 10px 14px;
   min-width: 80px;
   position: relative;
   vertical-align: top;
   box-sizing: border-box;
+  background: #ffffff;
 }
 
 .ne-paper table th {
-  background: var(--surface, var(--soft));
+  background: var(--mbox, #e4f2f6);
+  color: var(--ink);
   font-weight: 700;
   text-align: left;
-}
+  border-bottom: 2.5px solid var(--line);
+  /*
+  border-bottom: 2.5px solid rgba(0, 95, 126, 0.5);
+  */
+  }
 
 .ne-paper table .selectedCell:after {
   z-index: 2;
@@ -763,11 +876,41 @@
     flex-direction: column;
     gap: 12px;
   }
+  .ne-table-side-tools {
+    position: fixed;
+    top: 112px;
+    left: calc(25vw - 195px);
+    transform: translateX(-50%);
+    width: 190px;
+    z-index: 25;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    animation: fade 0.15s ease;
+  }
 }
 
 @media (max-width: 1139px) {
   .ne-side-tools {
     display: none !important;
+  }
+  .ne-table-side-tools {
+    width: 100%;
+    max-width: 780px;
+    margin-bottom: 16px;
+    animation: fade 0.15s ease;
+  }
+  .ne-table-side-tools .ne-side-card {
+    padding: 10px 14px;
+  }
+  .ne-table-side-tools .ne-table-side-btn-grid {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+  .ne-table-side-tools .ne-side-btn {
+    flex: initial;
+    padding: 5px 10px;
+    font-size: 11px;
   }
 }
 
@@ -793,6 +936,32 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+/* ---- left table tools panel ---- */
+.ne-table-side-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+.ne-table-side-section:first-of-type {
+  border-top: none;
+  padding-top: 0;
+}
+.ne-table-side-subhead {
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ink);
+  opacity: 0.65;
+}
+.ne-table-side-btn-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
 }
 
 .ne-side-card-head {
@@ -936,4 +1105,166 @@
 }
 .ne-side-btn.danger:hover {
   background: rgba(239, 68, 68, 0.2);
+}
+
+
+/* ================================================================
+   Image extension — bubble, resize handle, upload toast, drop highlight
+   ================================================================ */
+
+/* Drop-target highlight (class toggled by NoteEditor drag handlers) */
+.ne-paper.ne-drop-active {
+  outline: 3px dashed var(--pill);
+  outline-offset: -4px;
+}
+
+/* Images in the editor */
+.ne-img-wrap {
+  display: block;
+  width: 100%;
+  margin: 12px 0;
+  clear: both;
+}
+.ne-img-wrap.ne-img-align-center {
+  text-align: center;
+}
+.ne-img-wrap.ne-img-align-right {
+  text-align: right;
+}
+.ne-img-wrap.ne-img-align-left {
+  text-align: left;
+}
+
+.ne-paper .ProseMirror img {
+  border-radius: 4px;
+  vertical-align: top;
+}
+
+.ne-paper .ProseMirror img[data-align="center"] {
+  display: block;
+  margin-left: auto !important;
+  margin-right: auto !important;
+}
+
+.ne-paper .ProseMirror img[data-align="right"] {
+  display: block;
+  margin-left: auto !important;
+  margin-right: 0 !important;
+}
+
+.ne-paper .ProseMirror img[data-align="left"] {
+  display: block;
+  margin-right: auto !important;
+}
+
+/* ---- Inline upload error toast ---- */
+.ne-img-upload-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: rgba(239, 68, 68, 0.1);
+  border-top: 1px solid rgba(239, 68, 68, 0.25);
+  color: #ef4444;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 8px 16px;
+  flex-shrink: 0;
+}
+
+.ne-img-error-close {
+  background: transparent;
+  border: 0;
+  color: #ef4444;
+  font-size: 15px;
+  cursor: pointer;
+  padding: 2px 4px;
+  line-height: 1;
+  flex-shrink: 0;
+  font-family: inherit;
+  transition: opacity 0.12s;
+}
+.ne-img-error-close:hover { opacity: 0.7; }
+
+/* ---- Bubble menu (align + delete) ---- */
+.ne-img-bubble {
+  position: absolute;
+  bottom: calc(100% + 7px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  background: var(--mbox);
+  border: 1px solid var(--card-border, var(--line));
+  border-radius: 10px;
+  padding: 4px 5px;
+  box-shadow: var(--sh, 0 4px 16px rgba(0,0,0,0.14));
+  white-space: nowrap;
+  z-index: 40;
+  pointer-events: auto;
+}
+
+.ne-img-bubble-btn {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 0.12s ease;
+}
+.ne-img-bubble-btn:hover { background: var(--soft); }
+.ne-img-bubble-btn.active {
+  background: var(--pill);
+  color: #fff;
+}
+.ne-img-bubble-btn.danger:hover {
+  background: rgba(239, 68, 68, 0.14);
+  color: #ef4444;
+}
+
+.ne-img-bubble-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--line);
+  margin: 0 2px;
+  flex-shrink: 0;
+}
+
+/* ---- Resize handle — right edge ---- */
+.ne-img-resize-handle {
+  position: absolute;
+  right: -6px;
+  top: 0;
+  bottom: 0;
+  width: 12px;
+  cursor: col-resize;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.ne-img-resize-handle::after {
+  content: '';
+  display: block;
+  width: 4px;
+  height: 32px;
+  border-radius: 2px;
+  background: var(--pill);
+  opacity: 0.85;
+}
+
+/* Uploading placeholder */
+.ne-img-uploading {
+  color: var(--ink2);
+  font-size: 13px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ne-img-bubble-btn,
+  .ne-img-error-close { transition: none; }
 }

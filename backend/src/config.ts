@@ -53,6 +53,7 @@ export const config = Object.freeze({
   }),
 
   jobs: Object.freeze({ enabled: bool(env.ENABLE_JOBS, true) }),
+  notesEncryptionKey: env.NOTES_ENCRYPTION_KEY || '',
 });
 
 /** Fail fast with ONE readable message listing everything that is missing. */
@@ -62,8 +63,13 @@ export function assertConfig() {
   if (!config.supabase.url) missing.push('SUPABASE_URL');
   if (!config.supabase.anonKey) missing.push('SUPABASE_ANON_KEY');
   if (!config.supabase.serviceRoleKey) missing.push('SUPABASE_SERVICE_ROLE_KEY');
+  if (!config.notesEncryptionKey) missing.push('NOTES_ENCRYPTION_KEY');
   if (missing.length) {
     throw new Error(`Missing required environment variables: ${missing.join(', ')}. Copy backend/.env.example to backend/.env and fill them in.`);
+  }
+  const keyBuf = Buffer.from(config.notesEncryptionKey, 'base64');
+  if (keyBuf.length !== 32) {
+    throw new Error(`NOTES_ENCRYPTION_KEY must be a 32-byte base64-encoded string (got ${keyBuf.length} bytes)`);
   }
   if (/YOUR|PROJECT_REF|REGION/.test(config.db.url)) {
     throw new Error('DATABASE_URL still contains placeholder text. Paste the real Supabase connection string.');

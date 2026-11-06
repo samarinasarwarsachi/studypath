@@ -50,6 +50,19 @@ export default function NoteSideTools({ editor }: NoteSideToolsProps) {
     }
   }, [editor?.state.selection]);
 
+  // Ctrl/Cmd+K shortcut to focus link input in the side panel
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) {
+        e.preventDefault();
+        linkInputRef.current?.focus();
+        linkInputRef.current?.select();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, { capture: true });
+    return () => window.removeEventListener('keydown', onKeyDown, { capture: true });
+  }, []);
+
   if (!editor) return null;
 
   const activeColor = editor.getAttributes('textStyle').color;
