@@ -70,7 +70,7 @@ const Goals = () => (
 );
 
 // Lamp artwork for logged-in view
-const lampFiles = import.meta.glob<string>('./assets/lamp.{png,webp,jpg,jpeg,svg}', { eager: true, import: 'default' });
+const lampFiles = import.meta.glob<string>('./assets/lamp_final.{png,webp,jpg,jpeg,svg}', { eager: true, import: 'default' });
 const lampSrc = Object.values(lampFiles)[0];
 const Lamp = () => lampSrc ? (
   <img className="lamp-img" src={lampSrc} alt="StudyPath Lamp" />
@@ -116,46 +116,55 @@ export function Home({ me }: { me: any }) {
   const n = useNavigate(), [q, setQ] = useState(''), [pop] = useLoad('/courses'), [mine] = useLoad('/my-courses');
   return (
     <div>
-      {/* Modern Dashboard Hero Card */}
+      {/* Modern Dashboard Hero Card matching Image 3 */}
       <div className="hd">
         <div>
           <h1 className="big" style={{ margin: '6px 0' }}>
             WELCOME<br />{(me?.username || 'STUDENT').toUpperCase()}
           </h1>
           <p style={{ maxWidth: 500, opacity: 0.9, fontSize: 15 }}>
-            {me?.bio || 'Stay consistent, master your modules, and conquer this semester’s targets.'}
+            {me?.bio || 'Study is not for me, But I want a lot of money'}
           </p>
           <div style={{ display: 'flex', gap: 10, marginTop: 14, flexWrap: 'wrap' }}>
             <span className="badge" style={{ background: 'rgba(239, 68, 68, 0.14)', color: '#ef4444' }}>
               🔥 {me?.streak || 0} Day Streak
             </span>
-            <span className="badge">⭐ {me?.tier || 'Student'} Tier</span>
+            <span className="badge">⭐ {me?.tier || 'Bronze'} Tier</span>
             <span className="badge">📚 {L(mine).length} Enrolled Courses</span>
           </div>
         </div>
-        <Lamp />
-      </div>
-
-      {/* Quick Search & Actions Bar */}
-      <div style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap' }}>
-        <div style={{ flex: 1, minWidth: 260 }}>
-            <Search
-              v={q}
-              set={setQ}
-              ph="Search across all courses, topics, or subjects…"
-              onEnter={() => n('/courses?q=' + encodeURIComponent(q))}
-            />
-        </div>
-          <Link className="pill" to="/profile" style={{ flexShrink: 0 }}>
-            👤 View My Profile
+        <div className="avwrap" style={{ minWidth: 'auto', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
+          <div className="avbig" style={{ margin: 0 }}>👤</div>
+          <Link to="/profile" className="pill sm" style={{ textDecoration: 'none' }}>
+            View My Profile
           </Link>
+        </div>
       </div>
 
-      {/* Goals Strip 
-      <Goals /> */}
+      {/* Quick Search with Filter button matching Image 3 */}
+      <div style={{ display: 'flex', gap: 14, alignItems: 'center', margin: '20px 0 10px' }}>
+        <div style={{ flex: 1 }}>
+          <Search
+            v={q}
+            set={setQ}
+            ph="Search across all courses, topics, or subjects…"
+            onEnter={() => n('/courses?q=' + encodeURIComponent(q))}
+          />
+        </div>
+        <Link className="pill alt" to="/courses?all=1" style={{ flexShrink: 0, textDecoration: 'none' }}>
+          Filter
+        </Link>
+      </div>
+
+      {/* Search status placeholder matching Image 3 */}
+      {!q && (
+        <div style={{ textAlign: 'center', padding: '24px 16px', opacity: 0.7, fontWeight: 700, fontSize: 18 }}>
+          Your Search will appear here
+        </div>
+      )}
 
       {/* Popular Courses Section */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', margin: '30px 0 16px', flexWrap: 'wrap', gap: 10 }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', margin: '20px 0 16px', flexWrap: 'wrap', gap: 10 }}>
         <div>
           <h2 style={{ margin: 0 }}>Popular Courses</h2>
           <small style={{ opacity: 0.8 }}>Featured courses trending among your peers</small>
@@ -190,61 +199,60 @@ export function Profile({ me, setMe }: { me: any; setMe: (profile: any) => void 
 
   return (
     <div>
-      {/* Centered Profile Hero Card */}
-      <div className="card" style={{ padding: '36px 30px', textAlign: 'center', position: 'relative' }}>
-        <Link to="/notifications" className="bellb" style={{ position: 'absolute', top: 24, right: 28 }} aria-label="Notifications">
-          🔔{unread > 0 && <i>{unread}</i>}
-        </Link>
+      {/* Horizontal Profile Hero Card matching Image 2 */}
+      <div className="hd" style={{ alignItems: 'center' }}>
+        <div style={{ flex: 1, minWidth: 260 }}>
+          <h1 className="big" style={{ margin: '0 0 8px', fontSize: 36 }}>{me.username}</h1>
+          <p style={{ maxWidth: 520, margin: '0 0 16px', opacity: 0.9, fontSize: 15 }}>
+            {me.bio || 'Study is not for me, But I want a lot of money'}
+          </p>
 
-        <div className="avbig">🐻</div>
-        <h1 style={{ justifyContent: 'center', margin: '10px 0 6px', fontSize: 32 }}>{me.username}</h1>
-        <p style={{ maxWidth: 540, margin: '0 auto 16px', opacity: 0.9 }}>
-          {me.bio || 'No bio added yet. Add a short summary of your study focuses and academic goals.'}
-        </p>
-
-        <div style={{ display: 'flex', justifyContent: 'center', gap: 12, flexWrap: 'wrap', margin: '14px 0' }}>
-          <span className="badge" style={{ background: 'rgba(239, 68, 68, 0.15)', color: '#ef4444', fontSize: 13 }}>
-            🔥 Current Streak: {me.streak || 0}d
-          </span>
-          <span className="badge" style={{ fontSize: 13 }}>
-            🟢 Status: {me.status || 'Studying'}
-          </span>
-          <span className="badge" style={{ fontSize: 13 }}>
-            ⭐ Membership: {me.tier || 'Student'}
-          </span>
-          {me.sharing && (
-            <span className="badge" style={{ background: 'rgba(16, 185, 129, 0.16)', color: '#10b981', fontSize: 13 }}>
-              🤝 Resource Sharing Active
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            <span className="badge" style={{ background: 'rgba(239, 68, 68, 0.15)', color: '#ef4444' }}>
+              🔥 Streak: {me.streak || 0}d
             </span>
-          )}
+            <span className="badge">
+              🟢 Status: {me.status || 'Active'}
+            </span>
+            <span className="badge">
+              ⭐ {me.tier || 'Bronze'}
+            </span>
+            {me.sharing && (
+              <span className="badge" style={{ background: 'rgba(16, 185, 129, 0.16)', color: '#10b981' }}>
+                🤝 Sharing
+              </span>
+            )}
+          </div>
         </div>
 
-        <button
-          className="pill sm"
-          style={{ marginTop: 10 }}
-          onClick={() => {
-            setF({ bio: me.bio, status: me.status, sharing: me.sharing });
-            setEd(true);
-          }}
-        >
-          ✏️ Edit Profile Details
-        </button>
+        <div className="avwrap" style={{ minWidth: 'auto', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
+          <div className="avbig" style={{ margin: 0 }}>👤</div>
+          <button
+            className="pill sm"
+            onClick={() => {
+              setF({ bio: me.bio, status: me.status, sharing: me.sharing });
+              setEd(true);
+            }}
+          >
+            Edit profile
+          </button>
+        </div>
       </div>
 
-      {/* Quick Access Dashboard Grid */}
-      <h2 style={{ marginTop: 32, marginBottom: 16 }}>Workspace Hub</h2>
+      {/* Quick Access Dashboard Grid matching Image 2 */}
+      <h2 style={{ textAlign: 'center', marginTop: 36, marginBottom: 20, fontSize: 26 }}>Workspace Hub</h2>
       <div className="grid grid2">
         {([
           ['Courses', '🎓', '/courses', 'Browse enrolled courses and community Q&A'],
           ['Notes', '✍️', '/notes', 'Organize study notes, papers & to-dos'],
           ['Books', '📖', '/books', 'Access textbook sharing & requests'],
-          ['Research', '⏱️', '/research', 'Explore papers & research collections'],
+          ['Research', '💻', '/research', 'Explore papers & research collections'],
         ] as const).map(([t, i, to, desc]) => (
-          <Link key={t} className="card" to={to} style={{ padding: '24px 22px', textDecoration: 'none' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+          <Link key={t} className="card" to={to} style={{ padding: '26px 22px', textDecoration: 'none' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 18 }}>
               <span style={{ fontSize: 38 }}>{i}</span>
               <div>
-                <b style={{ fontSize: 20, display: 'block' }}>{t}</b>
+                <b style={{ fontSize: 20, display: 'block', marginBottom: 4 }}>{t}</b>
                 <small style={{ opacity: 0.8, fontSize: 13 }}>{desc}</small>
               </div>
             </div>
@@ -527,6 +535,7 @@ export function Notes() {
 
   return (
     <div>
+      {/* Clean Header matching Image 1 */}
       <div className="page-hero">
         <div className="page-hero__info">
           <h1>My Study Notes</h1>
@@ -552,19 +561,23 @@ export function Notes() {
         ))
       ) : (
         <>
-          <div className="grid">
-            <button className="tile ic" onClick={() => setM('up')}>
-              ☁️<small>Upload A New Note</small>
+          {/* 3 Action Cards matching Image 1 */}
+          <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 18, margin: '22px 0' }}>
+            <button className="tile ic" onClick={() => setM('up')} style={{ minHeight: 140, padding: '22px 16px' }}>
+              <span style={{ fontSize: 38, marginBottom: 8 }}>☁️</span>
+              <span style={{ fontSize: 16, fontWeight: 800 }}>Upload A new Note</span>
             </button>
-            <button className="tile ic" onClick={() => setM('paper')}>
-              ➕<small>Create A New Note</small>
+            <button className="tile ic" onClick={() => setM('paper')} style={{ minHeight: 140, padding: '22px 16px' }}>
+              <span style={{ fontSize: 38, marginBottom: 8 }}>➕</span>
+              <span style={{ fontSize: 16, fontWeight: 800 }}>Create A New Note</span>
             </button>
-            <button className="tile ic" onClick={() => setM('todo')}>
-              📋<small>To Do List</small>
+            <button className="tile ic" onClick={() => setM('todo')} style={{ minHeight: 140, padding: '22px 16px' }}>
+              <span style={{ fontSize: 38, marginBottom: 8 }}>📅</span>
+              <span style={{ fontSize: 16, fontWeight: 800 }}>To do list</span>
             </button>
           </div>
 
-          <h2 style={{ marginTop: 32, marginBottom: 14 }}>Course Collections</h2>
+          <h2 style={{ textAlign: 'center', marginTop: 38, marginBottom: 20, fontSize: 26 }}>Course Collection</h2>
           {cols.length ? (
             <Tiles list={cols.map(c => ({ title: c }))} to={c => '/notes/' + encodeURIComponent(c.title)} />
           ) : (
@@ -1351,9 +1364,12 @@ export function Settings({ setMe }: { setMe: (profile: any) => void }) {
         ))}
       </div>
 
+      {/*
       <button className="pill alt" style={{ width: '100%', marginTop: 32 }} onClick={logout}>
         🚪 Log out of StudyPath
       </button>
+
+      */}
 
       {m && (
         <Modal onClose={close}>

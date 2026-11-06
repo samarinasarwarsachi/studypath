@@ -13,11 +13,14 @@ export const TEXT = {
 };
 
 export const GOALS = [
-  { id: 1, icon: '⏰', label: 'Goal 1' },
-  { id: 2, icon: '📱', label: 'Goal 2' },
-  { id: 3, icon: '🎯', label: 'Goal 3' },
-  { id: 4, icon: '📈', label: 'Goal 4' },
-  { id: 5, icon: '🏆', label: 'Goal 5' },
+  { id: 1, icon: '🏆', label: 'Trophy' },
+  { id: 2, icon: '📝', label: 'Assignments' },
+  { id: 3, icon: '🎯', label: 'Targets' },
+  { id: 4, icon: '📊', label: 'Analytics' },
+  { id: 5, icon: '🎖️', label: 'Achievements' },
+  { id: 6, icon: '⏰', label: 'Schedule' },
+  { id: 7, icon: '📱', label: 'Smart Study' },
+  { id: 8, icon: '🎓', label: 'Graduation' },
 ];
 
 export const GUEST_COURSES = [

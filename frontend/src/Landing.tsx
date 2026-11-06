@@ -69,7 +69,7 @@ export default function Landing({ onLogin, lamp, authError }: LandingProps) {
         <div className="hero__text">
           <h1 className="hero__title">{TITLE.map(w => <span key={w}>{w}</span>)}</h1>
           <p className="hero__tagline">
-            If it can make Batman study, it can get you through finals.<br />
+            <span className="hero__lead">If it can make Batman study, it can get you through finals.</span>
             <strong>Are you ready to master every topic?</strong>
           </p>
           <div className="hero__cta">
@@ -77,24 +77,36 @@ export default function Landing({ onLogin, lamp, authError }: LandingProps) {
             <button type="button" className="pill alt" onClick={() => setModal('up')}>{TEXT.signUp}</button>
           </div>
         </div>
-        <div className="hero__art" aria-hidden="true"><div className="hero__lamp">{lamp}</div></div>
-      </header>
-
-      <Reveal as="section" className="goalcards" aria-label="Goals">
-        {GOALS.map((g, i) => (
-          <div key={g.id} {...{ type: 'button' }} className="gcard tilt spot" style={{ '--i': i } as CustomCSSProperties} onClick={openSignIn} {...spot}>
-            <span className="gcard__icon">{g.icon}</span>
-            <b className="gcard__label">{g.label}</b>
+        <div className="hero__art">
+          <div className="hero__orbit">
+            {GOALS.map((g, i) => (
+              <button
+                key={g.id}
+                type="button"
+                className="horbit__item"
+                style={{ '--oi': i, '--ot': GOALS.length } as CustomCSSProperties}
+                onClick={openSignIn}
+                aria-label={g.label}
+                title={g.label}
+              >
+                <span className="horbit__icon">{g.icon}</span>
+              </button>
+            ))}
+            {/* lamp sits in the center of the orbit */}
+            <div className="horbit__lamp" aria-hidden="true">
+              <span className="horbit__glow" />
+              {lamp}
+            </div>
           </div>
-        ))}
-      </Reveal>
+        </div>
+      </header>
 
       <section className="courses">
         <Reveal className="courses__head"><h2 className="courses__title">{TEXT.coursesHeading}</h2></Reveal>
         <Reveal className="courses__grid">
           {GUEST_COURSES.map((c, i) => (
             <button key={c.id} type="button" className="ctile tilt spot" style={{ '--i': i } as CustomCSSProperties} onClick={openSignIn} {...spot}>
-              <span>{c.title}</span><i aria-hidden="true">→</i>
+              <span>{c.title}</span>
             </button>
           ))}
         </Reveal>
