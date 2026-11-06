@@ -1,3 +1,5 @@
+import { THEMES, applyTheme, getSavedThemeId } from './themes';
+import type { ThemeDefinition } from './themes';
 import React, { useState, useEffect } from 'react';
 import { Link, useParams, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import { api, useLoad, logout } from './api';
@@ -55,55 +57,261 @@ export function Home({ me }: { me: any }) {
 }
 
 /* ---------- Profile ---------- */
+
 export function Profile({ me, setMe }: { me: any; setMe: (profile: any) => void }) {
-  const [ed, setEd] = useState(false), [f, setF] = useState<{ full_name?: string; username?: string; bio?: string; status?: string }>({}), [er, setEr] = useState(''), [busy, setBusy] = useState(false), [nt] = useLoad('/notifications');
+  const [ed, setEd] = useState(false);
+  const [f, setF] = useState<{
+    full_name?: string;
+    username?: string;
+    bio?: string;
+    status?: string;
+  }>({});
+  const [er, setEr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [nt] = useLoad('/notifications');
+
   if (!me) return null;
+
   const unread = L(nt).filter(x => !x.read).length;
+
   const save = async () => {
     setEr('');
-    if (wordCount(f.bio || '') > 60) { setEr('Bio must be 60 words or fewer'); return; }
-    if (!/^[A-Za-z0-9_.-]{3,30}$/.test(f.username || '')) { setEr('Username must be 3-30 characters and use letters, digits, dot, dash, or underscore'); return; }
+
+    if (wordCount(f.bio || '') > 60) {
+      setEr('Bio must be 60 words or fewer');
+      return;
+    }
+
+    if (!/^[A-Za-z0-9_.-]{3,30}$/.test(f.username || '')) {
+      setEr('Username must be 3-30 characters and use letters, digits, dot, dash, or underscore');
+      return;
+    }
+
     setBusy(true);
-    try { setMe(await api('/me', { method: 'PATCH', body: f })); setEd(false); }
-    catch (x) { setEr(x.message); }
-    finally { setBusy(false); }
+    try {
+      setMe(await api('/me', { method: 'PATCH', body: f }));
+      setEd(false);
+    } catch (x: any) {
+      setEr(x.message);
+    } finally {
+      setBusy(false);
+    }
   };
+
   const changeSharing = async (sharing: boolean) => {
     setEr('');
-    try { setMe(await api('/me', { method: 'PATCH', body: { sharing } })); }
-    catch (x) { setEr(x.message); }
+    try {
+      setMe(await api('/me', { method: 'PATCH', body: { sharing } }));
+    } catch (x: any) {
+      setEr(x.message);
+    }
   };
+
   const changeAvatar = async (file?: File) => {
     if (!file) return;
-    setEr(''); setBusy(true);
-    const form = new FormData(); form.append('file', file);
-    try { setMe(await api('/me/avatar', { method: 'POST', form })); }
-    catch (x) { setEr(x.message); }
-    finally { setBusy(false); }
+
+    setEr('');
+    setBusy(true);
+
+    const form = new FormData();
+    form.append('file', file);
+
+    try {
+      setMe(await api('/me/avatar', { method: 'POST', form }));
+    } catch (x: any) {
+      setEr(x.message);
+    } finally {
+      setBusy(false);
+    }
   };
+
+  const workspace = [
+    ['Courses', '📚', '/courses', 'Browse courses and community Q&A'],
+    ['Notes', '📝', '/notes', 'Organize your study notes and to-dos'],
+    ['Books', '📖', '/books', 'Explore textbooks and sharing resources'],
+    ['Research', '🔬', '/research', 'Explore papers and research collections'],
+  ] as const;
+
   return (
     <div>
-      <div className="hd">
-        <div><h1 className="big sm">{me.full_name || me.username}</h1><p>@{me.username} · {me.email}</p><p>🔥 Current Streak {me.streak}d</p><p>◌ Status: {me.status}</p><p>⭐ Membership: {me.tier}</p><p>Resource sharing: {me.sharing ? 'On' : 'Off'}</p></div>
-        <div className="avwrap"><Link to="/notifications" className="bellb">🔔{unread > 0 && <i>{unread}</i>}</Link>
-          <div className="avbig">{me.avatar_url ? <img src={me.avatar_url} alt="Profile" /> : <span>{(me.full_name || me.username || '?').slice(0, 1).toUpperCase()}</span>}</div>
-          <label className="pill alt sm avatar-upload">{busy ? 'Uploading…' : 'Change picture'}<input type="file" accept="image/png,image/jpeg,image/gif,image/webp" disabled={busy} onChange={e => { changeAvatar(e.target.files?.[0]); e.currentTarget.value = ''; }} /></label>
-          <button className="pill sm" onClick={() => { setEr(''); setF({ full_name: me.full_name || '', username: me.username, bio: me.bio || '', status: me.status }); setEd(true); }}>Edit Profile</button></div>
+      <div className="card profile-hero">
+        <Link
+          to="/notifications"
+          className="bellb profile-bell"
+          aria-label="Notifications"
+        >
+          🔔{unread > 0 && <i>{unread}</i>}
+        </Link>
+
+        <div className="avwrap profile-avatar">
+          <div className="avbig">
+            {me.avatar_url ? (
+              <img src={me.avatar_url} alt="Profile" />
+            ) : (
+              <span>
+                {(me.full_name || me.username || '?').slice(0, 1).toUpperCase()}
+              </span>
+            )}
+          </div>
+
+          <label className="pill alt sm avatar-upload">
+            {busy ? 'Uploading...' : 'Change picture'}
+            <input
+              type="file"
+              accept="image/png,image/jpeg,image/gif,image/webp"
+              disabled={busy}
+              onChange={e => {
+                changeAvatar(e.target.files?.[0]);
+                e.currentTarget.value = '';
+              }}
+            />
+          </label>
+        </div>
+
+        <div className="profile-hero-info">
+          <h1>{me.full_name || me.username}</h1>
+          <p className="profile-username">@{me.username}</p>
+          <p className="profile-email">{me.email}</p>
+
+          <p className="profile-bio">
+            {me.bio || 'No bio added yet. Add a short summary of your study focuses and academic goals.'}
+          </p>
+
+          <div className="profile-badges">
+            <span className="badge">Status: {me.status || 'Studying'}</span>
+            <span className="badge">
+              Resource Sharing: {me.sharing ? 'Active' : 'Off'}
+            </span>
+          </div>
+
+          <button
+            className="pill sm profile-edit-btn"
+            onClick={() => {
+              setEr('');
+              setF({
+                full_name: me.full_name || '',
+                username: me.username,
+                bio: me.bio || '',
+                status: me.status || '',
+              });
+              setEd(true);
+            }}
+          >
+            ✏️ Edit Profile
+          </button>
+        </div>
       </div>
-      <div className="card row profile-sharing"><span>Allow students to find resources in my collection</span><button className={'pill sm' + (me.sharing ? '' : ' alt')} aria-pressed={!!me.sharing} onClick={() => changeSharing(!me.sharing)}>{me.sharing ? 'Sharing on' : 'Sharing off'}</button></div>
+
+      <div className="card profile-sharing">
+        <div>
+          <b>Resource Sharing</b>
+          <p>Allow students to find resources in your collection.</p>
+        </div>
+
+        <button
+          className={'pill sm' + (me.sharing ? '' : ' alt')}
+          aria-pressed={!!me.sharing}
+          onClick={() => changeSharing(!me.sharing)}
+        >
+          {me.sharing ? 'Sharing on' : 'Sharing off'}
+        </button>
+      </div>
+
       <Err e={er} />
-      <div className="grid grid2" style={{ marginTop: 20 }}>
-        {([['Courses', '🎓', '/courses'], ['Notes', '✍️', '/notes'], ['Books', '📖', '/books'], ['Research', '⏱️', '/research']] as const).map(([t, i, to]) => <Link key={t} className="tile big" to={to}>{t}<span>{i}</span></Link>)}
+
+      <div className="workspace-heading">
+        <h2>Workspace Hub</h2>
+        <p>Quick access to your learning resources.</p>
       </div>
-      <p className="c b">More Features Coming Soon</p>
-      {me.role === 'admin' && <p className="c"><Link to="/admin">Admin dashboard</Link></p>}
-      {ed && <Modal onClose={() => setEd(false)}><h3>Edit Profile</h3>
-        <label>Full name<input maxLength={80} value={f.full_name || ''} onChange={e => setF({ ...f, full_name: e.target.value })} /></label>
-        <label>Username<input maxLength={30} value={f.username || ''} onChange={e => setF({ ...f, username: e.target.value })} /></label>
-        <label>Bio<textarea rows={3} maxLength={600} placeholder="Tell other students about yourself" value={f.bio || ''} onChange={e => setF({ ...f, bio: e.target.value })} /></label>
-        <p className="c">{wordCount(f.bio || '')}/60 words</p>
-        <label>Status<input maxLength={40} placeholder="Open for Research" value={f.status || ''} onChange={e => setF({ ...f, status: e.target.value })} /></label>
-        <Err e={er} /><div className="row"><button className="pill alt" onClick={() => setEd(false)}>Cancel</button><button className="pill" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save changes'}</button></div></Modal>}
+
+      <div className="grid grid2 workspace-grid">
+        {workspace.map(([title, icon, to, desc]) => (
+          <Link key={title} className="card workspace-card" to={to}>
+            <span className="workspace-icon">{icon}</span>
+            <div>
+              <b>{title}</b>
+              <small>{desc}</small>
+            </div>
+          </Link>
+        ))}
+      </div>
+
+      {me.role === 'admin' && (
+        <div className="profile-admin">
+          <Link to="/admin" className="pill alt">
+            Open Administrator Panel
+          </Link>
+        </div>
+      )}
+
+      {ed && (
+        <Modal onClose={() => setEd(false)}>
+          <h3>Edit Profile</h3>
+
+          <label>
+            Full name
+            <input
+              maxLength={80}
+              value={f.full_name || ''}
+              onChange={e => setF({ ...f, full_name: e.target.value })}
+            />
+          </label>
+
+          <label>
+            Username
+            <input
+              maxLength={30}
+              value={f.username || ''}
+              onChange={e => setF({ ...f, username: e.target.value })}
+            />
+          </label>
+
+          <label>
+            Student Bio
+            <textarea
+              rows={3}
+              maxLength={600}
+              placeholder="Tell other students about yourself"
+              value={f.bio || ''}
+              onChange={e => setF({ ...f, bio: e.target.value })}
+            />
+          </label>
+
+          <p className="c">{wordCount(f.bio || '')}/60 words</p>
+
+          <label>
+            Study Status
+            <select
+              value={f.status || 'Studying'}
+              onChange={e => setF({ ...f, status: e.target.value })}
+            >
+              <option>Studying</option>
+              <option>Busy</option>
+              <option>Open For Research</option>
+            </select>
+          </label>
+
+          <Err e={er} />
+
+          <div className="row">
+            <button
+              className="pill alt"
+              disabled={busy}
+              onClick={() => setEd(false)}
+            >
+              Cancel
+            </button>
+
+            <button
+              className="pill"
+              disabled={busy}
+              onClick={save}
+            >
+              {busy ? 'Saving...' : 'Save Changes'}
+            </button>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }
@@ -327,34 +535,266 @@ export function Assistant() {
 }
 
 /* ---------- Settings ---------- */
+
 export function Settings({ setMe }: { setMe: (profile: any) => void }) {
-  const [m, setM] = useState(null), [f, setF] = useState({}), [msg, setMsg] = useState(''), [bl, setBl] = useState(null), [cn, setCn] = useState(null), [listError, setListError] = useState(''), [listLoading, setListLoading] = useState(false);
+  const [m, setM] = useState<string | null>(null);
+  const [f, setF] = useState<any>({});
+  const [msg, setMsg] = useState('');
+  const [bl, setBl] = useState<any[] | null>(null);
+  const [cn, setCn] = useState<any[] | null>(null);
+  const [listError, setListError] = useState('');
+  const [listLoading, setListLoading] = useState(false);
+  const [currentTheme, setCurrentTheme] = useState(getSavedThemeId());
+
   useEffect(() => {
     if (m !== 'blk' && m !== 'conn') return;
-    setListLoading(true); setListError('');
+
+    setListLoading(true);
+    setListError('');
+
     api(m === 'blk' ? '/blocks' : '/connections')
-      .then(m === 'blk' ? setBl : setCn)
+      .then(data => m === 'blk' ? setBl(data) : setCn(data))
       .catch(e => setListError(e.message))
       .finally(() => setListLoading(false));
   }, [m]);
-  const close = () => { setM(null); setMsg(''); setF({}); };
-  const submit = (path: string) => api(path, { method: 'POST', body: f }).then(d => setMsg(d?.needs_code ? 'A code was sent to the new e-mail. Enter it below to confirm.' : 'Updated!')).catch(e => setMsg(e.message));
-  const theme = (t: string) => api('/me', { method: 'PATCH', body: { theme: t } }).then(u => { setMe(u); document.body.dataset.theme = t; setMsg('Theme updated.'); }).catch(e => setMsg(e.message));
-  const rows = [['pw', 'Change Password'], ['mail', 'Change Mail Address'], ['theme', 'Theme'], ['conn', 'My Connections'], ['blk', 'Blocked Accounts']];
+
+  const close = () => {
+    setM(null);
+    setMsg('');
+    setF({});
+    setListError('');
+  };
+
+  const submit = (path: string) =>
+    api(path, { method: 'POST', body: f })
+      .then(d => setMsg(
+        d?.needs_code
+          ? 'A verification code was sent to the new e-mail. Enter it below to confirm.'
+          : 'Updated!'
+      ))
+      .catch(e => setMsg(e.message));
+
+  const pickTheme = async (themeDef: ThemeDefinition) => {
+    applyTheme(themeDef.id);
+    setCurrentTheme(themeDef.id);
+    setMsg('');
+
+    try {
+      const updated = await api('/me', {
+        method: 'PATCH',
+        body: { theme: themeDef.mode }
+      });
+      setMe(updated);
+      setMsg('Theme updated.');
+    } catch (e: any) {
+      setMsg('Theme applied locally. Server preference could not be saved.');
+    }
+  };
+
+  const rows = [
+    ['theme', '🎨', 'Theme & Color Palette', 'Customize StudyPath colors'],
+    ['pw', '🔒', 'Change Password', 'Update your login password securely'],
+    ['mail', '✉️', 'Change Mail Address', 'Change or verify your registered email'],
+    ['conn', '👥', 'My Connections', 'Classmates and study buddies'],
+    ['blk', '🚫', 'Blocked Accounts', 'Manage blocked users'],
+  ];
+
   return (
-    <div><h1>⚙ Settings</h1><div style={{ marginTop: 40 }}>{rows.map(([k, t]) => <button key={k} className="set" onClick={() => setM(k)}>{t}<span>➤</span></button>)}</div>
-      <button className="pill alt" style={{ width: '100%', marginTop: 30 }} onClick={logout}>Log out</button>
-      {m && <Modal onClose={close}>
-        {m === 'pw' && <><h3>Change Password</h3><input type="password" autoComplete="current-password" placeholder="Current password" onChange={e => setF({ ...f, current_password: e.target.value })} /><input type="password" autoComplete="new-password" placeholder="New password (8+ characters, letters and digits)" onChange={e => setF({ ...f, password: e.target.value })} /><input type="password" autoComplete="new-password" placeholder="Confirm new password" onChange={e => setF({ ...f, confirm: e.target.value })} /><button className="pill" onClick={() => submit('/me/password')}>Change</button></>}
-        {m === 'mail' && <><h3>Change Mail</h3><input placeholder="Enter New Mail ID:" onChange={e => setF({ ...f, email: e.target.value })} /><input placeholder="Confirm Mail ID:" onChange={e => setF({ ...f, confirm: e.target.value })} /><button className="pill" onClick={() => submit('/me/email')}>Send code</button><input placeholder="Code from the new e-mail" onChange={e => setF({ ...f, code: e.target.value })} /><button className="pill alt" onClick={() => submit('/me/email/confirm')}>Confirm</button></>}
-        {m === 'theme' && <><h3>Theme</h3><div className="row2"><button className="pill" onClick={() => theme('dark')}>Dark</button><button className="pill" onClick={() => theme('light')}>Light</button></div></>}
-        {m === 'conn' && <><h3>My Connections</h3>{listLoading ? <p className="c">Loading connections…</p> : listError ? <Err e={listError} /> : L(cn).length ? L(cn).map(u => <div key={u.id} className="card row"><Av n={u.full_name || u.username} /><div style={{ flex: 1 }}><b>{u.full_name || u.username}</b><br /><small>@{u.username} · {u.status} · {u.tier}</small></div></div>) : <p className="c">No connections yet.</p>}</>}
-        {m === 'blk' && <><h3>Blocked Accounts</h3>{listLoading ? <p className="c">Loading blocked accounts…</p> : listError ? <Err e={listError} /> : L(bl).length ? L(bl).map(u => <div key={u.id} className="card row"><div><b>{u.full_name || u.username}</b><br /><small>@{u.username} · {u.status}</small></div><button className="pill sm" onClick={async () => { try { await api('/blocks/' + u.id, { method: 'DELETE' }); setBl(L(bl).filter(x => x.id !== u.id)); } catch (e) { setListError(e.message); } }}>Unblock</button></div>) : <p className="c">No blocked accounts.</p>}</>}
-        {msg && <p className="c">{msg}</p>}
-      </Modal>}
+    <div>
+      <div className="page-hero">
+        <div className="page-hero__info">
+          <h1>Settings & Preferences</h1>
+          <p>Manage themes, account credentials, and study network preferences</p>
+        </div>
+      </div>
+
+      <div style={{ marginTop: 20 }}>
+        {rows.map(([k, icon, title, desc]) => (
+          <button key={k} className="set" onClick={() => setM(k)}>
+            <div className="settings-row-content">
+              <span className="settings-row-icon">{icon}</span>
+              <div className="settings-row-info">
+                <b>{title}</b>
+                <span>{desc}</span>
+              </div>
+            </div>
+            <span>›</span>
+          </button>
+        ))}
+      </div>
+
+      <button
+        className="pill alt"
+        style={{ width: '100%', marginTop: 32 }}
+        onClick={logout}
+      >
+        Log out of StudyPath
+      </button>
+
+      {m && (
+        <Modal onClose={close}>
+          {m === 'theme' && (
+            <>
+              <h3>Choose Theme Palette</h3>
+              <p className="theme-description">
+                Select a comfortable color scheme for reading and focus.
+              </p>
+
+              <div className="theme-picker-grid">
+                {THEMES.map(th => {
+                  const isActive = currentTheme === th.id;
+
+                  return (
+                    <button
+                      key={th.id}
+                      type="button"
+                      className={`theme-option ${isActive ? 'active' : ''}`}
+                      onClick={() => pickTheme(th)}
+                    >
+                      {isActive && <span className="theme-check">✓ Active</span>}
+
+                      <div
+                        className="theme-swatch"
+                        style={{
+                          background: `linear-gradient(135deg, ${th.preview.bg1}, ${th.preview.bg2})`
+                        }}
+                      >
+                        <div className="theme-swatch-dot" style={{ background: th.preview.ink }} />
+                        <div className="theme-swatch-dot" style={{ background: th.preview.tile }} />
+                        <div className="theme-swatch-dot" style={{ background: th.preview.pill }} />
+                      </div>
+
+                      <div className="theme-info">
+                        <b>{th.name}</b>
+                        <small>{th.tagline}</small>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          )}
+
+          {m === 'pw' && (
+            <>
+              <h3>Change Password</h3>
+              <input
+                type="password"
+                autoComplete="current-password"
+                placeholder="Current password"
+                onChange={e => setF({ ...f, current_password: e.target.value })}
+              />
+              <input
+                type="password"
+                autoComplete="new-password"
+                placeholder="New password (8+ characters, letters and digits)"
+                onChange={e => setF({ ...f, password: e.target.value })}
+              />
+              <input
+                type="password"
+                autoComplete="new-password"
+                placeholder="Confirm new password"
+                onChange={e => setF({ ...f, confirm: e.target.value })}
+              />
+              <button className="pill" onClick={() => submit('/me/password')}>
+                Change Password
+              </button>
+            </>
+          )}
+
+          {m === 'mail' && (
+            <>
+              <h3>Change Mail Address</h3>
+              <input
+                placeholder="Enter New Mail ID:"
+                onChange={e => setF({ ...f, email: e.target.value })}
+              />
+              <input
+                placeholder="Confirm Mail ID:"
+                onChange={e => setF({ ...f, confirm: e.target.value })}
+              />
+              <button className="pill" onClick={() => submit('/me/email')}>
+                Send Verification Code
+              </button>
+              <input
+                placeholder="Code from the new e-mail"
+                onChange={e => setF({ ...f, code: e.target.value })}
+              />
+              <button className="pill alt" onClick={() => submit('/me/email/confirm')}>
+                Confirm Email Change
+              </button>
+            </>
+          )}
+
+          {m === 'conn' && (
+            <>
+              <h3>My Connections</h3>
+
+              {listLoading ? (
+                <p className="c">Loading connections...</p>
+              ) : listError ? (
+                <Err e={listError} />
+              ) : L(cn).length ? (
+                L(cn).map(u => (
+                  <div key={u.id} className="card row">
+                    <Av n={u.full_name || u.username} />
+                    <div style={{ flex: 1 }}>
+                      <b>{u.full_name || u.username}</b>
+                      <br />
+                      <small>@{u.username} · {u.status} · {u.tier}</small>
+                    </div>
+                  </div>
+                ))
+              ) : (
+                <p className="c">No connections yet.</p>
+              )}
+            </>
+          )}
+
+          {m === 'blk' && (
+            <>
+              <h3>Blocked Accounts</h3>
+
+              {listLoading ? (
+                <p className="c">Loading blocked accounts...</p>
+              ) : listError ? (
+                <Err e={listError} />
+              ) : L(bl).length ? (
+                L(bl).map(u => (
+                  <div key={u.id} className="card row">
+                    <div>
+                      <b>{u.full_name || u.username}</b>
+                      <br />
+                      <small>@{u.username} · {u.status}</small>
+                    </div>
+                    <button
+                      className="pill sm"
+                      onClick={async () => {
+                        try {
+                          await api('/blocks/' + u.id, { method: 'DELETE' });
+                          setBl(L(bl).filter(x => x.id !== u.id));
+                        } catch (e: any) {
+                          setListError(e.message);
+                        }
+                      }}
+                    >
+                      Unblock
+                    </button>
+                  </div>
+                ))
+              ) : (
+                <p className="c">No blocked accounts.</p>
+              )}
+            </>
+          )}
+
+          {msg && <p className="c">{msg}</p>}
+        </Modal>
+      )}
     </div>
   );
 }
+
 
 /* ---------- Admin ---------- */
 export function Admin() {
