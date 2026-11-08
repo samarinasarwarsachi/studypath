@@ -270,7 +270,12 @@ FOR EACH ROW EXECUTE FUNCTION trg_answer_count();
 CREATE TABLE ai_conversations (
   id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   user_id    UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  title      TEXT NOT NULL DEFAULT 'Study session',
+  title      TEXT NOT NULL DEFAULT '',
+  encrypted_title          BYTEA,
+  title_nonce              BYTEA CONSTRAINT ai_conversations_title_nonce_length CHECK (title_nonce IS NULL OR octet_length(title_nonce) = 12),
+  title_authentication_tag BYTEA CONSTRAINT ai_conversations_title_tag_length CHECK (title_authentication_tag IS NULL OR octet_length(title_authentication_tag) = 16),
+  title_encryption_version TEXT,
+  title_aad_version        SMALLINT NOT NULL DEFAULT 0,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -282,16 +287,46 @@ CREATE TABLE ai_messages (
   nonce               BYTEA NOT NULL CONSTRAINT ai_messages_nonce_length CHECK (octet_length(nonce) = 12),
   authentication_tag  BYTEA NOT NULL CONSTRAINT ai_messages_authentication_tag_length CHECK (octet_length(authentication_tag) = 16),
   encryption_version  TEXT NOT NULL,
+  aad_version         SMALLINT NOT NULL DEFAULT 0,
   created_at          TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX ix_ai_messages_conv ON ai_messages(conversation_id, created_at);
 CREATE INDEX ix_ai_conversations_owner_updated ON ai_conversations(user_id, updated_at DESC);
-CREATE TABLE ai_usage_daily (           -- per-user rate limit
+
+CREATE TABLE ai_usage_daily (
   user_id       UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   usage_date    DATE   NOT NULL,
   request_count INT    NOT NULL DEFAULT 0 CHECK (request_count >= 0),
   PRIMARY KEY (user_id, usage_date)
 );
+CREATE TABLE ai_requests (
+  id              BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  user_id         UUID   NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  usage_date      DATE   NOT NULL,
+  state           TEXT   NOT NULL DEFAULT 'reserved' CHECK (state IN ('reserved','completed','refunded')),
+  reserved_micros BIGINT NOT NULL CHECK (reserved_micros >= 0),
+  cost_micros     BIGINT CHECK (cost_micros IS NULL OR cost_micros >= 0),
+  input_tokens    INT,
+  output_tokens   INT,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  settled_at      TIMESTAMPTZ
+);
+CREATE INDEX ix_ai_requests_stale ON ai_requests(created_at) WHERE state = 'reserved';
+CREATE TABLE ai_spend_daily (
+  usage_date      DATE PRIMARY KEY,
+  reserved_micros BIGINT NOT NULL DEFAULT 0 CHECK (reserved_micros >= 0),
+  spent_micros    BIGINT NOT NULL DEFAULT 0 CHECK (spent_micros >= 0),
+  request_count   BIGINT NOT NULL DEFAULT 0 CHECK (request_count >= 0)
+);
+CREATE TABLE rate_limit_hits (
+  key          TEXT        NOT NULL,
+  window_start TIMESTAMPTZ NOT NULL,
+  hits         INT         NOT NULL DEFAULT 1,
+  PRIMARY KEY (key, window_start)
+);
+ALTER TABLE ai_requests     ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ai_spend_daily  ENABLE ROW LEVEL SECURITY;
+ALTER TABLE rate_limit_hits ENABLE ROW LEVEL SECURITY;
 
 -- ---------- MESSAGING ----------
 CREATE TABLE conversations (            -- 1-to-1 only; low < high => unique pair

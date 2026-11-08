@@ -1,1 +1,30 @@
-{"name":"studypath-ui","private":true,"type":"module","scripts":{"dev":"vite","build":"vite build","typecheck":"tsc --noEmit"},"dependencies":{"@supabase/supabase-js":"^2.118.0","react":"^18.3.1","react-dom":"^18.3.1","react-markdown":"^10.1.0","react-router-dom":"^6.26.0","remark-gfm":"^4.0.1"},"devDependencies":{"@types/react":"^18.3.12","@types/react-dom":"^18.3.1","@vitejs/plugin-react":"^4.3.1","typescript":"^5.7.2","vite":"^5.4.0"}}
+{
+  "name": "studypath-ui",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/markdown.test.ts"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.118.0",
+    "katex": "^0.16.11",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-markdown": "^10.1.0",
+    "react-router-dom": "^6.26.0",
+    "rehype-katex": "^7.0.1",
+    "remark-gfm": "^4.0.1",
+    "remark-math": "^6.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.1",
+    "typescript": "^5.7.2",
+    "vite": "^5.4.0"
+  }
+}

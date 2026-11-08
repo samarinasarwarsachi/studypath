@@ -62,3 +62,38 @@ export const logout = async () => {
   location.reload();
 };
 export const useLoad = (path: string, deps: unknown[] = []) => { const [d, setD] = React.useState<any>(null); const load = () => api(path).then(setD).catch(() => setD([])); React.useEffect(() => { load(); }, [path, ...deps]); return [d, load] as const; };
+export async function streamAi(body: unknown, onDelta: (text: string) => void, signal: AbortSignal, retried = false): Promise<any> {
+  const res = await fetch('/api/ai/stream', {
+    method: 'POST', signal,
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (localStorage.token || '') },
+    body: JSON.stringify(body),
+  });
+  if (res.status === 401 && !retried && localStorage.refresh && await refresh()) return streamAi(body, onDelta, signal, true);
+  if (!res.ok || !res.body) {
+    const d = await res.json().catch(() => ({}));
+    throw new Error(d.error || 'Request failed');
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let done: any = null;
+  for (;;) {
+    const { value, done: end } = await reader.read();
+    if (end) break;
+    buffer += decoder.decode(value, { stream: true });
+    let i: number;
+    while ((i = buffer.indexOf('\n\n')) >= 0) {
+      const block = buffer.slice(0, i);
+      buffer = buffer.slice(i + 2);
+      const event = /^event: (.+)$/m.exec(block)?.[1];
+      const data = /^data: (.+)$/m.exec(block)?.[1];
+      if (!event || !data) continue;
+      const payload = JSON.parse(data);
+      if (event === 'delta') onDelta(payload.text);
+      else if (event === 'done') done = payload;
+      else if (event === 'error') throw new Error(payload.error);
+    }
+  }
+  if (!done) throw new Error('The answer was interrupted. Please try again.');
+  return done;
+}

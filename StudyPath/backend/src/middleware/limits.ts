@@ -15,5 +15,5 @@ export const limit = ({ max, windowMs = 60 * 60 * 1000, key = byIp }) =>
     legacyHeaders: false,
     validate: false,
     skip: () => config.isTest,
-    message: { error: 'Too many requests, please slow down and try again later' },
+    message: { error: 'Too many requests, please slow down and try again later', code: 'RATE_LIMIT' },
   });

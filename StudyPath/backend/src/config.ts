@@ -28,17 +28,40 @@ export const config = Object.freeze({
     bucket: env.STORAGE_BUCKET || 'studypath-files',
   }),
 
+   // AI study assistant. Primary provider: Google Gemini through its OpenAI-compatible endpoint
+  // (https://generativelanguage.googleapis.com/v1beta/openai/chat/completions). Any other OpenAI-compatible
+  // chat-completions API still works by changing AI_API_URL / AI_MODEL.
   ai: Object.freeze({
     url: env.AI_API_URL || '',
     key: env.AI_API_KEY || '',
-    model: env.AI_MODEL || 'llama-3.1-8b-instant',
+    model: env.AI_MODEL || 'gemini-3.5-flash-lite',
     dailyLimit: num(env.AI_DAILY_LIMIT, 50),
-    timeoutMs: num(env.AI_TIMEOUT_MS, 30000),
+    timeoutMs: num(env.AI_TIMEOUT_MS, 30000),         // per provider attempt
+    maxOutputTokens: num(env.AI_MAX_OUTPUT_TOKENS, 1500),
+    maxRetries: num(env.AI_MAX_RETRIES, 2),           // retries after the first attempt
+    retryBaseMs: num(env.AI_RETRY_BASE_MS, 500),      // exponential backoff: base * 2^attempt (+ jitter)
+    maxRetryDelayMs: num(env.AI_MAX_RETRY_DELAY_MS, 8000),
+    historyTokenBudget: num(env.AI_HISTORY_TOKEN_BUDGET, 8000), // model-context budget for OLD messages (separate from the input limit)
+    maxQuestionChars: num(env.AI_MAX_QUESTION_CHARS, 4000),      // one student message; frontend reads it from GET /ai/usage
+    streamTimeoutMs: num(env.AI_STREAM_TIMEOUT_MS, 90000),       // whole streamed answer
+    resetTimezone: env.AI_RESET_TIMEZONE || 'Asia/Dhaka',        // "a day" for the per-user quota AND the global cap
+    globalDailyCapUsd: num(env.AI_GLOBAL_DAILY_CAP_USD, 5),
+    globalDailyRequestLimit: num(env.AI_GLOBAL_DAILY_REQUEST_LIMIT, 0), // all students together; 0 = off. Match your Gemini free-tier RPD
+    globalRequestsPerMinute: num(env.AI_GLOBAL_REQUESTS_PER_MINUTE, 0), // all students together; 0 = off. Match your Gemini free-tier RPM
+    // USD per 1,000,000 tokens. Copy the current numbers for AI_MODEL from Google's pricing page; do not guess.
+    pricing: Object.freeze({
+      inputPerMTokUsd: num(env.AI_PRICE_INPUT_PER_MTOK_USD, 0),
+      outputPerMTokUsd: num(env.AI_PRICE_OUTPUT_PER_MTOK_USD, 0),
+      safetyFactor: num(env.AI_COST_SAFETY_FACTOR, 1.25),      // covers hidden "thinking" tokens and rounding
+    }),
   }),
 
   chatEncryption: Object.freeze({
+    provider: env.KEY_PROVIDER || 'env',                     // env | file | gcp  (see services/key-provider.ts)
     keys: env.CHAT_ENCRYPTION_KEYS || '',
     activeVersion: env.CHAT_ENCRYPTION_ACTIVE_VERSION || '',
+    keysFile: env.CHAT_ENCRYPTION_KEYS_FILE || '',
+    gcpSecret: env.CHAT_ENCRYPTION_GCP_SECRET || '',
   }),
 
   // NFR-M7: thresholds are configuration, not hard-coded in business logic.
@@ -68,12 +91,19 @@ export function assertConfig() {
   if (!config.supabase.url) missing.push('SUPABASE_URL');
   if (!config.supabase.anonKey) missing.push('SUPABASE_ANON_KEY');
   if (!config.supabase.serviceRoleKey) missing.push('SUPABASE_SERVICE_ROLE_KEY');
-  if (!config.chatEncryption.keys) missing.push('CHAT_ENCRYPTION_KEYS');
-  if (!config.chatEncryption.activeVersion) missing.push('CHAT_ENCRYPTION_ACTIVE_VERSION');
+  if (config.chatEncryption.provider === 'env') {
+    if (!config.chatEncryption.keys) missing.push('CHAT_ENCRYPTION_KEYS');
+    if (!config.chatEncryption.activeVersion) missing.push('CHAT_ENCRYPTION_ACTIVE_VERSION');
+  }
+  if (!env.AI_PRICE_INPUT_PER_MTOK_USD) missing.push('AI_PRICE_INPUT_PER_MTOK_USD');
+  if (!env.AI_PRICE_OUTPUT_PER_MTOK_USD) missing.push('AI_PRICE_OUTPUT_PER_MTOK_USD');
   if (missing.length) {
     throw new Error(`Missing required environment variables: ${missing.join(', ')}. Copy backend/.env.example to backend/.env and fill them in.`);
   }
-  parseChatEncryptionConfig(config.chatEncryption.keys, config.chatEncryption.activeVersion);
+  if (config.chatEncryption.provider === 'env') {
+    parseChatEncryptionConfig(config.chatEncryption.keys, config.chatEncryption.activeVersion);
+    if (config.isProd) console.warn('[keys] KEY_PROVIDER=env in production: make sure the keys come from your host\'s secret store, not a committed file.');
+  }
   if (/YOUR|PROJECT_REF|REGION/.test(config.db.url)) {
     throw new Error('DATABASE_URL still contains placeholder text. Paste the real Supabase connection string.');
   }

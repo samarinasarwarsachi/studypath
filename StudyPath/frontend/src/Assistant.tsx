@@ -2,8 +2,12 @@ import React, { FormEvent, KeyboardEvent, useEffect, useMemo, useRef, useState }
 import { Link } from 'react-router-dom';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { api } from './api';
+import remarkMath from 'remark-math';
+import rehypeKatex from 'rehype-katex';
+import 'katex/dist/katex.min.css';
+import { prepareMarkdown } from './markdown';
 import './assistant.css';
+import { api, streamAi } from './api';
 
 type Conversation = {
   id: number;
@@ -22,6 +26,7 @@ type ChatMessage = {
 type Props = { me: any };
 type GroupName = 'Today' | 'Yesterday' | 'Previous 7 Days' | 'Previous 30 Days' | 'Older';
 
+const STOPPED = '\n\n---\n*⏹ You stopped this answer before it finished.*';
 const GROUPS: GroupName[] = ['Today', 'Yesterday', 'Previous 7 Days', 'Previous 30 Days', 'Older'];
 const SUGGESTIONS = [
   'Explain a difficult concept in simple terms',
@@ -169,13 +174,15 @@ function HistorySidebar({
 
 function MessageBody({ message }: { message: ChatMessage }) {
   return <ReactMarkdown
-    remarkPlugins={[remarkGfm]}
+    disallowedElements={['img']}
+    remarkPlugins={[remarkGfm, remarkMath]}
+    rehypePlugins={[[rehypeKatex, { throwOnError: false, strict: 'ignore' }]]}
     components={{
       a: ({ children, ...props }) => <a {...props} target="_blank" rel="noreferrer">{children}</a>,
       pre: ({ children }) => <pre className="assistant-code-block">{children}</pre>,
       code: ({ children, className, ...props }) => <code className={className} {...props}>{children}</code>,
     }}
-  >{message.content}</ReactMarkdown>;
+  >{prepareMarkdown(message.content)}</ReactMarkdown>;
 }
 
 function RenameDialog({ conversation, onCancel, onSave }: {
@@ -215,7 +222,6 @@ export default function Assistant({ me }: Props) {
   const [loadingList, setLoadingList] = useState(true);
   const [loadingChat, setLoadingChat] = useState(false);
   const [sending, setSending] = useState(false);
-  const [usage, setUsage] = useState<{ remaining: number; limit: number } | null>(null);
   const [usageError, setUsageError] = useState('');
   const [listError, setListError] = useState('');
   const [chatError, setChatError] = useState('');
@@ -223,10 +229,18 @@ export default function Assistant({ me }: Props) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [renameTarget, setRenameTarget] = useState<Conversation | null>(null);
   const [actionError, setActionError] = useState('');
+  const [slow, setSlow] = useState(false);
   const activeRequest = useRef(0);
   const selectedRef = useRef<number | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
+    const abortRef = useRef<AbortController | null>(null);
+  const [maxChars, setMaxChars] = useState(4000);
+  const [usage, setUsage] = useState<{
+  remaining: number;
+  limit: number;
+  resets_at?: string;
+} | null>(null);
 
   const updateSelection = (id: number | null) => {
     activeRequest.current++;
@@ -244,7 +258,8 @@ export default function Assistant({ me }: Props) {
   const loadUsage = async () => {
     try {
       const current = await api('/ai/usage');
-      setUsage({ remaining: current.remaining, limit: current.limit });
+      setUsage({ remaining: current.remaining, limit: current.limit, resets_at: current.resets_at });
+      setMaxChars(current.max_question_chars ?? 4000);
       setUsageError('');
     } catch (error) {
       setUsageError(error.message || 'Usage unavailable');
@@ -253,8 +268,14 @@ export default function Assistant({ me }: Props) {
 
   useEffect(() => { void loadConversations(); void loadUsage(); }, []);
   useEffect(() => {
-    if (scrollRef.current) scrollRef.current.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
+    if (scrollRef.current) scrollRef.current.scrollTo({ top: scrollRef.current.scrollHeight, behavior: sending ? 'auto' : 'smooth' });
   }, [messages, sending]);
+  useEffect(() => {
+    setSlow(false);
+    if (!sending) return;
+    const timer = setTimeout(() => setSlow(true), 10_000); // the backend may be retrying a busy provider
+    return () => clearTimeout(timer);
+  }, [sending]);
   useEffect(() => {
     if (!input && composerRef.current) composerRef.current.style.height = 'auto';
   }, [input]);
@@ -292,45 +313,79 @@ export default function Assistant({ me }: Props) {
     }
   };
 
+    const syncAfterStop = async (conversationId: number | null, requestId: number) => {
+    try {
+      const list = await api<Conversation[]>('/ai/conversations');
+      setConversations(list);
+      if (conversationId === null && activeRequest.current === requestId && selectedRef.current === null && list[0]) {
+        selectedRef.current = list[0].id;
+        setSelectedId(list[0].id);
+      }
+    } catch { /* the next reload will retry */ }
+  };
+
   const send = async () => {
     const question = input.trim();
     if (!question || sending || loadingChat || usage?.remaining === 0) return;
     const requestId = activeRequest.current;
     const conversationId = selectedRef.current;
+    const still = () => activeRequest.current === requestId && selectedRef.current === conversationId;
+    const controller = new AbortController();
+    abortRef.current = controller;
+    let started = false;
     setSending(true); setInput(''); setChatError('');
-    if (activeRequest.current === requestId && selectedRef.current === conversationId) {
-      setMessages(current => [...current, { role: 'user', content: question }]);
-    }
+    if (still()) setMessages(current => [...current, { role: 'user', content: question }]);
     try {
-      const result = await api('/ai', {
-        method: 'POST',
-        body: { question, ...(conversationId === null ? {} : { conversation_id: conversationId }) },
-      });
+      const result = await streamAi(
+        { question, ...(conversationId === null ? {} : { conversation_id: conversationId }) },
+        text => {
+          if (!still()) return;
+          const first = !started;
+          started = true;
+          setMessages(current => first
+            ? [...current, { role: 'assistant', content: text }]
+            : [...current.slice(0, -1), { ...current[current.length - 1], content: current[current.length - 1].content + text }]);
+        },
+        controller.signal,
+      );
+      const visible = still();
       setConversations(current => {
-        const existing = current.filter(conversation => conversation.id !== result.conversation_id);
+        const existing = current.filter(c => c.id !== result.conversation_id);
         return [{
           id: result.conversation_id,
-          title: conversationId === null ? question.slice(0, 80) : current.find(c => c.id === conversationId)?.title || question.slice(0, 80),
+          title: result.title || current.find(c => c.id === result.conversation_id)?.title || question.slice(0, 80),
           created_at: current.find(c => c.id === result.conversation_id)?.created_at || new Date().toISOString(),
           updated_at: new Date().toISOString(),
         }, ...existing];
       });
-      if (activeRequest.current === requestId && selectedRef.current === conversationId) {
+      if (visible) {
         if (conversationId === null) {
           selectedRef.current = result.conversation_id;
           setSelectedId(result.conversation_id);
         }
-        setMessages(current => [...current, { role: 'assistant', content: result.answer }]);
+        setMessages(current => started
+          ? [...current.slice(0, -1), { role: 'assistant', content: result.answer }]
+          : [...current, { role: 'assistant', content: result.answer }]);
       }
-      setUsage({ remaining: result.remaining, limit: result.limit });
+      setUsage({ remaining: result.remaining, limit: result.limit, resets_at: result.resets_at });
       setUsageError('');
     } catch (error) {
-      if (activeRequest.current === requestId && selectedRef.current === conversationId) {
-        setChatError(error.message || 'Your message could not be sent. Please try again.');
-        setMessages(current => current.filter((_, index) => index !== current.length - 1 || current[current.length - 1]?.role !== 'user'));
+      if (controller.signal.aborted) {
+        if (still()) {
+          if (started) setMessages(current => [...current.slice(0, -1), { ...current[current.length - 1], content: current[current.length - 1].content + STOPPED }]);
+          else { setMessages(current => current.slice(0, -1)); setInput(current => current || question); }
+        }
+        setTimeout(() => { void syncAfterStop(conversationId, requestId); void loadUsage(); }, 1000);
+      } else {
+        if (still()) {
+          setChatError(error instanceof TypeError ? 'Could not reach StudyPath. Check your connection and try again.' : error.message || 'Your message could not be sent. Please try again.');
+          setMessages(current => current.slice(0, current.length - (started ? 2 : 1)));
+          setInput(current => current || question);
+        }
+        void loadUsage();
       }
-      void loadUsage();
     } finally {
+      abortRef.current = null;
       setSending(false);
       void loadConversations();
     }
@@ -364,7 +419,7 @@ export default function Assistant({ me }: Props) {
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key === 'Enter' && !event.shiftKey) {
+    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
       void send();
     }
@@ -399,9 +454,12 @@ export default function Assistant({ me }: Props) {
       </header>
 
       <div className="assistant-topbar">
-        <button className="assistant-icon-button" aria-label="Toggle sidebar" onClick={() => setCollapsed(value => !value)}><Icon name="menu" /></button>
         <span>{selectedConversation?.title || 'Study Assistant'}</span>
-        <span className="assistant-quota">{usage ? `${usage.remaining} of ${usage.limit} questions left today` : usageError || 'AI study partner'}</span>
+                <span className="assistant-quota">{usage
+          ? (usage.remaining === 0 && usage.resets_at
+              ? `Limit reached. Resets at ${new Date(usage.resets_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+              : `${usage.remaining} of ${usage.limit} questions left today`)
+          : usageError || 'AI study partner'}</span>
       </div>
 
       <div className="assistant-messages" ref={scrollRef}>
@@ -419,7 +477,7 @@ export default function Assistant({ me }: Props) {
           {message.role === 'assistant' && <span className="assistant-message-mark"><Icon name="book" size={16} /></span>}
           <div className="assistant-message-content"><MessageBody message={message} /></div>
         </article>)}
-        {sending && <div className="assistant-message from-assistant"><span className="assistant-message-mark"><Icon name="book" size={16} /></span><div className="assistant-typing" aria-label="Study Assistant is thinking"><i /><i /><i /></div></div>}
+        {sending && messages[messages.length - 1]?.role !== 'assistant' && <div className="assistant-message from-assistant"> … same contents … </div>}
         {actionError && <div className="assistant-toast-error" role="alert">{actionError}<button onClick={() => setActionError('')} aria-label="Dismiss error"><Icon name="close" size={15} /></button></div>}
       </div>
 
@@ -432,7 +490,7 @@ export default function Assistant({ me }: Props) {
             onKeyDown={onKeyDown}
             placeholder="Message Study Assistant"
             aria-label="Message Study Assistant"
-            maxLength={1000}
+            maxLength={maxChars}
             rows={1}
             disabled={loadingChat}
             onChange={event => {
@@ -441,9 +499,9 @@ export default function Assistant({ me }: Props) {
               event.target.style.height = `${Math.min(event.target.scrollHeight, 180)}px`;
             }}
           />
-          <button className="assistant-send-button" onClick={() => { void send(); }} disabled={!input.trim() || sending || loadingChat || usage?.remaining === 0} aria-label="Send message" title="Send message">
-            <Icon name="send" size={17} />
-          </button>
+                    {sending
+            ? <button className="assistant-send-button" onClick={() => abortRef.current?.abort()} aria-label="Stop generating" title="Stop"><Icon name="close" size={17} /></button>
+            : <button className="assistant-send-button" onClick={() => { void send(); }} disabled={!input.trim() || loadingChat || usage?.remaining === 0} aria-label="Send message" title="Send message"><Icon name="send" size={17} /></button>}
         </div>
         <p className="assistant-disclaimer">StudyPath AI can make mistakes. Check important information.</p>
       </footer>

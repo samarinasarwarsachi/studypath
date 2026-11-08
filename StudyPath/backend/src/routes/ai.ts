@@ -1,234 +1,130 @@
-import { Router } from 'express';
-import { one, query, rows, tx } from '../db.js';
+import { Router, type RequestHandler } from 'express';
+import { one, query, rows } from '../db.js';
 import { wrap, HttpError, notFound } from '../middleware/errors.js';
 import { limit, byUser } from '../middleware/limits.js';
-import { askAssistant } from '../services/ai.js';
+import { dbLimit } from '../middleware/db-limit.js';
 import { config } from '../config.js';
-import { decryptChatContent, encryptChatContent } from '../services/chat-crypto.js';
+import { runChatTurn } from '../services/chat-turn.js';
+import { getUsage } from '../services/ai-budget.js';
+import { CONVERSATION_COLUMNS, MESSAGE_COLUMNS, encryptTitle, toApiConversation, toApiMessage } from '../services/ai-store.js';
 import * as v from '../middleware/validate.js';
 
-const HISTORY_LIMIT = 6;
-
-const decryptMessage = row => ({
-  id: row.id,
-  role: row.role,
-  sender: row.role === 'user' ? 'USER' : 'AI',
-  content: decryptChatContent(row),
-  created_at: row.created_at,
-});
+/** What an SSE `error` event may contain: never internals, only the safe message, code and extras. */
+const publicError = (err: any) => err instanceof HttpError && err.expose
+  ? { error: err.message, code: err.code, ...(err.extra ?? {}) }
+  : { error: 'Assistant unavailable, please try again', code: 'PROVIDER_DOWN' };
 
 export default function aiRoutes() {
   const r = Router();
-  const historyLimit = limit({ max: 60, windowMs: 60_000, key: byUser });
+  const chatLimit = limit({ max: 10, windowMs: 60_000, key: byUser });
+  const readLimit = limit({ max: 60, windowMs: 60_000, key: byUser });
+  const usageLimit = limit({ max: 30, windowMs: 60_000, key: byUser });
+  const clearLimit = dbLimit({ name: 'ai-clear', max: 3, windowMs: 10 * 60_000 });
+    const globalRpm: RequestHandler = config.ai.globalRequestsPerMinute > 0
+    ? dbLimit({ name: 'ai-global-rpm', max: config.ai.globalRequestsPerMinute, windowMs: 60_000, key: () => 'all' })
+    : (_req, _res, next) => next();
 
-  r.post('/ai', limit({ max: 10, windowMs: 60_000, key: byUser }), wrap(async (req, res) => {
-    const question = v.str(req.body?.question, { name: 'Question', min: 1, max: 1000 });
-    const conversationId = req.body?.conversation_id === undefined
-      ? undefined
-      : v.id(req.body.conversation_id, 'conversation id');
-    let history = [];
+  const inFlight = new Map<string, number>();
+  const oneAtATime: RequestHandler = (req, res, next) => {
+    const id = req.user.id;
+    const n = inFlight.get(id) ?? 0;
+    if (n >= 2) return next(new HttpError(429, 'Please wait for your current answer to finish.', 'TOO_MANY_INFLIGHT'));
+    inFlight.set(id, n + 1);
+    let released = false;
+    res.once('close', () => {
+      if (released) return;
+      released = true;
+      const left = (inFlight.get(id) ?? 1) - 1;
+      if (left <= 0) inFlight.delete(id); else inFlight.set(id, left);
+    });
+    next();
+  };
 
-    if (conversationId !== undefined) {
-      const conversation = await one(
-        'SELECT id FROM ai_conversations WHERE id = $1 AND user_id = $2',
-        [conversationId, req.user.id],
-      );
-      if (!conversation) notFound('Conversation');
-      const messages = await rows(
-        `SELECT id, role, encrypted_content, nonce, authentication_tag, encryption_version, created_at
-           FROM ai_messages WHERE conversation_id = $1
-          ORDER BY created_at DESC, id DESC LIMIT $2`,
-        [conversation.id, HISTORY_LIMIT],
-      );
-      history = messages.reverse().map(decryptMessage);
-    }
+  const parseTurn = (body: any) => ({
+    question: v.str(body?.question, { name: 'Question', min: 1, max: config.ai.maxQuestionChars }),
+    conversationId: body?.conversation_id === undefined ? undefined : v.id(body.conversation_id, 'conversation id'),
+  });
 
-    const quota = await one(
-      `INSERT INTO ai_usage_daily(user_id, usage_date, request_count)
-       VALUES ($1, current_date, 1)
-       ON CONFLICT (user_id, usage_date) DO UPDATE
-         SET request_count = ai_usage_daily.request_count + 1
-         WHERE ai_usage_daily.request_count < $2
-       RETURNING request_count`,
-      [req.user.id, config.ai.dailyLimit],
-    );
-    if (!quota) throw new HttpError(429, 'Daily assistant limit reached. Try again tomorrow.');
+  // Classic request/response (kept for existing clients and tests).
+  r.post('/ai', chatLimit, oneAtATime, globalRpm, wrap(async (req, res) => {
+    const { question, conversationId } = parseTurn(req.body);
+    res.json(await runChatTurn({ userId: req.user.id, question, conversationId, mode: 'json' }));
+  }));
 
+  // Streaming over Server-Sent Events. Same auth, ownership, quota and spending checks (it calls the same code).
+  r.post('/ai/stream', chatLimit, oneAtATime, globalRpm, wrap(async (req, res) =>  {
+    const { question, conversationId } = parseTurn(req.body);
+    const abort = new AbortController();
+    res.on('close', () => { if (!res.writableEnded) abort.abort(); }); // student pressed Stop / closed the tab
+
+    let started = false;
+    const send = (event: string, data: unknown) => {
+      if (res.writableEnded || res.destroyed) return;
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+    const start = () => {
+      if (started) return;
+      started = true;
+      res.status(200).set({ 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no' });
+      res.flushHeaders();
+    };
     try {
-      const answer = await askAssistant({ question, history });
-      const encryptedUser = encryptChatContent(question);
-      const encryptedAssistant = encryptChatContent(answer);
-      const conversation = await tx(async t => {
-        let owned;
-        if (conversationId !== undefined) {
-          owned = await t.one(
-            'SELECT id FROM ai_conversations WHERE id = $1 AND user_id = $2 FOR UPDATE',
-            [conversationId, req.user.id],
-          );
-          if (!owned) notFound('Conversation');
-        } else {
-          owned = await t.one(
-            `INSERT INTO ai_conversations(user_id, title) VALUES ($1, $2) RETURNING id`,
-            [req.user.id, question.slice(0, 80)],
-          );
-        }
-
-        await t.query(
-          `INSERT INTO ai_messages(conversation_id, role, encrypted_content, nonce, authentication_tag, encryption_version)
-           VALUES ($1, 'user', $2, $3, $4, $5), ($1, 'assistant', $6, $7, $8, $9)`,
-          [
-            owned.id,
-            encryptedUser.encrypted_content, encryptedUser.nonce, encryptedUser.authentication_tag, encryptedUser.encryption_version,
-            encryptedAssistant.encrypted_content, encryptedAssistant.nonce, encryptedAssistant.authentication_tag, encryptedAssistant.encryption_version,
-          ],
-        );
-        await t.query('UPDATE ai_conversations SET updated_at = now() WHERE id = $1', [owned.id]);
-        return owned;
+      const result = await runChatTurn({
+        userId: req.user.id, question, conversationId, mode: 'stream', signal: abort.signal,
+        onDelta: text => { start(); send('delta', { text }); },
       });
-
-      res.json({
-        answer,
-        conversation_id: conversation.id,
-        limit: config.ai.dailyLimit,
-        remaining: Math.max(0, config.ai.dailyLimit - quota.request_count),
-      });
+      start(); send('done', result); res.end();
     } catch (err) {
-      await query(
-        `UPDATE ai_usage_daily SET request_count = greatest(0, request_count - 1)
-          WHERE user_id = $1 AND usage_date = current_date`,
-        [req.user.id],
-      );
-      throw err;
+      if (!started) throw err;                       // nothing sent yet: normal JSON error with the right HTTP status
+      if (!abort.signal.aborted) send('error', publicError(err));
+      res.end();
     }
   }));
 
-  r.get('/ai/usage', wrap(async (req, res) => {
-    const row = await one(
-      'SELECT request_count FROM ai_usage_daily WHERE user_id = $1 AND usage_date = current_date',
-      [req.user.id],
-    );
-    const used = row?.request_count ?? 0;
-    res.json({ used, limit: config.ai.dailyLimit, remaining: Math.max(0, config.ai.dailyLimit - used) });
+  r.get('/ai/usage', usageLimit, wrap(async (req, res) => {
+    res.json({ ...(await getUsage(req.user.id)), max_question_chars: config.ai.maxQuestionChars });
   }));
 
-  r.post('/ai/conversations', historyLimit, wrap(async (req, res) => {
-    const title = v.str(req.body?.title, { name: 'Title', min: 0, max: 80, optional: true }) || 'New conversation';
-    const conversation = await one(
-      'INSERT INTO ai_conversations(user_id, title) VALUES ($1, $2) RETURNING id, title, created_at, updated_at',
-      [req.user.id, title],
-    );
-    res.status(201).json(conversation);
+  r.get('/ai/conversations', readLimit, wrap(async (req, res) => {
+    const list = await rows(
+      `SELECT ${CONVERSATION_COLUMNS} FROM ai_conversations WHERE user_id = $1 ORDER BY updated_at DESC, id DESC LIMIT 100`, [req.user.id]);
+    res.json(list.map(toApiConversation)); // titles decrypted only here, only for the owner
   }));
 
-  r.get('/ai/conversations', historyLimit, wrap(async (req, res) => {
-    const conversations = await rows(
-      `SELECT id, title, created_at, updated_at
-         FROM ai_conversations WHERE user_id = $1
-        ORDER BY updated_at DESC, id DESC LIMIT 100`,
-      [req.user.id],
-    );
-    res.json(conversations);
+  r.get('/ai/conversations/:id', readLimit, wrap(async (req, res) => {
+    const id = v.id(req.params.id, 'conversation id');
+    const conversation = await one(`SELECT ${CONVERSATION_COLUMNS} FROM ai_conversations WHERE id = $1 AND user_id = $2`, [id, req.user.id]);
+    if (!conversation) notFound('Conversation');
+    const messages = await rows(`SELECT ${MESSAGE_COLUMNS} FROM ai_messages WHERE conversation_id = $1 ORDER BY created_at, id`, [conversation.id]);
+    res.json({ ...toApiConversation(conversation), messages: messages.map(toApiMessage) });
   }));
 
-  r.patch('/ai/conversations/:id', historyLimit, wrap(async (req, res) => {
+  r.patch('/ai/conversations/:id', readLimit, wrap(async (req, res) => {
     const id = v.id(req.params.id, 'conversation id');
     const title = v.str(req.body?.title, { name: 'Title', min: 1, max: 80 });
-    const conversation = await one(
-      `UPDATE ai_conversations SET title = $3
-        WHERE id = $1 AND user_id = $2
-        RETURNING id, title, created_at, updated_at`,
-      [id, req.user.id, title],
+    const updated = await one(
+      `UPDATE ai_conversations SET encrypted_title = $3, title_nonce = $4, title_authentication_tag = $5,
+              title_encryption_version = $6, title_aad_version = $7, title = ''
+        WHERE id = $1 AND user_id = $2 RETURNING ${CONVERSATION_COLUMNS}`,
+      [id, req.user.id, ...encryptTitle(id, title)],
     );
-    if (!conversation) notFound('Conversation');
-    res.json(conversation);
+    if (!updated) notFound('Conversation');
+    res.json(toApiConversation(updated));
   }));
 
-  r.get('/ai/conversations/:id', historyLimit, wrap(async (req, res) => {
+  r.delete('/ai/conversations/:id', readLimit, wrap(async (req, res) => {
     const id = v.id(req.params.id, 'conversation id');
-    const conversation = await one(
-      'SELECT id, title, created_at, updated_at FROM ai_conversations WHERE id = $1 AND user_id = $2',
-      [id, req.user.id],
-    );
-    if (!conversation) notFound('Conversation');
-    const messages = await rows(
-      `SELECT id, role, encrypted_content, nonce, authentication_tag, encryption_version, created_at
-         FROM ai_messages WHERE conversation_id = $1 ORDER BY created_at, id`,
-      [conversation.id],
-    );
-    res.json({ ...conversation, messages: messages.map(decryptMessage) });
-  }));
-
-  r.delete('/ai/conversations/:id', historyLimit, wrap(async (req, res) => {
-    const id = v.id(req.params.id, 'conversation id');
-    const deleted = await one(
-      'DELETE FROM ai_conversations WHERE id = $1 AND user_id = $2 RETURNING id',
-      [id, req.user.id],
-    );
+    const deleted = await one('DELETE FROM ai_conversations WHERE id = $1 AND user_id = $2 RETURNING id', [id, req.user.id]);
     if (!deleted) notFound('Conversation');
     res.json({ ok: true });
   }));
 
-  r.get('/ai/messages/:id', historyLimit, wrap(async (req, res) => {
-    const id = v.id(req.params.id, 'message id');
-    const message = await one(
-      `SELECT m.id, m.role, m.encrypted_content, m.nonce, m.authentication_tag, m.encryption_version, m.created_at
-         FROM ai_messages m JOIN ai_conversations c ON c.id = m.conversation_id
-        WHERE m.id = $1 AND c.user_id = $2`,
-      [id, req.user.id],
-    );
-    if (!message) notFound('Message');
-    res.json(decryptMessage(message));
-  }));
-
-  r.patch('/ai/messages/:id', historyLimit, wrap(async (req, res) => {
-    const id = v.id(req.params.id, 'message id');
-    const content = v.str(req.body?.content, { name: 'Message', min: 1, max: 12_000 });
-    const encrypted = encryptChatContent(content);
-    const updated = await tx(async t => {
-      const owned = await t.one(
-        `SELECT m.id, m.conversation_id FROM ai_messages m
-          JOIN ai_conversations c ON c.id = m.conversation_id
-         WHERE m.id = $1 AND c.user_id = $2 FOR UPDATE OF m`,
-        [id, req.user.id],
-      );
-      if (!owned) return null;
-      await t.query(
-        `UPDATE ai_messages
-            SET encrypted_content = $2, nonce = $3, authentication_tag = $4, encryption_version = $5
-          WHERE id = $1`,
-        [id, encrypted.encrypted_content, encrypted.nonce, encrypted.authentication_tag, encrypted.encryption_version],
-      );
-      await t.query('UPDATE ai_conversations SET updated_at = now() WHERE id = $1', [owned.conversation_id]);
-      return t.one(
-        `SELECT m.id, m.role, m.encrypted_content, m.nonce, m.authentication_tag, m.encryption_version, m.created_at
-           FROM ai_messages m WHERE m.id = $1`,
-        [id],
-      );
-    });
-    if (!updated) notFound('Message');
-    res.json(decryptMessage(updated));
-  }));
-
-  r.delete('/ai/messages/:id', historyLimit, wrap(async (req, res) => {
-    const id = v.id(req.params.id, 'message id');
-    const deleted = await tx(async t => {
-      const message = await t.one(
-        `DELETE FROM ai_messages m USING ai_conversations c
-          WHERE m.conversation_id = c.id AND m.id = $1 AND c.user_id = $2
-          RETURNING m.id, m.conversation_id`,
-        [id, req.user.id],
-      );
-      if (message) await t.query('UPDATE ai_conversations SET updated_at = now() WHERE id = $1', [message.conversation_id]);
-      return message;
-    });
-    if (!deleted) notFound('Message');
-    res.json({ ok: true });
-  }));
-
-  // Retained for clients using the old "clear all assistant history" action.
-  r.delete('/ai/conversation', wrap(async (req, res) => {
-    await query('DELETE FROM ai_conversations WHERE user_id = $1', [req.user.id]);
-    res.json({ ok: true });
+  // Clear ALL of the caller's history. One statement = atomic; ON DELETE CASCADE removes the encrypted messages and
+  // titles. Usage/quota rows are deliberately NOT touched (clearing must not reset the daily limit).
+  r.delete('/ai/conversation', clearLimit, wrap(async (req, res) => {
+    if (req.body?.confirm !== true) throw new HttpError(400, 'Confirmation required to delete all conversations', 'CONFIRM_REQUIRED');
+    const result = await query('DELETE FROM ai_conversations WHERE user_id = $1', [req.user.id]);
+    res.json({ ok: true, deleted: result.rowCount });
   }));
 
   return r;

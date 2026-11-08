@@ -1,4 +1,4 @@
-// npm run ai:check  -> sends ONE tiny request to Gemini using backend/.env and prints exactly what Google answers.
+// npm run ai:check  -> sends ONE tiny request to the configured AI provider (Gemini by default)
 // It never prints your API key.
 import { config } from '../src/config.js';
 

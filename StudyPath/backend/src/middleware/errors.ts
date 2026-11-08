@@ -5,12 +5,14 @@ export class HttpError extends Error {
   status: number;
   code?: string;
   expose: boolean;
+  extra?: Record<string, unknown>; // safe, client-visible extras such as { resets_at }
 
-  constructor(status: number, message: string, code?: string) {
+  constructor(status: number, message: string, code?: string, extra?: Record<string, unknown>) {
     super(message);
     this.status = status;
     this.code = code;
     this.expose = true;
+    this.extra = extra;
   }
 }
 export const bad = (message: string, status = 400, code?: string): never => { throw new HttpError(status, message, code); };
@@ -54,5 +56,9 @@ export const errorHandler: ErrorRequestHandler = (err: NodeJS.ErrnoException & {
   if (status >= 500) {
     console.error(`[error] request failed (${err.name || 'Error'}${err.code ? `; code=${err.code}` : ''})`);
   }
-  res.status(status).json({ error: message || (status >= 500 ? 'Server error' : 'Request failed'), ...(err.code && err.expose ? { code: err.code } : {}) });
+  res.status(status).json({
+    error: message || (status >= 500 ? 'Server error' : 'Request failed'),
+    ...(err.code && err.expose ? { code: err.code } : {}),
+    ...(err instanceof HttpError && err.extra ? err.extra : {}),
+  });
 }

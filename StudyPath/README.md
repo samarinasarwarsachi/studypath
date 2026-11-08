@@ -63,9 +63,13 @@ Make yourself an admin (after you have signed up once):
 update users set role = 'admin' where email = 'you@example.com';
 ```
 
-Free AI assistant: create a key at <https://console.groq.com> and put it in `AI_API_KEY`
-(any OpenAI-compatible endpoint works through `AI_API_URL` / `AI_MODEL`). The assistant degrades gracefully: without a key
-it answers "Assistant unavailable" and nothing else is affected.
+Free AI assistant: the provider is **Google Gemini** through its OpenAI-compatible endpoint. Create a key at
+<https://aistudio.google.com/apikey> and put it in `backend/.env` as `AI_API_KEY` (`AI_API_URL` / `AI_MODEL` are pre-filled
+in `.env.example`; any other OpenAI-compatible endpoint also works by changing them). Run `npm run ai:check` in `backend/` to
+test the key. The key is read only by the backend and is never sent to the browser. Answers are limited to 1500 tokens
+(`AI_MAX_OUTPUT_TOKENS`); an answer that hits the limit is shown with a visible "cut off" notice. Temporary provider errors
+(429/5xx) are retried up to `AI_MAX_RETRIES` times with exponential backoff. Without a key the assistant answers
+"Assistant unavailable" and nothing else is affected.
 
 ## 4. Tests
 
