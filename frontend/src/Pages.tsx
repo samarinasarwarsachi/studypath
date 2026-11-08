@@ -9,10 +9,10 @@ import Landing from './Landing.tsx';
 const L = (x: any): any[] => Array.isArray(x) ? x : [];
 const ago = (d: string | number | Date) => { const m = Math.round((Date.now() - new Date(d).getTime()) / 6e4); return m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + 'h ago' : Math.round(m / 1440) + 'd ago'; };
 const Err = ({ e }: { e?: string }) => e ? <p className="err">{e}</p> : null;
-const Back = () => { const n = useNavigate(); return <button className="ci" onClick={() => n(-1)}>‹</button>; };
-const Modal = ({ onClose, children }: { onClose: () => void; children: React.ReactNode }) => <div className="modal"><div className="mbox"><button className="ci" onClick={onClose}>‹</button>{children}</div></div>;
+const Back = () => { const n = useNavigate(); return <button className="ci" onClick={() => n(-1)}>ΓÇ╣</button>; };
+const Modal = ({ onClose, children }: { onClose: () => void; children: React.ReactNode }) => <div className="modal"><div className="mbox"><button className="ci" onClick={onClose}>ΓÇ╣</button>{children}</div></div>;
 const wordCount = (s: string) => s.trim() ? s.trim().split(/\s+/).length : 0;
-const Search = ({ v, set, ph, onEnter }: { v: string; set: (value: string) => void; ph: string; onEnter?: () => void }) => <div className="search"><input value={v} placeholder={ph} onChange={e => set(e.target.value)} onKeyDown={e => e.key === 'Enter' && onEnter && onEnter()} /><span>🔍</span></div>;
+const Search = ({ v, set, ph, onEnter }: { v: string; set: (value: string) => void; ph: string; onEnter?: () => void }) => <div className="search"><input value={v} placeholder={ph} onChange={e => set(e.target.value)} onKeyDown={e => e.key === 'Enter' && onEnter && onEnter()} /><span>≡ƒöì</span></div>;
 const Tiles = ({ list, to }: { list: any; to: (item: any) => string }) => <div className="grid">{L(list).map(c => <Link key={c.id || c.title} className="tile" to={to(c)}>{c.title}</Link>)}</div>;
 const Av = ({ n }: { n?: string }) => <div className="av">{(n || '?').slice(0, 2).replace(/^./, c => c.toUpperCase())}</div>;
 // Goals strip (logged-in Home). Data comes from content.js
@@ -126,10 +126,10 @@ export function Profile({ me, setMe }: { me: any; setMe: (profile: any) => void 
   };
 
   const workspace = [
-    ['Courses', '📚', '/courses', 'Browse courses and community Q&A'],
-    ['Notes', '📝', '/notes', 'Organize your study notes and to-dos'],
-    ['Books', '📖', '/books', 'Explore textbooks and sharing resources'],
-    ['Research', '🔬', '/research', 'Explore papers and research collections'],
+    ['Courses', '≡ƒôÜ', '/courses', 'Browse courses and community Q&A'],
+    ['Notes', '≡ƒô¥', '/notes', 'Organize your study notes and to-dos'],
+    ['Books', '≡ƒôû', '/books', 'Explore textbooks and sharing resources'],
+    ['Research', '≡ƒö¼', '/research', 'Explore papers and research collections'],
   ] as const;
 
   return (
@@ -140,7 +140,7 @@ export function Profile({ me, setMe }: { me: any; setMe: (profile: any) => void 
           className="bellb profile-bell"
           aria-label="Notifications"
         >
-          🔔{unread > 0 && <i>{unread}</i>}
+          ≡ƒöö{unread > 0 && <i>{unread}</i>}
         </Link>
 
         <div className="avwrap profile-avatar">
@@ -197,7 +197,7 @@ export function Profile({ me, setMe }: { me: any; setMe: (profile: any) => void 
               setEd(true);
             }}
           >
-            ✏️ Edit Profile
+            Γ£Å∩╕Å Edit Profile
           </button>
         </div>
       </div>
@@ -323,8 +323,8 @@ export function Notifications() {
   return (
     <Modal onClose={() => n(-1)}><h3>Notifications</h3>
       <div className="scroll" style={{ maxHeight: 420 }}>
-        <b>New</b>{L(ns).filter(x => !x.read).map(x => <p key={x.id}>👤 {x.text}</p>)}
-        <b>Old</b>{L(ns).filter(x => x.read).map(x => <p key={x.id}>👤 {x.text}</p>)}
+        <b>New</b>{L(ns).filter(x => !x.read).map(x => <p key={x.id}>≡ƒæñ {x.text}</p>)}
+        <b>Old</b>{L(ns).filter(x => x.read).map(x => <p key={x.id}>≡ƒæñ {x.text}</p>)}
       </div></Modal>
   );
 }
@@ -332,74 +332,536 @@ export function Notifications() {
 /* ---------- Notes ---------- */
 function Upload({ onClose, done }: { onClose: () => void; done: () => void }) {
   const [col, setCol] = useState(''), [er, setEr] = useState('');
-  const up = async (file?: File) => { if (!file) return; const form = new FormData(); form.append('file', file); form.append('collection', col || 'General'); try { await api('/notes/upload', { method: 'POST', form }); done(); onClose(); } catch (x) { setEr(x.message); } };
+  const up = async (file?: File) => {
+    if (!file) return;
+    const form = new FormData();
+    form.append('file', file);
+    form.append('collection', col || 'General');
+    try {
+      await api('/notes/upload', { method: 'POST', form });
+      done();
+      onClose();
+    } catch (x: any) {
+      setEr(x.message);
+    }
+  };
+
   return (
     <Modal onClose={onClose}>
-      <input placeholder="Collection (e.g. CSE 3109)" value={col} onChange={e => setCol(e.target.value)} />
-      <div className="drop" onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); up(e.dataTransfer.files[0]); }}>
-        <span style={{ fontSize: 50 }}>☁️</span><b>Drag and drop files here</b><b>OR</b>
-        <label className="pill sm">Browse Files<input type="file" hidden onChange={e => up(e.target.files[0])} /></label>
-      </div><Err e={er} />
+      <h3>Upload Study Document</h3>
+      <input
+        placeholder="Course / Collection name (e.g. CSE 3109)"
+        value={col}
+        onChange={e => setCol(e.target.value)}
+      />
+      <div
+        className="drop"
+        onDragOver={e => e.preventDefault()}
+        onDrop={e => {
+          e.preventDefault();
+          up(e.dataTransfer.files[0]);
+        }}
+      >
+        <span style={{ fontSize: 52 }}>Γÿü∩╕Å</span>
+        <b>Drag and drop your notes or slides here</b>
+        <span style={{ opacity: 0.75, fontSize: 13 }}>Supported: PDF, TXT, DOCX</span>
+        <label className="pill sm" style={{ cursor: 'pointer', marginTop: 8 }}>
+          ≡ƒôü Browse Files from Device
+          <input type="file" hidden onChange={e => up(e.target.files?.[0])} />
+        </label>
+      </div>
+      <Err e={er} />
     </Modal>
   );
 }
+
 function Paper({ onClose, done }: { onClose: () => void; done: () => void }) {
-  const [p, setP] = useState('plain'), [c, setC] = useState('white'), [col, setCol] = useState(''), [er, setEr] = useState('');
-  const ok = async () => { try { await api('/notes', { method: 'POST', body: { collection: col, paper: p, color: c } }); done(); onClose(); } catch (x) { setEr(x.message); } };
+  const navigate = useNavigate();
+  const [p, setP] = useState('plain'), [c, setC] = useState('white'), [col, setCol] = useState(''), [er, setEr] = useState(''), [busy, setBusy] = useState(false);
+  const ok = async () => {
+    setBusy(true);
+    try {
+      const note = await api<{ id: number }>('/notes', { method: 'POST', body: { collection: col || 'General', paper: p, color: c } });
+      done();
+      onClose();
+      navigate('/notes/edit/' + note.id);
+    } catch (x: any) {
+      setEr(x.message);
+      setBusy(false);
+    }
+  };
+
   return (
-    <Modal onClose={onClose}><h3>Choose Paper Type</h3>
-      <input placeholder="Course collection (e.g. CSE 3109)" value={col} onChange={e => setCol(e.target.value)} />
-      <div className="grid">{['plain', 'grid', 'graph'].map(t => <div key={t} className="pp"><div className="paper" style={paperStyle(t, c)} onClick={() => setP(t)}>{p === t && '✔'}</div>{t === 'plain' ? 'Plane' : t[0].toUpperCase() + t.slice(1)}</div>)}</div>
-      <div className="dots">{[['white', '#fff'], ['peach', '#fdd8a8'], ['blue', '#8fd3f6']].map(([n, h]) => <i key={n} style={{ background: h }} onClick={() => setC(n)}>{c === n && '✔'}</i>)}</div>
-      <Err e={er} /><div className="row2"><button className="pill" onClick={onClose}>Cancel</button><button className="pill" onClick={ok}>Done</button></div>
+    <Modal onClose={onClose}>
+      <h3>Create A New Note</h3>
+      <input
+        placeholder="Course collection (e.g. CSE 3109)"
+        value={col}
+        onChange={e => setCol(e.target.value)}
+      />
+
+      <p style={{ fontWeight: 700, fontSize: 13, margin: '16px 0 8px' }}>Paper Grid Layout</p>
+      <div className="grid">
+        {['plain', 'grid', 'graph'].map(t => (
+          <div key={t} className="pp">
+            <div className="paper" style={paperStyle(t, c)} onClick={() => setP(t)}>
+              {p === t && 'Γ£ö'}
+            </div>
+            {t === 'plain' ? 'Plain' : t[0].toUpperCase() + t.slice(1)}
+          </div>
+        ))}
+      </div>
+
+      <p style={{ fontWeight: 700, fontSize: 13, margin: '16px 0 8px' }}>Paper Background Tint</p>
+      <div className="dots">
+        {[
+          ['white', '#fff'],
+          ['peach', '#fdd8a8'],
+          ['blue', '#8fd3f6'],
+        ].map(([n, h]) => (
+          <i
+            key={n}
+            style={{ background: h, outline: c === n ? '3px solid var(--pill)' : 'none', outlineOffset: 2 }}
+            onClick={() => setC(n)}
+            title={n}
+          >
+            {c === n && 'Γ£ö'}
+          </i>
+        ))}
+      </div>
+
+      <Err e={er} />
+      <div className="row2" style={{ marginTop: 20 }}>
+        <button className="pill alt" onClick={onClose} disabled={busy}>Cancel</button>
+        <button className="pill" onClick={ok} disabled={busy}>{busy ? 'CreatingΓÇª' : 'Create Note'}</button>
+      </div>
     </Modal>
   );
 }
+
 function Todo({ onClose }: { onClose: () => void }) {
   const [t, setT] = useState(''), [td, rl] = useLoad('/todos');
-  const add = async () => { if (t.trim()) { await api('/todos', { method: 'POST', body: { text: t } }); setT(''); rl(); } };
-  const fresh = async () => { await Promise.all(L(td).map(x => api('/todos/' + x.id, { method: 'DELETE' }))); rl(); };
+  const add = async () => {
+    if (t.trim()) {
+      await api('/todos', { method: 'POST', body: { text: t.trim() } });
+      setT('');
+      rl();
+    }
+  };
+  const fresh = async () => {
+    await Promise.all(L(td).map(x => api('/todos/' + x.id, { method: 'DELETE' })));
+    rl();
+  };
+
   return (
-    <Modal onClose={onClose}><h3>Today’s Task</h3>
-      <div className="scroll">{L(td).length ? L(td).map(x => <div key={x.id} className="li">
-        <span style={{ textDecoration: x.done ? 'line-through' : '', cursor: 'pointer' }} onClick={async () => { await api('/todos/' + x.id, { method: 'PATCH' }); rl(); }}>• {x.text}</span>
-        <button className="x" onClick={async () => { await api('/todos/' + x.id, { method: 'DELETE' }); rl(); }}>✕</button></div>)
-        : <p className="c b">Nothing In Your To Do List.<br />Create a schedule!</p>}</div>
-      <div className="row"><input placeholder="New task" value={t} onChange={e => setT(e.target.value)} onKeyDown={e => e.key === 'Enter' && add()} /><button className="pill sm" onClick={add}>Add</button></div>
-      <button className="pill" style={{ width: '100%' }} onClick={fresh}>Create A New Schedule</button>
-      <p className="c b">Your Schedule will reset after 12.00 am</p>
+    <Modal onClose={onClose}>
+      <h3>Daily Study To-Do</h3>
+      <div className="scroll" style={{ maxHeight: 320 }}>
+        {L(td).length ? (
+          L(td).map(x => (
+            <div key={x.id} className="li">
+              <span
+                style={{
+                  textDecoration: x.done ? 'line-through' : '',
+                  opacity: x.done ? 0.6 : 1,
+                  cursor: 'pointer',
+                  fontWeight: 600,
+                  fontSize: 15,
+                }}
+                onClick={async () => {
+                  await api('/todos/' + x.id, { method: 'PATCH' });
+                  rl();
+                }}
+              >
+                {x.done ? 'Γÿæ' : 'ΓÿÉ'} {x.text}
+              </span>
+              <button
+                className="x"
+                onClick={async () => {
+                  await api('/todos/' + x.id, { method: 'DELETE' });
+                  rl();
+                }}
+              >
+                Γ£ò
+              </button>
+            </div>
+          ))
+        ) : (
+          <p className="c b" style={{ padding: '24px 0', opacity: 0.8 }}>
+            Nothing on your study list for today.<br />Add a study goal below!
+          </p>
+        )}
+      </div>
+
+      <div className="row" style={{ marginTop: 12 }}>
+        <input
+          placeholder="New task (e.g. Finish Chapter 4 exercises)ΓÇª"
+          value={t}
+          onChange={e => setT(e.target.value)}
+          onKeyDown={e => e.key === 'Enter' && add()}
+        />
+        <button className="pill sm" onClick={add}>Add</button>
+      </div>
+
+      <button className="pill alt" style={{ width: '100%', marginTop: 14 }} onClick={fresh}>
+        Reset All Daily Tasks
+      </button>
+      <p className="c" style={{ fontSize: 12, opacity: 0.7, marginTop: 8 }}>
+        To-do items automatically reset at 12:00 AM
+      </p>
     </Modal>
   );
 }
+
 export function Notes() {
-  const [q, setQ] = useState(''), [notes, rl] = useLoad('/notes?q=' + encodeURIComponent(q), [q]), [m, setM] = useState(null);
+  const [q, setQ] = useState(''), [notes, rl] = useLoad('/notes?q=' + encodeURIComponent(q), [q]), [m, setM] = useState<string | null>(null);
   const cols = [...new Set(L(notes).map(x => x.collection))];
+  const [renameCol, setRenameCol] = useState<string | null>(null);
+  const [renameVal, setRenameVal] = useState('');
+  const [renameErr, setRenameErr] = useState('');
+  const [renameBusy, setRenameBusy] = useState(false);
+
+  const handleRenameCol = async () => {
+    const trimmed = renameVal.trim();
+    if (!trimmed) {
+      setRenameErr('Folder name is required');
+      return;
+    }
+    if (trimmed === renameCol) {
+      setRenameCol(null);
+      return;
+    }
+    setRenameBusy(true);
+    setRenameErr('');
+    try {
+      await api('/notes/collections/' + encodeURIComponent(renameCol || ''), {
+        method: 'PATCH',
+        body: { name: trimmed },
+      });
+      setRenameCol(null);
+      rl();
+    } catch (e: any) {
+      setRenameErr(e?.message || 'Failed to rename folder');
+      setRenameBusy(false);
+    }
+  };
+
   return (
     <div>
-      <h1>My Notes</h1><Search v={q} set={setQ} ph="Type your file or note name" />
-      {q ? L(notes).map(x => <Link key={x.id} className="card" style={{ display: 'block', color: 'inherit', textDecoration: 'none' }} to={'/notes/' + encodeURIComponent(x.collection)}><b>{x.title}</b> · {x.collection}</Link>) : <>
-        <div className="grid">
-          <button className="tile ic" onClick={() => setM('up')}>☁️<small>Upload A New Note</small></button>
-          <button className="tile ic" onClick={() => setM('paper')}>➕<small>Create A New Note</small></button>
-          <button className="tile ic" onClick={() => setM('todo')}>📋<small>To Do List</small></button>
+      {/* Clean Header matching Image 1 */}
+      <div className="page-hero">
+        <div className="page-hero__info">
+          <h1>My Study Notes</h1>
+          <p>Organize, create, and review class notes and daily schedules</p>
         </div>
-        <h2>My Collections</h2><Tiles list={cols.map(c => ({ title: c }))} to={c => '/notes/' + encodeURIComponent(c.title)} /></>}
+      </div>
+
+      <Search v={q} set={setQ} ph="Search by note title or keywordΓÇª" />
+
+      {q ? (
+        L(notes).map(x => (
+          <Link
+            key={x.id}
+            className="card"
+            style={{ display: 'block', color: 'inherit', textDecoration: 'none' }}
+            to={'/notes/' + encodeURIComponent(x.collection)}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <b>{x.title}</b>
+              <span className="badge">{x.collection}</span>
+            </div>
+          </Link>
+        ))
+      ) : (
+        <>
+          {/* 3 Action Cards matching Image 1 */}
+          <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 18, margin: '22px 0' }}>
+            <button className="tile ic" onClick={() => setM('up')} style={{ minHeight: 140, padding: '22px 16px' }}>
+              <span style={{ fontSize: 38, marginBottom: 8 }}>Γÿü∩╕Å</span>
+              <span style={{ fontSize: 16, fontWeight: 800 }}>Upload A new Note</span>
+            </button>
+            <button className="tile ic" onClick={() => setM('paper')} style={{ minHeight: 140, padding: '22px 16px' }}>
+              <span style={{ fontSize: 38, marginBottom: 8 }}>Γ₧ò</span>
+              <span style={{ fontSize: 16, fontWeight: 800 }}>Create A New Note</span>
+            </button>
+            <button className="tile ic" onClick={() => setM('todo')} style={{ minHeight: 140, padding: '22px 16px' }}>
+              <span style={{ fontSize: 38, marginBottom: 8 }}>≡ƒôà</span>
+              <span style={{ fontSize: 16, fontWeight: 800 }}>To do list</span>
+            </button>
+          </div>
+
+          <h2 style={{ textAlign: 'center', marginTop: 38, marginBottom: 20, fontSize: 26 }}>Course Collection</h2>
+          {cols.length ? (
+            <div className="grid">
+              {cols.map(c => (
+                <div key={c} style={{ position: 'relative' }}>
+                  <Link className="tile" to={'/notes/' + encodeURIComponent(c)}>
+                    <span style={{ fontSize: 26 }}>≡ƒùé∩╕Å</span>
+                    <span style={{ fontWeight: 800 }}>{c}</span>
+                  </Link>
+                  <button
+                    type="button"
+                    className="pill sm alt"
+                    style={{
+                      position: 'absolute',
+                      top: 10,
+                      right: 10,
+                      padding: '2px 8px',
+                      fontSize: 11,
+                      zIndex: 2,
+                    }}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setRenameCol(c);
+                      setRenameVal(c);
+                      setRenameErr('');
+                      setRenameBusy(false);
+                    }}
+                    title={`Rename folder "${c}"`}
+                  >
+                    Rename
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="card" style={{ textAlign: 'center', padding: '36px 16px', opacity: 0.85 }}>
+              <p className="b" style={{ fontSize: 16 }}>No note collections yet.</p>
+              <p style={{ fontSize: 14 }}>Click "Create A New Note" or "Upload" above to begin your first notebook.</p>
+            </div>
+          )}
+        </>
+      )}
+
+      {renameCol && (
+        <Modal onClose={() => !renameBusy && setRenameCol(null)}>
+          <h3>Rename Folder</h3>
+          <p style={{ fontSize: 13, opacity: 0.8, marginBottom: 12 }}>
+            Enter a new name for <b>"{renameCol}"</b>:
+          </p>
+          <input
+            placeholder="Folder name (e.g. CSE 3109)"
+            value={renameVal}
+            onChange={e => { setRenameVal(e.target.value); setRenameErr(''); }}
+            onKeyDown={e => e.key === 'Enter' && handleRenameCol()}
+            maxLength={30}
+            autoFocus
+          />
+          <Err e={renameErr} />
+          <div className="row2" style={{ marginTop: 20 }}>
+            <button className="pill alt" onClick={() => setRenameCol(null)} disabled={renameBusy}>Cancel</button>
+            <button className="pill" onClick={handleRenameCol} disabled={renameBusy}>{renameBusy ? 'RenamingΓÇª' : 'Rename'}</button>
+          </div>
+        </Modal>
+      )}
+
       {m === 'up' && <Upload onClose={() => setM(null)} done={rl} />}
       {m === 'paper' && <Paper onClose={() => setM(null)} done={rl} />}
       {m === 'todo' && <Todo onClose={() => setM(null)} />}
     </div>
   );
 }
+
 export function Collection() {
-  const { name } = useParams(), [ns, rl] = useLoad('/notes?collection=' + encodeURIComponent(name), [name]), [open, setOpen] = useState(null), [txt, setTxt] = useState('');
-  const view = async (n: Record<string, any>) => { const d = await api('/notes/' + n.id); setOpen(d); setTxt(d.content); };
+  const { name } = useParams();
+  const navigate = useNavigate();
+  const [ns, rl] = useLoad('/notes?collection=' + encodeURIComponent(name || ''), [name]);
+  const [allCols] = useLoad('/notes/collections');
+
+  const [renameModal, setRenameModal] = useState(false);
+  const [renameVal, setRenameVal] = useState(name || '');
+  const [renameErr, setRenameErr] = useState('');
+  const [renameBusy, setRenameBusy] = useState(false);
+
+  const [moveNote, setMoveNote] = useState<any | null>(null);
+  const [moveTarget, setMoveTarget] = useState(name || '');
+  const [newFolderName, setNewFolderName] = useState('');
+  const [moveErr, setMoveErr] = useState('');
+  const [moveBusy, setMoveBusy] = useState(false);
+
+  const existingFolders = Array.from(
+    new Set([
+      name || '',
+      ...L(allCols).map((c: any) => c.title || c.course_code || '').filter(Boolean),
+    ])
+  );
+
+  const handleRename = async () => {
+    const trimmed = renameVal.trim();
+    if (!trimmed) {
+      setRenameErr('Folder name is required');
+      return;
+    }
+    if (trimmed === name) {
+      setRenameModal(false);
+      return;
+    }
+    setRenameBusy(true);
+    setRenameErr('');
+    try {
+      await api('/notes/collections/' + encodeURIComponent(name || ''), {
+        method: 'PATCH',
+        body: { name: trimmed },
+      });
+      setRenameModal(false);
+      navigate('/notes/' + encodeURIComponent(trimmed), { replace: true });
+    } catch (err: any) {
+      setRenameErr(err?.message || 'Failed to rename folder');
+      setRenameBusy(false);
+    }
+  };
+
+  const handleMove = async () => {
+    const finalFolder = moveTarget === '__NEW__' ? newFolderName.trim() : moveTarget.trim();
+    if (!finalFolder) {
+      setMoveErr('Folder name is required');
+      return;
+    }
+    if (finalFolder === name) {
+      setMoveNote(null);
+      return;
+    }
+    setMoveBusy(true);
+    setMoveErr('');
+    try {
+      await api('/notes/' + moveNote.id, {
+        method: 'PUT',
+        body: { collection: finalFolder },
+      });
+      setMoveNote(null);
+      rl();
+    } catch (err: any) {
+      setMoveErr(err?.message || 'Failed to move note');
+      setMoveBusy(false);
+    }
+  };
+
   return (
-    <div><Back /><h1>{name}</h1>
-      <div className="grid">{L(ns).map(n => <div key={n.id} className="pp" onClick={() => view(n)}><div className="paper" style={paperStyle(n.paper, n.color)} />{n.title}</div>)}</div>
-      {open && <Modal onClose={() => setOpen(null)}><h3>{open.title}</h3>
-        {open.file_url ? <a href={open.file_url} target="_blank" rel="noreferrer">Open uploaded file</a> : <>
-          <textarea rows={10} value={txt} onChange={e => setTxt(e.target.value)} />
-          <button className="pill" style={{ width: '100%' }} onClick={async () => { await api('/notes/' + open.id, { method: 'PUT', body: { content: txt } }); setOpen(null); rl(); }}>Save</button></>}</Modal>}
+    <div>
+      <Back />
+      <div className="page-hero" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+        <div className="page-hero__info">
+          <h1><span>≡ƒôü</span> {name}</h1>
+          <p>{L(ns).length} notes in this collection</p>
+        </div>
+        <button
+          type="button"
+          className="pill sm alt"
+          onClick={() => {
+            setRenameVal(name || '');
+            setRenameErr('');
+            setRenameModal(true);
+          }}
+          style={{ display: 'flex', alignItems: 'center', gap: 6 }}
+        >
+          <span>Γ£Å∩╕Å</span> Rename Folder
+        </button>
+      </div>
+
+      <div className="grid">
+        {L(ns).map((n: any) => (
+          <div
+            key={n.id}
+            style={{ position: 'relative' }}
+          >
+            <div
+              className="pp"
+              style={{ cursor: 'pointer' }}
+              onClick={() => navigate('/notes/edit/' + n.id)}
+            >
+              <div className="paper" style={paperStyle(n.paper, n.color)} />
+              <span style={{ display: 'block', marginTop: 8, fontWeight: 700 }}>{n.title}</span>
+            </div>
+            <button
+              type="button"
+              className="pill sm alt"
+              style={{
+                position: 'absolute',
+                top: 10,
+                right: 10,
+                padding: '2px 8px',
+                fontSize: 11,
+                zIndex: 2,
+              }}
+              onClick={(e) => {
+                e.stopPropagation();
+                setMoveNote(n);
+                setMoveTarget(name || '');
+                setNewFolderName('');
+                setMoveErr('');
+              }}
+              title={`Move "${n.title}" to another folder`}
+            >
+              ≡ƒôü Move
+            </button>
+          </div>
+        ))}
+      </div>
+
+      {renameModal && (
+        <Modal onClose={() => !renameBusy && setRenameModal(false)}>
+          <h3>Rename Folder</h3>
+          <p style={{ fontSize: 13, opacity: 0.8, marginBottom: 12 }}>
+            Enter a new name for <b>"{name}"</b>:
+          </p>
+          <input
+            placeholder="Folder name (e.g. CSE 3109)"
+            value={renameVal}
+            onChange={e => { setRenameVal(e.target.value); setRenameErr(''); }}
+            onKeyDown={e => e.key === 'Enter' && handleRename()}
+            maxLength={30}
+            autoFocus
+          />
+          <Err e={renameErr} />
+          <div className="row2" style={{ marginTop: 20 }}>
+            <button className="pill alt" onClick={() => setRenameModal(false)} disabled={renameBusy}>Cancel</button>
+            <button className="pill" onClick={handleRename} disabled={renameBusy}>{renameBusy ? 'RenamingΓÇª' : 'Rename'}</button>
+          </div>
+        </Modal>
+      )}
+
+      {moveNote && (
+        <Modal onClose={() => !moveBusy && setMoveNote(null)}>
+          <h3>Move Note</h3>
+          <p style={{ fontSize: 13, opacity: 0.8, marginBottom: 12 }}>
+            Move <b>"{moveNote.title}"</b> to another folder:
+          </p>
+
+          <label style={{ fontSize: 13, fontWeight: 700, display: 'block', marginBottom: 6 }}>
+            Destination folder:
+          </label>
+          <select
+            value={moveTarget}
+            onChange={e => setMoveTarget(e.target.value)}
+            style={{ width: '100%', marginBottom: 12 }}
+          >
+            {existingFolders.map(f => (
+              <option key={f} value={f}>
+                {f} {f === name ? '(current)' : ''}
+              </option>
+            ))}
+            <option value="__NEW__">+ Create a new folderΓÇª</option>
+          </select>
+
+          {moveTarget === '__NEW__' && (
+            <input
+              placeholder="New folder name (e.g. STAT 3107)"
+              value={newFolderName}
+              onChange={e => { setNewFolderName(e.target.value); setMoveErr(''); }}
+              onKeyDown={e => e.key === 'Enter' && handleMove()}
+              maxLength={30}
+              autoFocus
+            />
+          )}
+
+          <Err e={moveErr} />
+          <div className="row2" style={{ marginTop: 20 }}>
+            <button className="pill alt" onClick={() => setMoveNote(null)} disabled={moveBusy}>Cancel</button>
+            <button className="pill" onClick={handleMove} disabled={moveBusy}>{moveBusy ? 'MovingΓÇª' : 'Move Note'}</button>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }
@@ -414,17 +876,17 @@ export function Items({ kind }: { kind: 'book' | 'paper' }) {
     <div>
       <h1>{book ? 'Search A Book' : 'Research Papers'}</h1>
       <Search v={q} set={setQ} ph={book ? 'Type a book title or author name' : "Type a research topic or publication's name"} onEnter={search} />
-      {res && (res.length === 0 ? <p className="c">No members with sharing enabled have this.</p> : res.map((x: any) => <div key={x.resource_id + x.owner_id} className="card row"><span><b>{x.title}</b> {x.author}<br /><small>{x.username} · {x.tier}</small></span>
+      {res && (res.length === 0 ? <p className="c">No members with sharing enabled have this.</p> : res.map((x: any) => <div key={x.resource_id + x.owner_id} className="card row"><span><b>{x.title}</b> {x.author}<br /><small>{x.username} ┬╖ {x.tier}</small></span>
         <button className="pill sm" onClick={() => api('/requests', { method: 'POST', body: { resource_id: x.resource_id, owner_id: x.owner_id } }).then(() => setMsg('Request sent!')).catch(e => setMsg(e.message))}>Request</button></div>))}
       <Err e={msg} />
       <h2>{book ? 'My Books' : 'My Personal Collection'}</h2>
-      {book ? <div className="grid">{L(mine).map((x, i) => <div key={x.id} className="pp"><div className="cover" style={{ background: COV[i % COV.length] }}>{x.title}</div>{x.title}<button className="x" onClick={() => del(x.id)}>✕</button></div>)}
-        <button className="tile" onClick={() => setAdd(true)}>＋</button></div>
-        : <><div className="grid">{fields.map(t => <button key={t} className="tile" onClick={() => setSel(t)}>{t}</button>)}<button className="tile" onClick={() => setAdd(true)}>＋</button></div>
-          {sel && L(mine).filter(x => (x.field || 'General') === sel).map(x => <div key={x.id} className="card row">{x.title}<button className="x" onClick={() => del(x.id)}>✕</button></div>)}</>}
+      {book ? <div className="grid">{L(mine).map((x, i) => <div key={x.id} className="pp"><div className="cover" style={{ background: COV[i % COV.length] }}>{x.title}</div>{x.title}<button className="x" onClick={() => del(x.id)}>Γ£ò</button></div>)}
+        <button className="tile" onClick={() => setAdd(true)}>∩╝ï</button></div>
+        : <><div className="grid">{fields.map(t => <button key={t} className="tile" onClick={() => setSel(t)}>{t}</button>)}<button className="tile" onClick={() => setAdd(true)}>∩╝ï</button></div>
+          {sel && L(mine).filter(x => (x.field || 'General') === sel).map(x => <div key={x.id} className="card row">{x.title}<button className="x" onClick={() => del(x.id)}>Γ£ò</button></div>)}</>}
       {add && <Modal onClose={() => setAdd(false)}><h3>Add {book ? 'a book' : 'a paper'}</h3>
         <input placeholder="Title" onChange={e => setF({ ...f, title: e.target.value })} /><input placeholder="Author" onChange={e => setF({ ...f, author: e.target.value })} />
-        {!book && <input placeholder="Field (AI/ML, Cyber Security, Data Science…)" onChange={e => setF({ ...f, field: e.target.value })} />}
+        {!book && <input placeholder="Field (AI/ML, Cyber Security, Data ScienceΓÇª)" onChange={e => setF({ ...f, field: e.target.value })} />}
         <button className="pill" style={{ width: '100%' }} onClick={async () => { await api('/items', { method: 'POST', body: { ...f, kind } }); setAdd(false); rl(); }}>Add</button></Modal>}
     </div>
   );
@@ -450,13 +912,13 @@ export function Course() {
   return (
     <div><Back /><h1>Search Courses</h1>
       <div className="row2"><button className="pill sm" onClick={() => api('/my-courses/' + id, { method: 'POST' })}>+ My Courses</button><button className="pill alt sm" onClick={() => api('/my-courses/' + id, { method: 'DELETE' })}>Remove</button></div>
-      <div className="grid grid2">{L(d?.playlists).map(p => <button key={p.id} className={'tile pl' + (p.id === pl ? ' on' : '')} onClick={() => setPl(p.id)}>▶<small>Playlist by<br />{p.creator || '—'}</small></button>)}</div>
+      <div className="grid grid2">{L(d?.playlists).map(p => <button key={p.id} className={'tile pl' + (p.id === pl ? ' on' : '')} onClick={() => setPl(p.id)}>Γû╢<small>Playlist by<br />{p.creator || 'ΓÇö'}</small></button>)}</div>
       <p style={{ textAlign: 'right' }}><u>See more...</u></p>
       <div className="pill alt" style={{ cursor: 'default' }}>Search related topics</div>
       {L(d?.related).slice(0, all ? 99 : 3).map(r => <div key={r.topic} className="rel"><i />{r.topic}</div>)}
       <button className="rel" onClick={() => setAll(!all)}><i />View more....</button>
       <h2>Q&A</h2><Search v={q} set={setQ} ph="Search earlier questions" />
-      {L(qs).filter(x => x.snippet !== undefined).map(x => <Link key={x.id} to={'/questions/' + x.id} className="card" style={{ display: 'block', color: 'inherit', textDecoration: 'none' }}><b>{x.title}</b><br />{x.snippet}<br /><small>{x.answers} answers · {x.username}</small></Link>)}
+      {L(qs).filter(x => x.snippet !== undefined).map(x => <Link key={x.id} to={'/questions/' + x.id} className="card" style={{ display: 'block', color: 'inherit', textDecoration: 'none' }}><b>{x.title}</b><br />{x.snippet}<br /><small>{x.answers} answers ┬╖ {x.username}</small></Link>)}
       <h3>Ask a question</h3><input placeholder="Title" value={t} onChange={e => setT(e.target.value)} /><textarea rows={3} placeholder="Describe your doubt" value={b} onChange={e => setB(e.target.value)} />
       <Err e={er} /><button className="pill" style={{ width: '100%' }} onClick={ask}>Ask</button>
     </div>
@@ -492,7 +954,7 @@ export function Messages() {
         <Av n={m.username} /><div style={{ flex: 1 }}><div className="row"><b>{m.username}</b><b>{ago(m.created_at)}</b></div><small>{m.attachment ? 'Sent an attachment' : m.body}</small></div></Link>)
         : <><div className="cap"><button className={dir === 'to' ? 'on' : ''} onClick={() => setDir('to')}>To Me</button><button className={dir === 'from' ? 'on' : ''} onClick={() => setDir('from')}>From Me</button></div>
           {list.map(x => <div key={x.id} className="row" style={{ margin: '14px 0', alignItems: 'flex-start' }}><Av n={x.username} />
-            <div style={{ flex: 1 }}><div className="row"><b>{x.username}</b><b>{ago(x.created_at)}</b></div><small>"{x.title}" · {x.status}</small><br />
+            <div style={{ flex: 1 }}><div className="row"><b>{x.username}</b><b>{ago(x.created_at)}</b></div><small>"{x.title}" ┬╖ {x.status}</small><br />
               {dir === 'to' && x.status === 'pending' && <><button className="pill sm" onClick={() => act(x.id, 'accept')}>Accept</button><button className="pill alt sm" onClick={() => act(x.id, 'reject')}>Reject</button></>}
               {dir === 'to' && x.status === 'accepted' && <label className="pill sm">Send file<input type="file" hidden onChange={ev => send(x.id, ev)} /></label>}
               {dir === 'from' && x.status === 'pending' && <button className="pill sm" onClick={() => act(x.id, 'cancel')}>Cancel Request</button>}
@@ -509,9 +971,9 @@ export function Chat({ me }: { me: any }) {
   const send = async (form?: FormData) => { try { await api('/messages/' + uid, { method: 'POST', ...(form ? { form } : { body: { body: t } }) }); setT(''); setEr(''); rl(); } catch (x) { setEr(x.message); } };
   return (
     <div><div className="row"><Back /><Av n={state?.name} /><h2 style={{ flex: 1, textAlign: 'left' }}>{state?.name || 'Chat'}</h2><button className="pill alt sm" onClick={() => api('/blocks/' + uid, { method: 'POST' }).then(() => alert('Blocked'))}>Block</button></div>
-      {L(ms).map(m => <div key={m.id} className={'msg' + (m.sender_id === me?.id ? ' me' : '')}>{m.body}{m.attachment && <><br /><a href={m.attachment} target="_blank" rel="noreferrer">📎 Attachment</a></>}<br /><small>{new Date(m.created_at).toLocaleString()}</small></div>)}
+      {L(ms).map(m => <div key={m.id} className={'msg' + (m.sender_id === me?.id ? ' me' : '')}>{m.body}{m.attachment && <><br /><a href={m.attachment} target="_blank" rel="noreferrer">≡ƒôÄ Attachment</a></>}<br /><small>{new Date(m.created_at).toLocaleString()}</small></div>)}
       <Err e={er} /><input value={t} placeholder="Message" onChange={e => setT(e.target.value)} onKeyDown={e => e.key === 'Enter' && send()} />
-      <div className="row"><button className="pill sm" onClick={() => send()}>Send</button><label className="pill alt sm">📎 Attach<input type="file" hidden onChange={ev => { const f = new FormData(); f.append('file', ev.target.files[0]); send(f); }} /></label></div>
+      <div className="row"><button className="pill sm" onClick={() => send()}>Send</button><label className="pill alt sm">≡ƒôÄ Attach<input type="file" hidden onChange={ev => { const f = new FormData(); f.append('file', ev.target.files[0]); send(f); }} /></label></div>
     </div>
   );
 }
@@ -526,9 +988,9 @@ export function Assistant() {
     setBusy(false);
   };
   return (
-    <div><h1>🤖 Study Assistant</h1><p className="c"><small>AI answers may be inaccurate.</small></p>
-      {h.map((m, i) => <div key={i} className={'msg' + (m.role === 'user' ? ' me' : '')}>{m.content}</div>)}{busy && <p className="c">Thinking…</p>}
-      <input value={t} placeholder="Explain Tchebysheff’s theorem…" onChange={e => setT(e.target.value)} onKeyDown={e => e.key === 'Enter' && t && ask()} />
+    <div><h1>≡ƒñû Study Assistant</h1><p className="c"><small>AI answers may be inaccurate.</small></p>
+      {h.map((m, i) => <div key={i} className={'msg' + (m.role === 'user' ? ' me' : '')}>{m.content}</div>)}{busy && <p className="c">ThinkingΓÇª</p>}
+      <input value={t} placeholder="Explain TchebysheffΓÇÖs theoremΓÇª" onChange={e => setT(e.target.value)} onKeyDown={e => e.key === 'Enter' && t && ask()} />
       <div className="row"><button className="pill sm" disabled={busy || !t} onClick={ask}>Ask</button><button className="pill alt sm" onClick={() => setH([])}>Clear</button></div>
     </div>
   );
@@ -592,11 +1054,11 @@ export function Settings({ setMe }: { setMe: (profile: any) => void }) {
   };
 
   const rows = [
-    ['theme', '🎨', 'Theme & Color Palette', 'Customize StudyPath colors'],
-    ['pw', '🔒', 'Change Password', 'Update your login password securely'],
-    ['mail', '✉️', 'Change Mail Address', 'Change or verify your registered email'],
-    ['conn', '👥', 'My Connections', 'Classmates and study buddies'],
-    ['blk', '🚫', 'Blocked Accounts', 'Manage blocked users'],
+    ['theme', '≡ƒÄ¿', 'Theme & Color Palette', 'Customize StudyPath colors'],
+    ['pw', '≡ƒöÆ', 'Change Password', 'Update your login password securely'],
+    ['mail', 'Γ£ë∩╕Å', 'Change Mail Address', 'Change or verify your registered email'],
+    ['conn', '≡ƒæÑ', 'My Connections', 'Classmates and study buddies'],
+    ['blk', '≡ƒÜ½', 'Blocked Accounts', 'Manage blocked users'],
   ];
 
   return (
@@ -618,7 +1080,7 @@ export function Settings({ setMe }: { setMe: (profile: any) => void }) {
                 <span>{desc}</span>
               </div>
             </div>
-            <span>›</span>
+            <span>ΓÇ║</span>
           </button>
         ))}
       </div>
@@ -651,7 +1113,7 @@ export function Settings({ setMe }: { setMe: (profile: any) => void }) {
                       className={`theme-option ${isActive ? 'active' : ''}`}
                       onClick={() => pickTheme(th)}
                     >
-                      {isActive && <span className="theme-check">✓ Active</span>}
+                      {isActive && <span className="theme-check">Γ£ô Active</span>}
 
                       <div
                         className="theme-swatch"
@@ -741,7 +1203,7 @@ export function Settings({ setMe }: { setMe: (profile: any) => void }) {
                     <div style={{ flex: 1 }}>
                       <b>{u.full_name || u.username}</b>
                       <br />
-                      <small>@{u.username} · {u.status} · {u.tier}</small>
+                      <small>@{u.username} ┬╖ {u.status} ┬╖ {u.tier}</small>
                     </div>
                   </div>
                 ))
@@ -765,7 +1227,7 @@ export function Settings({ setMe }: { setMe: (profile: any) => void }) {
                     <div>
                       <b>{u.full_name || u.username}</b>
                       <br />
-                      <small>@{u.username} · {u.status}</small>
+                      <small>@{u.username} ┬╖ {u.status}</small>
                     </div>
                     <button
                       className="pill sm"
@@ -801,7 +1263,7 @@ export function Admin() {
   const [rp, rl] = useLoad('/admin/reports'), [st] = useLoad('/admin/stats'), [c, setC] = useState('');
   const act = (id: string | number, action: string) => api('/admin/reports/' + id, { method: 'POST', body: { action } }).then(rl);
   return (
-    <div><Back /><h1>Admin</h1>{st?.users !== undefined && <p className="c">{st.users} users · {st.questions} questions · {st.requests} requests</p>}
+    <div><Back /><h1>Admin</h1>{st?.users !== undefined && <p className="c">{st.users} users ┬╖ {st.questions} questions ┬╖ {st.requests} requests</p>}
       <h2>Moderation queue</h2>{L(rp).map(x => <div key={x.id} className="card">{x.kind} #{x.target_id}: {x.reason}<br /><button className="pill sm" onClick={() => act(x.id, 'remove')}>Remove</button><button className="pill alt sm" onClick={() => act(x.id, 'dismiss')}>Dismiss</button></div>)}
       <h2>Add course</h2><input value={c} placeholder="Course title" onChange={e => setC(e.target.value)} />
       <button className="pill" onClick={() => api('/admin/courses', { method: 'POST', body: { title: c } }).then(() => setC(''))}>Add</button>

@@ -1,13 +1,26 @@
 import { Router } from 'express';
+import multer from 'multer';
 import { one, rows, query, tx } from '../db.js';
 import { wrap, bad, notFound } from '../middleware/errors.js';
-import { upload, saveUpload, discardFile } from '../services/files.js';
+import { upload, saveUpload, discardFile, inspectUpload } from '../services/files.js';
 import { colorToHex } from './me.js';
+import { encrypt, decrypt } from '../services/crypto.js';
+import { sanitizeNoteHtml } from '../services/sanitize.js';
 import * as v from '../middleware/validate.js';
 import type { AppDependencies } from '../types/app.js';
 
 const COLOR_NAME = `case upper(n.paper_color) when '#FFFFFF' then 'white' when '#FDD8A8' then 'peach' when '#8FD3F6' then 'blue' else n.paper_color end`;
 const collectionName = raw => v.str(raw, { name: 'Collection', min: 1, max: 30 }).replace(/\s+/g, ' ');
+
+/** Allowed mime types for inline note images. */
+const IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+/** 5 MB hard cap for inline images (note content is capped at 200 k chars; no base64 stored). */
+const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+/** Dedicated multer instance with the smaller 5 MB limit. */
+const imageUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: IMAGE_MAX_BYTES, files: 1, fields: 5, fieldSize: 1_000 },
+});
 
 /** Notifications (FR-40..42), notes (FR-44..46) and the daily to-do list (FR-47). */
 export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storage'>) {
@@ -31,7 +44,7 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
   // ---------- Notes
   const NOTE_LIST = `
     select n.id, c.course_code as collection, n.title, n.lecture_no, n.paper, ${COLOR_NAME} as color,
-           left(coalesce(n.content, ''), 80) as preview, (n.file_id is not null) as has_file, n.updated_at
+           n.content, (n.file_id is not null) as has_file, n.updated_at
       from notes n join note_collections c on c.id = n.collection_id
      where c.user_id = $1 and ($2::text is null or c.course_code = $2) and ($3 = '' or n.title ilike $4)
      order by c.course_code, n.lecture_no nulls last, n.id`;
@@ -39,7 +52,20 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
   r.get('/notes', wrap(async (req, res) => {
     const q = v.str(req.query.q ?? '', { name: 'q', max: 100 });
     const col = req.query.collection ? collectionName(req.query.collection) : null;
-    res.json(await rows(NOTE_LIST, [req.user.id, col, q, v.like(q)]));
+    const rawList = await rows(NOTE_LIST, [req.user.id, col, q, v.like(q)]);
+    const list = rawList.map(({ content, ...rest }) => {
+      let preview = '';
+      if (content) {
+        try {
+          const plain = decrypt(content, req.user.id);
+          preview = plain.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+        } catch {
+          preview = '';
+        }
+      }
+      return { ...rest, preview };
+    });
+    res.json(list);
   }));
 
   r.get('/notes/collections', wrap(async (req, res) => {
@@ -48,6 +74,37 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
          from note_collections c left join notes n on n.collection_id = c.id
         where c.user_id = $1 group by c.id order by c.course_code`, [req.user.id]));
   }));
+
+  // Rename a note collection / folder
+  const renameCollection = wrap(async (req, res) => {
+    const oldName = collectionName(req.params.name);
+    const newName = collectionName(req.body.name || req.body.title || req.body.collection);
+    if (oldName === newName) {
+      return res.json({ ok: true, name: newName });
+    }
+
+    const existing = await one(
+      `select id from note_collections where user_id = $1 and course_code = $2`,
+      [req.user.id, newName]
+    );
+    if (existing) {
+      bad('A folder with this name already exists', 409);
+    }
+
+    const row = await one(
+      `update note_collections
+          set course_code = $1
+        where user_id = $2 and course_code = $3
+        returning id, course_code as name`,
+      [newName, req.user.id, oldName]
+    );
+    if (!row) notFound('Folder');
+
+    res.json({ ok: true, name: row.name });
+  });
+
+  r.patch('/notes/collections/:name', renameCollection);
+  r.put('/notes/collections/:name', renameCollection);
 
   r.get('/notes/:id', wrap(async (req, res) => {
     const note = await one(
@@ -58,6 +115,9 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
     if (!note) notFound('Note');
     const { storage_key, original_name, ...out } = note;
     if (storage_key) { out.file_url = await storage.signedUrl(storage_key); out.file_name = original_name; }
+    if (out.content) {
+      out.content = decrypt(out.content, req.user.id);
+    }
     res.json(out);
   }));
 
@@ -66,21 +126,43 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
     const collection = collectionName(req.body.collection);
     const paper = v.oneOf(req.body.paper ?? 'plain', ['plain', 'grid', 'graph'], 'paper');
     const color = colorToHex(req.body.color);
-    const content = v.str(req.body.content ?? '', { name: 'Content', max: 200_000 });
+    const rawContent = v.str(req.body.content ?? '', { name: 'Content', max: 200_000 });
     const title = v.str(req.body.title ?? '', { name: 'Title', max: 150 });
-    res.status(201).json(await createNote({ userId: req.user.id, collection, paper, color, content, title, fileId: null }));
+    const cleanContent = sanitizeNoteHtml(rawContent);
+    const encryptedContent = cleanContent ? encrypt(cleanContent, req.user.id) : '';
+    res.status(201).json(await createNote({ userId: req.user.id, collection, paper, color, content: encryptedContent, title, fileId: null }));
   }));
 
   r.put('/notes/:id', wrap(async (req, res) => {
     const sets = [], params = [v.id(req.params.id), req.user.id];
-    if (req.body.content !== undefined) { params.push(v.str(req.body.content, { name: 'Content', max: 200_000 })); sets.push(`content = $${params.length}`); }
+    let newCollectionName: string | null = null;
+    if (req.body.content !== undefined) {
+      const rawContent = v.str(req.body.content, { name: 'Content', max: 200_000 });
+      const cleanContent = sanitizeNoteHtml(rawContent);
+      const encryptedContent = cleanContent ? encrypt(cleanContent, req.user.id) : '';
+      params.push(encryptedContent);
+      sets.push(`content = $${params.length}`);
+    }
     if (req.body.title !== undefined) { params.push(v.str(req.body.title, { name: 'Title', min: 1, max: 150 })); sets.push(`title = $${params.length}`); }
+    if (req.body.collection !== undefined) {
+      newCollectionName = collectionName(req.body.collection);
+      const targetCol = await one(
+        `insert into note_collections(user_id, course_code) values ($1, $2)
+         on conflict (user_id, course_code) do update set course_code = excluded.course_code returning id`,
+        [req.user.id, newCollectionName]
+      );
+      const nextNum = await one('select coalesce(max(lecture_no), 0) + 1 as n from notes where collection_id = $1', [targetCol.id]);
+      params.push(targetCol.id);
+      sets.push(`collection_id = $${params.length}`);
+      params.push(nextNum.n);
+      sets.push(`lecture_no = $${params.length}`);
+    }
     if (!sets.length) bad('Nothing to update');
     const row = await one(
       `update notes n set ${sets.join(', ')}
          from note_collections c where n.id = $1 and c.id = n.collection_id and c.user_id = $2 returning n.id`, params);
     if (!row) notFound('Note');
-    res.json({ ok: true });
+    res.json({ ok: true, ...(newCollectionName ? { collection: newCollectionName } : {}) });
   }));
 
   r.delete('/notes/:id', wrap(async (req, res) => {
@@ -97,6 +179,45 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
       const note = await createNote({ userId: req.user.id, collection, paper: 'plain', color: '#FFFFFF', content: null, title: fileRow.original_name.slice(0, 150), fileId: fileRow.id });
       res.status(201).json({ id: note.id });
     } catch (err) { await discardFile({ db, storage, fileRow }); throw err; }
+  }));
+
+  // ---------- Inline note images (images embedded in note content)
+
+  /**
+   * POST /notes/images
+   * Accepts: multipart/form-data with field "image".
+   * Validates real mime type against magic bytes (png | jpeg | gif | webp).
+   * Max 5 MB. Stores with the shared saveUpload/storage service.
+   * Returns { id, url } where url is a fresh signed URL.
+   * No base64 is ever stored; note content HTML uses <img data-file-id="N">.
+   */
+  r.post('/notes/images', imageUpload.single('image'), wrap(async (req, res) => {
+    if (!req.file) bad('No image file provided');
+    // inspectUpload validates magic bytes and returns the actual mime/ext
+    const info = inspectUpload(req.file);
+    if (!IMAGE_MIMES.has(info.mime)) {
+      bad('Only PNG, JPEG, GIF and WebP images are allowed');
+    }
+    const db = { one, query };
+    const fileRow = await saveUpload({ db, storage, userId: req.user.id, file: req.file });
+    const url = await storage.signedUrl(fileRow.storage_key);
+    res.status(201).json({ id: fileRow.id, url });
+  }));
+
+  /**
+   * GET /notes/images/:id/url
+   * Owner-only. Returns a fresh signed URL for an image previously uploaded
+   * via POST /notes/images. Used to refresh expired URLs on note load.
+   */
+  r.get('/notes/images/:id/url', wrap(async (req, res) => {
+    const fileId = v.id(req.params.id);
+    const row = await one(
+      `select f.storage_key from files f where f.id = $1 and f.owner_id = $2`,
+      [fileId, req.user.id]);
+    if (!row) notFound('Image');
+    const url = await storage.signedUrl(row.storage_key);
+    if (!url) notFound('Image');
+    res.json({ url });
   }));
 
   async function createNote({ userId, collection, paper, color, content, title, fileId }) {
