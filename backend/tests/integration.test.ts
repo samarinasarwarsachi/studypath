@@ -416,6 +416,19 @@ test('notes: paper/colour, lecture numbering, upload, to-do list', { skip }, asy
   assert.deepEqual(list.map(x => x.color), ['peach', 'blue']); assert.equal(list[0].paper, 'grid');
   assert.equal((await call('PUT', `/notes/${n1.id}`, { token: t, body: { content: 'Lecture 2 of cse3109' } })).status, 200);
   assert.equal((await call('GET', `/notes/${n1.id}`, { token: t })).data.content, 'Lecture 2 of cse3109');
+
+  // Move note to another collection
+  assert.equal((await call('PUT', `/notes/${n1.id}`, { token: t, body: { collection: 'STAT 3107' } })).status, 200);
+  assert.equal((await call('GET', `/notes/${n1.id}`, { token: t })).data.collection, 'STAT 3107');
+  // Move it back
+  await call('PUT', `/notes/${n1.id}`, { token: t, body: { collection: 'CSE 3109' } });
+
+  // Rename collection
+  assert.equal((await call('PATCH', '/notes/collections/CSE%203109', { token: t, body: { name: 'CSE 3109 - Advanced' } })).status, 200);
+  assert.equal((await call('GET', `/notes/${n1.id}`, { token: t })).data.collection, 'CSE 3109 - Advanced');
+  // Rename back
+  await call('PATCH', '/notes/collections/CSE%203109%20-%20Advanced', { token: t, body: { name: 'CSE 3109' } });
+
   assert.equal((await call('GET', `/notes/${n1.id}`, { token: U.bob.token })).status, 404, "notes are private");
   assert.equal((await call('PUT', `/notes/${n1.id}`, { token: U.bob.token, body: { content: 'x' } })).status, 404);
   const up = await call('POST', '/notes/upload', { token: t, form: fileForm('slides.pdf', PDF, { collection: 'STAT 3107' }) });
