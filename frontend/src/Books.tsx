@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { api, useLoad } from './api';
-import { Err, FILTERS, L, LoadError, Modal, SHARE_CONFIRM, STATUS, ShareConsent, SharingStatus, msgOf, openMyFile, tagList, type Status } from './shared';
+import { Err, L, LoadError, Modal, SHARE_CONFIRM, ShareConsent, SharingStatus, msgOf, openMyFile, tagList } from './shared';
 import { Crumbs, FolderSelect, FolderTiles, LocationChip, dragProps, useFolderBrowser, type Browser } from './Folders';
 import './resources.css';
 import './books.css';
@@ -9,10 +9,10 @@ import './books.css';
    Finding books held by other members and sending requests happens in Messages. */
 
 type Book = {
-  id: number; title: string; author: string; reading_status: Status; has_file: boolean; added_at: string;
+  id: number; title: string; author: string; has_file: boolean; added_at: string;
   notes: string | null; tags: string[]; is_favorite: boolean; folder_id: number | null;
 };
-type Filter = typeof FILTERS[number][0];
+type Filter = 'all' | 'fav';
 
 /* ---------- Cover (no image needed: a colour and the title's initials) ---------- */
 const COVERS: [string, string][] = [['#3b8aa5', '#2b5f86'], ['#8e5ea2', '#5b3a78'], ['#d1693b', '#a14a22'], ['#2e9d5b', '#1f6f40'], ['#c2547a', '#8d3355'], ['#4f6bd8', '#33479a']];
@@ -38,9 +38,6 @@ function BookCard({ b, where, onOpen, onRead, onPatch }: {
           {b.has_file && <span className="bk-badge ready">📎 File saved</span>}
           {b.tags.map(t => <span key={t} className="bk-tag">#{t}</span>)}
         </div>
-        <select aria-label={`Reading status of ${b.title}`} value={b.reading_status} onChange={e => onPatch({ reading_status: e.target.value })}>
-          {STATUS.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
-        </select>
         {b.has_file && <button className="pill sm" onClick={onRead} aria-label={`Open and read ${b.title}`}>📖 Open &amp; read</button>}
         <button className="pill alt sm" onClick={onOpen}>Details</button>
       </div>
@@ -48,16 +45,16 @@ function BookCard({ b, where, onOpen, onRead, onPatch }: {
   );
 }
 
-/* ---------- Details: status, folder, tags, notes, file ---------- */
+/* ---------- Details: folder, tags, notes, file ---------- */
 function BookModal({ b, br, onClose, onChanged }: { b: Book; br: Browser; onClose: () => void; onChanged: () => void }) {
-  const [fav, setFav] = useState(b.is_favorite), [status, setStatus] = useState<Status>(b.reading_status), [folderId, setFolderId] = useState<number | null>(b.folder_id);
+  const [fav, setFav] = useState(b.is_favorite), [folderId, setFolderId] = useState<number | null>(b.folder_id);
   const [notes, setNotes] = useState(b.notes ?? ''), [tagsText, setTagsText] = useState(b.tags.join(', ')), [hasFile, setHasFile] = useState(b.has_file);
   const [msg, setMsg] = useState(''), [busy, setBusy] = useState(false);
 
   const save = async () => {
     setBusy(true); setMsg('');
     try {
-      await api('/items/' + b.id, { method: 'PATCH', body: { is_favorite: fav, reading_status: status, notes, tags: tagList(tagsText), folder_id: folderId } });
+      await api('/items/' + b.id, { method: 'PATCH', body: { is_favorite: fav, notes, tags: tagList(tagsText), folder_id: folderId } });
       onChanged(); onClose();
     } catch (e) { setMsg(msgOf(e)); }
     setBusy(false);
@@ -81,11 +78,6 @@ function BookModal({ b, br, onClose, onChanged }: { b: Book; br: Browser; onClos
       <p className="c"><small>{b.author || 'Unknown author'}</small></p>
 
       <button className={'pill' + (fav ? '' : ' alt')} aria-pressed={fav} onClick={() => setFav(!fav)}>{fav ? '★ Favourite' : '☆ Favourite'}</button>
-
-      <label className="bk-lbl" htmlFor="bk-status">Reading status</label>
-      <select id="bk-status" value={status} onChange={e => setStatus(e.target.value as Status)}>
-        {STATUS.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
-      </select>
 
       <label className="bk-lbl">Folder</label>
       <FolderSelect folders={br.folders} value={folderId} onChange={setFolderId} rootLabel={br.rootLabel} label="Folder" />
@@ -159,7 +151,6 @@ export function Books(_props: { me?: any }) {
   const br = useFolderBrowser('book', 'My Books', books, rl);
   const loading = mine === null; // useLoad starts at null: show "Loading" instead of flashing an empty shelf
 
-  const count = (s: Status) => books.filter(b => b.reading_status === s).length;
   const favCount = books.filter(b => b.is_favorite).length;
 
   const searching = !!(lq.trim() || filter !== 'all'); // filters look across every folder, like searching in Google Drive
@@ -168,7 +159,7 @@ export function Books(_props: { me?: any }) {
     const q = lq.trim().toLowerCase();
     const list = books.filter(b =>
       (!q || [b.title, b.author, ...b.tags].filter(Boolean).join(' ').toLowerCase().includes(q))
-      && (filter === 'all' || (filter === 'fav' ? b.is_favorite : b.reading_status === filter)));
+      && (filter === 'all' || b.is_favorite));
     return list.sort((a, b) =>
       lsort === 'title' ? a.title.localeCompare(b.title)
         : lsort === 'author' ? (a.author || '\uffff').localeCompare(b.author || '\uffff')
@@ -178,7 +169,7 @@ export function Books(_props: { me?: any }) {
   const tiles = br.visibleFolders(lq, searching);
 
   const patch = async (b: Book, body: Record<string, unknown>) => { try { await api('/items/' + b.id, { method: 'PATCH', body }); setMsg(''); rl(); } catch (e) { setMsg(msgOf(e)); } };
-  const chipCount = (id: Filter) => loading ? '–' : id === 'all' ? books.length : id === 'fav' ? favCount : count(id as Status);
+  const chipCount = (id: Filter) => loading ? '–' : id === 'all' ? books.length : favCount;
 
   return (
     <div>
@@ -197,7 +188,7 @@ export function Books(_props: { me?: any }) {
       </div>
 
       <div className="bk-chips">
-        {FILTERS.map(([id, label]) => (
+        {([['all', 'All'], ['fav', '★ Favourites']] as const).map(([id, label]) => (
           <button key={id} aria-pressed={filter === id} className={'bk-chip' + (filter === id ? ' on' : '')} onClick={() => setFilter(id)}>{label}<i>{chipCount(id)}</i></button>
         ))}
       </div>

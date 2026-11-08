@@ -3,14 +3,9 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { api, logout, useLoad } from './api';
 import './viewer.css';
 import './pagebar.css';
+import { PdfReader } from './PdfReader';
 
 /* Pieces shared by Books, Research and Ranking, so each is written (and fixed) once. */
-
-export type Status = 'to_read' | 'reading' | 'read';
-export const STATUS: { id: Status; label: string }[] = [
-  { id: 'to_read', label: '📚 To read' }, { id: 'reading', label: '📖 Reading' }, { id: 'read', label: '✅ Read' },
-];
-export const FILTERS = [['all', 'All'], ['to_read', '📚 To read'], ['reading', '📖 Reading'], ['read', '✅ Read'], ['fav', '★ Favourites']] as const;
 
 export const L = (x: any): any[] => Array.isArray(x) ? x : [];
 export const msgOf = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong');
@@ -50,8 +45,11 @@ export function PageBar() {
   };
   return (
     <div className="pagebar">
-      {pathname === '/' ? <span /> : <button className="pill alt sm" onClick={back} aria-label="Go back">‹ Back</button>}
-      <button className="pill alt sm" onClick={out} disabled={busy} aria-label="Log out">⎋ Log out</button>
+      <div className="pagebar__identity" aria-label="StudyPath"><span aria-hidden="true">🎓</span><b>StudyPath</b></div>
+      <div className="pagebar__actions">
+        {pathname !== '/' && <button className="pagebar__icon" onClick={back} aria-label="Go back" title="Back">←</button>}
+        <button className="pagebar__icon pagebar__logout" onClick={out} disabled={busy} aria-label="Log out" title="Log out">⎋</button>
+      </div>
     </div>
   );
 }
@@ -130,7 +128,8 @@ export function FileViewerHost() {
         <div className="fv__body">
           {state === 'loading' && <p className="c fv__msg">Loading file…</p>}
           {state === 'ready' && canShow && isImg && <img className="fv__img" src={src} alt={file.name} />}
-          {state === 'ready' && canShow && !isImg && <iframe className="fv__frame" src={src} title={file.name} />}
+          {state === 'ready' && isPdf && <PdfReader src={src || file.url} fileName={file.name} />}
+          {state === 'ready' && canShow && !isImg && !isPdf && <iframe className="fv__frame" src={src} title={file.name} />}
           {state === 'ready' && !canShow && (
             <div className="fv__msg c"><div style={{ fontSize: 54 }}>📄</div><p>This file type cannot be previewed in the browser.</p>
               <a className="pill" href={src || file.url} download={file.name}>⬇ Download {file.name}</a></div>
