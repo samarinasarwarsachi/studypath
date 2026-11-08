@@ -42,6 +42,48 @@ test('sanitiser strips script/onerror and javascript: URLs', () => {
   assert.ok(clean.includes('<table') && clean.includes('</table>'), 'table should be preserved');
 });
 
+test('sanitiser rejects unsafe CSS values and preserves editor styles', () => {
+  const dirty = `
+    <p style="color: #dc2626; font-size: 16px; text-align: center;">
+      Safe text
+    </p>
+    <p style="color: red; font-size: 999px; text-align: expression(alert(1));">
+      Unsafe text
+    </p>
+    <mark style="background-color: #fef08a; color: inherit;">Highlight</mark>
+    <mark style="background-color: url(javascript:alert(1));">Bad highlight</mark>
+    <img
+      src="https://example.com/image.png"
+      style="width: 300px; max-width: 100%; display: block; margin-left: auto; margin-right: 0;"
+    />
+    <img src="https://example.com/bad.png"
+      style="width: 50px; max-width: 200%; display: none; margin-left: expression(alert(1));"
+    />
+  `;
+
+  const clean = sanitizeNoteHtml(dirty);
+
+  // Valid editor styles must survive.
+  assert.match(clean, /color:\s*#dc2626/i);
+  assert.match(clean, /font-size:\s*16px/i);
+  assert.match(clean, /text-align:\s*center/i);
+  assert.match(clean, /background-color:\s*#fef08a/i);
+  assert.match(clean, /color:\s*inherit/i);
+  assert.match(clean, /width:\s*300px/i);
+  assert.match(clean, /max-width:\s*100%/i);
+  assert.match(clean, /display:\s*block/i);
+
+  // Unsafe CSS values must be removed.
+  assert.doesNotMatch(clean, /color:\s*red/i);
+  assert.doesNotMatch(clean, /999px/i);
+  assert.doesNotMatch(clean, /expression/i);
+  assert.doesNotMatch(clean, /javascript:/i);
+  assert.doesNotMatch(clean, /max-width:\s*200%/i);
+  assert.doesNotMatch(clean, /display:\s*none/i);
+  assert.doesNotMatch(clean, /width:\s*50px/i);
+});
+
+
 test('crypto round-trip', () => {
   const userId = '11111111-2222-3333-4444-555555555555';
   const plaintext = '<p>Secret StudyPath note content with Unicode: 🚀 \u00a9 \u2764\ufe0f</p>';

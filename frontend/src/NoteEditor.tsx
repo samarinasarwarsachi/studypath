@@ -16,37 +16,37 @@
  *  • Legacy plain-text: wrap lines in <p>
  */
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
-import { useEditor, EditorContent } from '@tiptap/react';
-import StarterKit from '@tiptap/starter-kit';
-import Placeholder from '@tiptap/extension-placeholder';
-import Underline from '@tiptap/extension-underline';
-import { TextStyle } from '@tiptap/extension-text-style';
-import Color from '@tiptap/extension-color';
-import Highlight from '@tiptap/extension-highlight';
-import TextAlign from '@tiptap/extension-text-align';
-import Link from '@tiptap/extension-link';
-import TaskList from '@tiptap/extension-task-list';
-import TaskItem from '@tiptap/extension-task-item';
-import { Table } from '@tiptap/extension-table';
-import TableRow from '@tiptap/extension-table-row';
-import TableHeader from '@tiptap/extension-table-header';
-import TableCell from '@tiptap/extension-table-cell';
-import { Extension } from '@tiptap/core';
-import { NoteImage } from './NoteImageExtension';
-import NoteToolbar from './NoteToolbar';
-import NoteSideTools from './NoteSideTools';
-import NoteTableSideTools from './NoteTableSideTools';
-import { api } from './api';
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useNavigate, useParams } from "react-router-dom";
+import { useEditor, EditorContent } from "@tiptap/react";
+import StarterKit from "@tiptap/starter-kit";
+import Placeholder from "@tiptap/extension-placeholder";
+import Underline from "@tiptap/extension-underline";
+import { TextStyle } from "@tiptap/extension-text-style";
+import Color from "@tiptap/extension-color";
+import Highlight from "@tiptap/extension-highlight";
+import TextAlign from "@tiptap/extension-text-align";
+import Link from "@tiptap/extension-link";
+import TaskList from "@tiptap/extension-task-list";
+import TaskItem from "@tiptap/extension-task-item";
+import { Table } from "@tiptap/extension-table";
+import TableRow from "@tiptap/extension-table-row";
+import TableHeader from "@tiptap/extension-table-header";
+import TableCell from "@tiptap/extension-table-cell";
+import { Extension } from "@tiptap/core";
+import { NoteImage } from "./NoteImageExtension";
+import NoteToolbar from "./NoteToolbar";
+import NoteSideTools from "./NoteSideTools";
+import NoteTableSideTools from "./NoteTableSideTools";
+import { api } from "./api";
 
 // ─── Custom FontSize extension built on TextStyle ───────────────────────────
 
 export const FontSize = Extension.create({
-  name: 'fontSize',
+  name: "fontSize",
 
   addOptions() {
-    return { types: ['textStyle'] };
+    return { types: ["textStyle"] };
   },
 
   addGlobalAttributes() {
@@ -56,8 +56,8 @@ export const FontSize = Extension.create({
         attributes: {
           fontSize: {
             default: null,
-            parseHTML: element => element.style.fontSize || null,
-            renderHTML: attributes => {
+            parseHTML: (element) => element.style.fontSize || null,
+            renderHTML: (attributes) => {
               if (!attributes.fontSize) return {};
               return { style: `font-size: ${attributes.fontSize}` };
             },
@@ -69,10 +69,17 @@ export const FontSize = Extension.create({
 
   addCommands() {
     return {
-      setFontSize: (fontSize: string) => ({ chain }: any) =>
-        chain().setMark('textStyle', { fontSize }).run(),
-      unsetFontSize: () => ({ chain }: any) =>
-        chain().setMark('textStyle', { fontSize: null }).removeEmptyTextStyle().run(),
+      setFontSize:
+        (fontSize: string) =>
+        ({ chain }: any) =>
+          chain().setMark("textStyle", { fontSize }).run(),
+      unsetFontSize:
+        () =>
+        ({ chain }: any) =>
+          chain()
+            .setMark("textStyle", { fontSize: null })
+            .removeEmptyTextStyle()
+            .run(),
     };
   },
 });
@@ -90,60 +97,66 @@ interface NoteData {
   file_name?: string;
 }
 
-type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
+type SaveStatus = "idle" | "saving" | "saved" | "error";
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
 function paperStyle(p: string, c: string): React.CSSProperties {
-  const bg =
-    c === 'peach' ? '#fdd8a8' :
-    c === 'blue'  ? '#8fd3f6' : '#fff';
+  const bg = c === "peach" ? "#fdd8a8" : c === "blue" ? "#8fd3f6" : "#fff";
   const img =
-    p === 'grid'
-      ? 'linear-gradient(#bfe0e0 1px,transparent 1px),linear-gradient(90deg,#bfe0e0 1px,transparent 1px)'
-      : p === 'graph'
-        ? 'linear-gradient(#e6b8c0 1px,transparent 1px),linear-gradient(90deg,#e6b8c0 1px,transparent 1px)'
-        : 'none';
+    p === "grid"
+      ? "linear-gradient(#bfe0e0 1px,transparent 1px),linear-gradient(90deg,#bfe0e0 1px,transparent 1px)"
+      : p === "graph"
+        ? "linear-gradient(#e6b8c0 1px,transparent 1px),linear-gradient(90deg,#e6b8c0 1px,transparent 1px)"
+        : "none";
   return {
     backgroundColor: bg,
     backgroundImage: img,
-    backgroundSize: p === 'grid' ? '24px 24px' : '6px 6px',
+    backgroundSize: p === "grid" ? "24px 24px" : "6px 6px",
   };
 }
 
 function normalizeLegacy(raw: string): string {
-  if (!raw) return '';
+  if (!raw) return "";
   if (/^\s*<[a-zA-Z]/.test(raw)) return raw;
   return raw
-    .split('\n')
-    .map(line =>
-      `<p>${line
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;') || '<br/>'}</p>`,
+    .split("\n")
+    .map(
+      (line) =>
+        `<p>${
+          line
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;") || "<br/>"
+        }</p>`,
     )
-    .join('');
+    .join("");
 }
 
 /** Upload a File to POST /notes/images. Returns { id, url } or throws. */
 async function uploadImage(file: File): Promise<{ id: number; url: string }> {
   const form = new FormData();
-  form.append('image', file);
-  return api<{ id: number; url: string }>('/notes/images', { method: 'POST', form });
+  form.append("image", file);
+  return api<{ id: number; url: string }>("/notes/images", {
+    method: "POST",
+    form,
+  });
 }
 
 /**
  * After content is set in the editor, fetch a fresh signed URL for every
  * img[data-file-id] node and patch the src in-place (signed URLs expire).
  */
-async function refreshImageUrls(editor: ReturnType<typeof useEditor>): Promise<void> {
+async function refreshImageUrls(
+  editor: ReturnType<typeof useEditor>,
+): Promise<void> {
   if (!editor) return;
   // Collect all noteImage nodes that have a data-file-id
   const toRefresh: Array<{ fileId: string }> = [];
-  editor.state.doc.descendants(node => {
-    if (node.type.name === 'noteImage') {
-      const fid = node.attrs['data-file-id'];
-      if (fid && !toRefresh.some(r => r.fileId === String(fid))) {
+  editor.state.doc.descendants((node) => {
+    if (node.type.name === "noteImage") {
+      const fid = node.attrs["data-file-id"];
+      if (fid && !toRefresh.some((r) => r.fileId === String(fid))) {
         toRefresh.push({ fileId: String(fid) });
       }
     }
@@ -153,17 +166,22 @@ async function refreshImageUrls(editor: ReturnType<typeof useEditor>): Promise<v
   await Promise.all(
     toRefresh.map(async ({ fileId }) => {
       try {
-        const { url } = await api<{ url: string }>(`/notes/images/${fileId}/url`);
+        const { url } = await api<{ url: string }>(
+          `/notes/images/${fileId}/url`,
+        );
         const { tr, doc } = editor.state;
         let matched = false;
         doc.descendants((n, p) => {
-          if (n.type.name === 'noteImage' && String(n.attrs['data-file-id']) === fileId) {
+          if (
+            n.type.name === "noteImage" &&
+            String(n.attrs["data-file-id"]) === fileId
+          ) {
             tr.setNodeMarkup(p, undefined, { ...n.attrs, src: url });
             matched = true;
           }
         });
         if (matched) {
-          tr.setMeta('preventAutosave', true);
+          tr.setMeta("preventAutosave", true);
           editor.view.dispatch(tr);
         }
       } catch {
@@ -178,12 +196,30 @@ async function refreshImageUrls(editor: ReturnType<typeof useEditor>): Promise<v
 function Skeleton() {
   return (
     <div className="ne-skeleton" aria-busy="true" aria-label="Loading note…">
-      <div className="ne-skel-line" style={{ width: '50%', height: 28, maxWidth: 360 }} />
-      <div className="ne-skel-line" style={{ width: '100%', height: 18, maxWidth: 780 }} />
-      <div className="ne-skel-line" style={{ width: '86%', height: 18, maxWidth: 670 }} />
-      <div className="ne-skel-line" style={{ width: '72%', height: 18, maxWidth: 560 }} />
-      <div className="ne-skel-line" style={{ width: '91%', height: 18, maxWidth: 710 }} />
-      <div className="ne-skel-line" style={{ width: '60%', height: 18, maxWidth: 470 }} />
+      <div
+        className="ne-skel-line"
+        style={{ width: "50%", height: 28, maxWidth: 360 }}
+      />
+      <div
+        className="ne-skel-line"
+        style={{ width: "100%", height: 18, maxWidth: 780 }}
+      />
+      <div
+        className="ne-skel-line"
+        style={{ width: "86%", height: 18, maxWidth: 670 }}
+      />
+      <div
+        className="ne-skel-line"
+        style={{ width: "72%", height: 18, maxWidth: 560 }}
+      />
+      <div
+        className="ne-skel-line"
+        style={{ width: "91%", height: 18, maxWidth: 710 }}
+      />
+      <div
+        className="ne-skel-line"
+        style={{ width: "60%", height: 18, maxWidth: 470 }}
+      />
     </div>
   );
 }
@@ -197,28 +233,31 @@ export default function NoteEditor() {
   // ── data state ────────────────────────────────────────────────────────────
   const [note, setNote] = useState<NoteData | null>(null);
   const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState('');
+  const [loadError, setLoadError] = useState("");
 
   // ── editable fields ───────────────────────────────────────────────────────
-  const [title, setTitle] = useState('');
+  const [title, setTitle] = useState("");
 
   // ── lock state (Canva-style lock feature, persisted per note) ──────────────
   const [isLocked, setIsLocked] = useState(() => {
-    return id ? localStorage.getItem(`studypath_note_locked_${id}`) === 'true' : false;
+    return id
+      ? localStorage.getItem(`studypath_note_locked_${id}`) === "true"
+      : false;
   });
 
   useEffect(() => {
     if (!id) return;
-    const saved = localStorage.getItem(`studypath_note_locked_${id}`) === 'true';
+    const saved =
+      localStorage.getItem(`studypath_note_locked_${id}`) === "true";
     setIsLocked(saved);
   }, [id]);
 
   const toggleLock = useCallback(() => {
-    setIsLocked(prev => {
+    setIsLocked((prev) => {
       const next = !prev;
       if (id) {
         if (next) {
-          localStorage.setItem(`studypath_note_locked_${id}`, 'true');
+          localStorage.setItem(`studypath_note_locked_${id}`, "true");
         } else {
           localStorage.removeItem(`studypath_note_locked_${id}`);
         }
@@ -228,34 +267,40 @@ export default function NoteEditor() {
   }, [id]);
 
   // ── save state ────────────────────────────────────────────────────────────
-  const [saveStatus, setSaveStatus] = useState<SaveStatus>('idle');
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
   const [isDirty, setIsDirty] = useState(false);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const lastSavedHtml = useRef('');
-  const lastSavedTitle = useRef('');
+  const lastSavedHtml = useRef("");
+  const lastSavedTitle = useRef("");
 
   const titleRef = useRef(title);
-  useEffect(() => { titleRef.current = title; }, [title]);
+  useEffect(() => {
+    titleRef.current = title;
+  }, [title]);
 
   // ── image upload error ────────────────────────────────────────────────────
-  const [imgError, setImgError] = useState('');
+  const [imgError, setImgError] = useState("");
 
   // ── Tiptap editor ─────────────────────────────────────────────────────────
   const editor = useEditor({
     extensions: [
-      StarterKit.configure({ heading: { levels: [1, 2, 3] }, link: false, underline: false }),
-      Placeholder.configure({ placeholder: 'Start writing your note here…' }),
+      StarterKit.configure({
+        heading: { levels: [1, 2, 3] },
+        link: false,
+        underline: false,
+      }),
+      Placeholder.configure({ placeholder: "Start writing your note here…" }),
       Underline,
       TextStyle,
       Color,
       Highlight.configure({ multicolor: true }),
-      TextAlign.configure({ types: ['heading', 'paragraph'] }),
+      TextAlign.configure({ types: ["heading", "paragraph"] }),
       FontSize,
       Link.configure({
         openOnClick: false,
-        HTMLAttributes: { rel: 'noopener noreferrer', target: '_blank' },
-        validate: href => /^(https?:\/\/|mailto:)/i.test(href),
+        HTMLAttributes: { rel: "noopener noreferrer", target: "_blank" },
+        validate: (href) => /^(https?:\/\/|mailto:)/i.test(href),
       }),
       TaskList,
       TaskItem.configure({ nested: true }),
@@ -266,19 +311,21 @@ export default function NoteEditor() {
       // Custom image node: stores data-file-id, supports resize + bubble menu
       NoteImage.configure({ allowBase64: false }),
     ],
-    content: '',
+    content: "",
     editable: !isLocked,
     immediatelyRender: true,
     shouldRerenderOnTransaction: false,
     onUpdate: ({ transaction }) => {
-      if (transaction.getMeta('preventAutosave')) return;
+      if (transaction.getMeta("preventAutosave")) return;
       markDirty();
     },
   });
 
   // Keep the editor in a ref so async callbacks always get the current instance
   const editorRef = useRef(editor);
-  useEffect(() => { editorRef.current = editor; }, [editor]);
+  useEffect(() => {
+    editorRef.current = editor;
+  }, [editor]);
 
   // Sync TipTap editable state with lock status
   useEffect(() => {
@@ -288,35 +335,113 @@ export default function NoteEditor() {
 
   // ── autosave ──────────────────────────────────────────────────────────────
 
-  const doSave = useCallback(async () => {
-    if (!id || !editor) return;
+  // ── autosave ──────────────────────────────────────────────────────────────
+
+  // Prevent overlapping PUT requests.
+  const saveInFlight = useRef<Promise<boolean> | null>(null);
+
+  const doSave = useCallback(async (): Promise<boolean> => {
+    if (!id || !editor) return false;
+
+    // Cancel any pending debounce timer.
+    if (saveTimer.current) {
+      clearTimeout(saveTimer.current);
+      saveTimer.current = null;
+    }
+
+    // If another save is running, wait for it before saving newer content.
+    if (saveInFlight.current) {
+      const previousSaveSucceeded = await saveInFlight.current;
+
+      if (!previousSaveSucceeded) return false;
+
+      const latestHtml = editor.getHTML();
+      const latestTitle = titleRef.current;
+
+      if (
+        latestHtml !== lastSavedHtml.current ||
+        latestTitle !== lastSavedTitle.current
+      ) {
+        return doSave();
+      }
+
+      return true;
+    }
+
     const html = editor.getHTML();
     const t = titleRef.current;
+
+    // Nothing new to save.
     if (html === lastSavedHtml.current && t === lastSavedTitle.current) {
-      setSaveStatus('saved');
-      return;
-    }
-    setSaveStatus('saving');
-    try {
-      await api(`/notes/${id}`, { method: 'PUT', body: { title: t, content: html } });
-      lastSavedHtml.current = html;
-      lastSavedTitle.current = t;
-      setSaveStatus('saved');
+      setSaveStatus("saved");
       setIsDirty(false);
-    } catch {
-      setSaveStatus('error');
+      return true;
     }
+
+    setSaveStatus("saving");
+
+    // Start one request and store its promise.
+    const request: Promise<boolean> = (async () => {
+      try {
+        await api(`/notes/${id}`, {
+          method: "PUT",
+          body: { title: t, content: html },
+        });
+
+        lastSavedHtml.current = html;
+        lastSavedTitle.current = t;
+
+        return true;
+      } catch {
+        setSaveStatus("error");
+        return false;
+      }
+    })();
+
+    saveInFlight.current = request;
+
+    const succeeded = await request;
+
+    if (saveInFlight.current === request) {
+      saveInFlight.current = null;
+    }
+
+    if (!succeeded) return false;
+
+    // Check whether the user edited while this request was running.
+    const latestHtml = editor.getHTML();
+    const latestTitle = titleRef.current;
+
+    if (latestHtml !== html || latestTitle !== t) {
+      setIsDirty(true);
+
+      // Save the newer content after the older request completes.
+      return doSave();
+    }
+
+    setSaveStatus("saved");
+    setIsDirty(false);
+
+    return true;
   }, [id, editor]);
 
   const markDirty = useCallback(() => {
     setIsDirty(true);
-    setSaveStatus('idle');
-    if (saveTimer.current) clearTimeout(saveTimer.current);
-    saveTimer.current = setTimeout(doSave, 1500);
+    setSaveStatus("idle");
+
+    if (saveTimer.current) {
+      clearTimeout(saveTimer.current);
+    }
+
+    saveTimer.current = setTimeout(() => {
+      saveTimer.current = null;
+      void doSave();
+    }, 1500);
   }, [doSave]);
 
   const handleTitleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (isLocked) return;
+
     setTitle(e.target.value);
     markDirty();
   };
@@ -324,27 +449,42 @@ export default function NoteEditor() {
   // Ctrl+S
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === 's') {
+      if ((e.ctrlKey || e.metaKey) && e.key === "s") {
         e.preventDefault();
-        if (saveTimer.current) clearTimeout(saveTimer.current);
-        doSave();
+
+        if (saveTimer.current) {
+          clearTimeout(saveTimer.current);
+          saveTimer.current = null;
+        }
+
+        void doSave();
       }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
   }, [doSave]);
 
   // beforeunload
   useEffect(() => {
     const onUnload = (e: BeforeUnloadEvent) => {
-      if (isDirty) { e.preventDefault(); e.returnValue = ''; }
+      if (isDirty) {
+        e.preventDefault();
+        e.returnValue = "";
+      }
     };
-    window.addEventListener('beforeunload', onUnload);
-    return () => window.removeEventListener('beforeunload', onUnload);
+
+    window.addEventListener("beforeunload", onUnload);
+    return () => window.removeEventListener("beforeunload", onUnload);
   }, [isDirty]);
 
   // cleanup
-  useEffect(() => () => { if (saveTimer.current) clearTimeout(saveTimer.current); }, []);
+  useEffect(
+    () => () => {
+      if (saveTimer.current) clearTimeout(saveTimer.current);
+    },
+    [],
+  );
 
   // ── image upload helper ───────────────────────────────────────────────────
 
@@ -354,84 +494,98 @@ export default function NoteEditor() {
    * replaces it with the real <img> node on success, or removes it and shows
    * an error on failure.
    */
-  const handleImageFiles = useCallback(async (files: File[]) => {
-    if (isLocked) return;
-    const imageFiles = files.filter(f => /^image\/(png|jpeg|gif|webp)$/.test(f.type));
-    if (!imageFiles.length) return;
-    setImgError('');
+  const handleImageFiles = useCallback(
+    async (files: File[]) => {
+      if (isLocked) return;
+      const imageFiles = files.filter((f) =>
+        /^image\/(png|jpeg|gif|webp)$/.test(f.type),
+      );
+      if (!imageFiles.length) return;
+      setImgError("");
 
-    for (const file of imageFiles) {
-      if (file.size > 5 * 1024 * 1024) {
-        setImgError(`"${file.name}" exceeds the 5 MB limit`);
-        continue;
-      }
-      const ed = editorRef.current;
-      if (!ed) continue;
-
-      // 1. Insert a placeholder so the user sees something immediately
-      ed.chain().focus().insertContent('<p><em class="ne-img-uploading">Uploading image…</em></p>').run();
-
-      try {
-        // 2. Upload the file
-        const { id: fileId, url } = await uploadImage(file);
-
-        // 3. Remove the placeholder paragraph
-        const ed2 = editorRef.current;
-        if (ed2) {
-          const { tr, doc } = ed2.state;
-          doc.descendants((node, pos) => {
-            if (node.type.name === 'paragraph') {
-              const child = node.firstChild;
-              if (
-                child &&
-                child.type.name === 'text' &&
-                child.text === 'Uploading image…'
-              ) {
-                tr.delete(pos, pos + node.nodeSize);
-              }
-            }
-          });
-          ed2.view.dispatch(tr);
+      for (const file of imageFiles) {
+        if (file.size > 5 * 1024 * 1024) {
+          setImgError(`"${file.name}" exceeds the 5 MB limit`);
+          continue;
         }
+        const ed = editorRef.current;
+        if (!ed) continue;
 
-        // 4. Insert the real image node with data-file-id and default left alignment
-        const ed3 = editorRef.current;
-        if (!ed3) continue;
-        ed3
-          .chain()
+        // 1. Insert a placeholder so the user sees something immediately
+        ed.chain()
           .focus()
-          .insertContent({
-            type: 'noteImage',
-            attrs: {
-              src: url,
-              alt: file.name,
-              'data-file-id': fileId,
-              align: 'left',
-              width: null,
-            },
-          })
+          .insertContent(
+            '<p><em class="ne-img-uploading">Uploading image…</em></p>',
+          )
           .run();
 
-        markDirty();
-      } catch (err: any) {
-        // Remove the placeholder on failure
-        const ed4 = editorRef.current;
-        if (ed4) {
-          const { tr, doc } = ed4.state;
-          doc.descendants((node, pos) => {
-            if (node.type.name === 'paragraph') {
-              const child = node.firstChild;
-              if (child && child.type.name === 'text' && child.text === 'Uploading image…') {
-                tr.delete(pos, pos + node.nodeSize);
+        try {
+          // 2. Upload the file
+          const { id: fileId, url } = await uploadImage(file);
+
+          // 3. Remove the placeholder paragraph
+          const ed2 = editorRef.current;
+          if (ed2) {
+            const { tr, doc } = ed2.state;
+            doc.descendants((node, pos) => {
+              if (node.type.name === "paragraph") {
+                const child = node.firstChild;
+                if (
+                  child &&
+                  child.type.name === "text" &&
+                  child.text === "Uploading image…"
+                ) {
+                  tr.delete(pos, pos + node.nodeSize);
+                }
               }
-            }
-          });
-          ed4.view.dispatch(tr);
+            });
+            ed2.view.dispatch(tr);
+          }
+
+          // 4. Insert the real image node with data-file-id and default left alignment
+          const ed3 = editorRef.current;
+          if (!ed3) continue;
+          ed3
+            .chain()
+            .focus()
+            .insertContent({
+              type: "noteImage",
+              attrs: {
+                src: url,
+                alt: file.name,
+                "data-file-id": fileId,
+                align: "left",
+                width: null,
+              },
+            })
+            .run();
+
+          markDirty();
+        } catch (err: any) {
+          // Remove the placeholder on failure
+          const ed4 = editorRef.current;
+          if (ed4) {
+            const { tr, doc } = ed4.state;
+            doc.descendants((node, pos) => {
+              if (node.type.name === "paragraph") {
+                const child = node.firstChild;
+                if (
+                  child &&
+                  child.type.name === "text" &&
+                  child.text === "Uploading image…"
+                ) {
+                  tr.delete(pos, pos + node.nodeSize);
+                }
+              }
+            });
+            ed4.view.dispatch(tr);
+          }
+          setImgError(err?.message || `Failed to upload "${file.name}"`);
         }
-        setImgError(err?.message || `Failed to upload "${file.name}"`);
       }
-    }
-  }, [markDirty]);
+    },
+    [markDirty],
+  );
 
   // ── drag-and-drop images onto the paper ───────────────────────────────────
   const paperRef = useRef<HTMLDivElement>(null);
@@ -442,36 +596,36 @@ export default function NoteEditor() {
 
     const onDragOver = (e: DragEvent) => {
       const hasImage = [...(e.dataTransfer?.items ?? [])].some(
-        i => i.kind === 'file' && i.type.startsWith('image/'),
+        (i) => i.kind === "file" && i.type.startsWith("image/"),
       );
       if (hasImage) {
         e.preventDefault();
-        el.classList.add('ne-drop-active');
+        el.classList.add("ne-drop-active");
       }
     };
     const onDragLeave = (e: DragEvent) => {
       if (!el.contains(e.relatedTarget as Node)) {
-        el.classList.remove('ne-drop-active');
+        el.classList.remove("ne-drop-active");
       }
     };
     const onDrop = (e: DragEvent) => {
-      el.classList.remove('ne-drop-active');
+      el.classList.remove("ne-drop-active");
       if (isLocked) return;
-      const files = [...(e.dataTransfer?.files ?? [])].filter(f =>
-        f.type.startsWith('image/'),
+      const files = [...(e.dataTransfer?.files ?? [])].filter((f) =>
+        f.type.startsWith("image/"),
       );
       if (!files.length) return;
       e.preventDefault();
       handleImageFiles(files);
     };
 
-    el.addEventListener('dragover', onDragOver);
-    el.addEventListener('dragleave', onDragLeave);
-    el.addEventListener('drop', onDrop);
+    el.addEventListener("dragover", onDragOver);
+    el.addEventListener("dragleave", onDragLeave);
+    el.addEventListener("drop", onDrop);
     return () => {
-      el.removeEventListener('dragover', onDragOver);
-      el.removeEventListener('dragleave', onDragLeave);
-      el.removeEventListener('drop', onDrop);
+      el.removeEventListener("dragover", onDragOver);
+      el.removeEventListener("dragleave", onDragLeave);
+      el.removeEventListener("drop", onDrop);
     };
   }, [handleImageFiles]);
 
@@ -480,31 +634,31 @@ export default function NoteEditor() {
     const onPaste = (e: ClipboardEvent) => {
       if (isLocked) return;
       if (!editorRef.current?.isFocused) return;
-      const files = [...(e.clipboardData?.files ?? [])].filter(f =>
-        f.type.startsWith('image/'),
+      const files = [...(e.clipboardData?.files ?? [])].filter((f) =>
+        f.type.startsWith("image/"),
       );
       if (!files.length) return;
       e.preventDefault();
       handleImageFiles(files);
     };
-    document.addEventListener('paste', onPaste);
-    return () => document.removeEventListener('paste', onPaste);
+    document.addEventListener("paste", onPaste);
+    return () => document.removeEventListener("paste", onPaste);
   }, [handleImageFiles]);
 
   // ── load note ─────────────────────────────────────────────────────────────
   useEffect(() => {
     if (!id) return;
     setLoading(true);
-    setLoadError('');
+    setLoadError("");
 
     api<NoteData>(`/notes/${id}`)
-      .then(data => {
+      .then((data) => {
         setNote(data);
-        setTitle(data.title ?? '');
-        titleRef.current = data.title ?? '';
-        lastSavedTitle.current = data.title ?? '';
+        setTitle(data.title ?? "");
+        titleRef.current = data.title ?? "";
+        lastSavedTitle.current = data.title ?? "";
 
-        const html = normalizeLegacy(data.content ?? '');
+        const html = normalizeLegacy(data.content ?? "");
         if (editor) {
           editor.commands.setContent(html, { emitUpdate: false });
           lastSavedHtml.current = editor.getHTML();
@@ -513,9 +667,9 @@ export default function NoteEditor() {
           pendingContent.current = html;
         }
         setIsDirty(false);
-        setSaveStatus('idle');
+        setSaveStatus("idle");
       })
-      .catch((err: Error) => setLoadError(err.message || 'Failed to load note'))
+      .catch((err: Error) => setLoadError(err.message || "Failed to load note"))
       .finally(() => setLoading(false));
   }, [id]); // editor intentionally excluded; handled below
 
@@ -532,15 +686,20 @@ export default function NoteEditor() {
 
   // ── back navigation ───────────────────────────────────────────────────────
   const goBack = async () => {
-    if (isDirty) {
-      if (saveTimer.current) {
-        clearTimeout(saveTimer.current);
-        await doSave();
-      }
+  if (isDirty) {
+    if (saveTimer.current) {
+      clearTimeout(saveTimer.current);
+      saveTimer.current = null;
     }
-    navigate(-1);
-  };
 
+    const saved = await doSave();
+
+    // Stay in the editor if saving failed.
+    if (!saved) return;
+  }
+
+  navigate(-1);
+};
   // ─────────────────────────────────────────────────────────────────────────
   // Render
   // ─────────────────────────────────────────────────────────────────────────
@@ -549,7 +708,14 @@ export default function NoteEditor() {
     return (
       <div className="ne-page">
         <div className="ne-header">
-          <button type="button" className="ne-back-btn" onClick={() => navigate(-1)} aria-label="Go back">‹</button>
+          <button
+            type="button"
+            className="ne-back-btn"
+            onClick={() => navigate(-1)}
+            aria-label="Go back"
+          >
+            ‹
+          </button>
         </div>
         <Skeleton />
       </div>
@@ -560,13 +726,24 @@ export default function NoteEditor() {
     return (
       <div className="ne-page">
         <div className="ne-header">
-          <button type="button" className="ne-back-btn" onClick={() => navigate(-1)} aria-label="Go back">‹</button>
+          <button
+            type="button"
+            className="ne-back-btn"
+            onClick={() => navigate(-1)}
+            aria-label="Go back"
+          >
+            ‹
+          </button>
         </div>
         <div className="ne-error-state">
           <span style={{ fontSize: 52 }}>⚠️</span>
-          <h2 style={{ margin: 0, color: 'var(--ink)' }}>Couldn't load this note</h2>
-          <p style={{ opacity: 0.8, color: 'var(--ink)' }}>{loadError}</p>
-          <button className="pill" onClick={() => navigate(-1)}>← Go Back</button>
+          <h2 style={{ margin: 0, color: "var(--ink)" }}>
+            Couldn't load this note
+          </h2>
+          <p style={{ opacity: 0.8, color: "var(--ink)" }}>{loadError}</p>
+          <button className="pill" onClick={() => navigate(-1)}>
+            ← Go Back
+          </button>
         </div>
       </div>
     );
@@ -576,13 +753,45 @@ export default function NoteEditor() {
     return (
       <div className="ne-page">
         <div className="ne-header">
-          <button type="button" className="ne-back-btn" onClick={goBack} aria-label="Go back">‹</button>
-          <span style={{ fontWeight: 800, fontSize: 17, color: 'var(--ink)', flex: 1 }}>{note.title}</span>
+          <button
+            type="button"
+            className="ne-back-btn"
+            onClick={goBack}
+            aria-label="Go back"
+          >
+            ‹
+          </button>
+          <span
+            style={{
+              fontWeight: 800,
+              fontSize: 17,
+              color: "var(--ink)",
+              flex: 1,
+            }}
+          >
+            {note.title}
+          </span>
         </div>
-        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 16 }}>
+        <div
+          style={{
+            flex: 1,
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 16,
+          }}
+        >
           <span style={{ fontSize: 56 }}>📄</span>
-          <p style={{ fontWeight: 700, fontSize: 17, color: 'var(--ink)' }}>{note.file_name ?? 'Attached document'}</p>
-          <a href={note.file_url} target="_blank" rel="noreferrer" className="pill">
+          <p style={{ fontWeight: 700, fontSize: 17, color: "var(--ink)" }}>
+            {note.file_name ?? "Attached document"}
+          </p>
+          <a
+            href={note.file_url}
+            target="_blank"
+            rel="noreferrer"
+            className="pill"
+          >
             Open Attached Document
           </a>
         </div>
@@ -594,7 +803,14 @@ export default function NoteEditor() {
     <div className="ne-page">
       {/* Header */}
       <div className="ne-header">
-        <button type="button" className="ne-back-btn" onClick={goBack} aria-label="Go back">‹</button>
+        <button
+          type="button"
+          className="ne-back-btn"
+          onClick={goBack}
+          aria-label="Go back"
+        >
+          ‹
+        </button>
 
         <input
           type="text"
@@ -605,54 +821,85 @@ export default function NoteEditor() {
           aria-label="Note title"
           maxLength={150}
           readOnly={isLocked}
-          title={isLocked ? "Note is locked. Click the lock icon to edit." : undefined}
+          title={
+            isLocked
+              ? "Note is locked. Click the lock icon to edit."
+              : undefined
+          }
         />
 
         {/* Canva-style Lock Button */}
         <button
           type="button"
-          className={`ne-lock-btn ${isLocked ? 'locked' : ''}`}
+          className={`ne-lock-btn ${isLocked ? "locked" : ""}`}
           onClick={toggleLock}
-          title={isLocked ? "Note is locked. Click to unlock and write" : "Lock note to prevent editing"}
+          title={
+            isLocked
+              ? "Note is locked. Click to unlock and write"
+              : "Lock note to prevent editing"
+          }
           aria-label={isLocked ? "Unlock note" : "Lock note"}
           aria-pressed={isLocked}
         >
           {isLocked ? (
             <>
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
-                <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+              <svg
+                width="15"
+                height="15"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                <path d="M7 11V7a5 5 0 0 1 10 0v4" />
               </svg>
               <span>Locked</span>
             </>
           ) : (
             <>
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
-                <path d="M7 11V7a5 5 0 0 1 9.9-1"/>
+              <svg
+                width="15"
+                height="15"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                <path d="M7 11V7a5 5 0 0 1 9.9-1" />
               </svg>
               <span>Lock</span>
             </>
           )}
         </button>
 
-        {saveStatus !== 'idle' && (
+        {saveStatus !== "idle" && (
           <span
             className={`ne-save-status ${saveStatus}`}
-            onClick={saveStatus === 'error' ? doSave : undefined}
-            role={saveStatus === 'error' ? 'button' : undefined}
-            title={saveStatus === 'error' ? 'Click to retry saving' : undefined}
+            onClick={saveStatus === "error" ? doSave : undefined}
+            role={saveStatus === "error" ? "button" : undefined}
+            title={saveStatus === "error" ? "Click to retry saving" : undefined}
           >
-            {saveStatus === 'saving' && '● Saving…'}
-            {saveStatus === 'saved'  && '✓ Saved'}
-            {saveStatus === 'error'  && '⚠ Failed – Retry'}
+            {saveStatus === "saving" && "● Saving…"}
+            {saveStatus === "saved" && "✓ Saved"}
+            {saveStatus === "error" && "⚠ Failed – Retry"}
           </span>
         )}
       </div>
 
       {/* Toolbar — receives image upload callback */}
-      <div className={isLocked ? 'ne-locked-tools' : ''}>
-        <NoteToolbar editor={editor} onImageUpload={isLocked ? undefined : handleImageFiles} />
+      <div className={isLocked ? "ne-locked-tools" : ""}>
+        <NoteToolbar
+          editor={editor}
+          onImageUpload={isLocked ? undefined : handleImageFiles}
+        />
       </div>
 
       {/* Image upload error toast */}
@@ -662,7 +909,7 @@ export default function NoteEditor() {
           <button
             type="button"
             className="ne-img-error-close"
-            onClick={() => setImgError('')}
+            onClick={() => setImgError("")}
             aria-label="Dismiss error"
           >
             ✕
@@ -676,12 +923,12 @@ export default function NoteEditor() {
           {!isLocked && <NoteTableSideTools editor={editor} />}
           <div
             ref={paperRef}
-            className={`ne-paper ${isLocked ? 'is-locked' : ''}`}
-            style={paperStyle(note?.paper ?? 'plain', note?.color ?? 'white')}
+            className={`ne-paper ${isLocked ? "is-locked" : ""}`}
+            style={paperStyle(note?.paper ?? "plain", note?.color ?? "white")}
           >
             <EditorContent editor={editor} />
           </div>
-          <div className={isLocked ? 'ne-locked-tools' : ''}>
+          <div className={isLocked ? "ne-locked-tools" : ""}>
             <NoteSideTools editor={editor} />
           </div>
         </div>
