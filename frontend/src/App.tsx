@@ -70,7 +70,7 @@ function Shell({
 
           <nav className="topbar__nav" aria-label="Quick utility navigation">
             <NavLink to="/messages" className={({ isActive }) => isActive ? "active" : ""} title="Messages" aria-label="Messages">
-              <span>💬</span>
+              <span>🗪</span>
             </NavLink>
 
             <NavLink to="/assistant" className={({ isActive }) => isActive ? "active" : ""} title="Assistant" aria-label="Assistant">

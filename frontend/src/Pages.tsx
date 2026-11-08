@@ -155,7 +155,7 @@ export function Home({ me }: { me: any }) {
         <Link className="pill" to="/profile">Visit My Profile</Link>
         <Search v={q} set={setQ} ph="Search" onEnter={() => n('/courses?q=' + encodeURIComponent(q))} />
       </div>
-      <Goals /><h2>Popular Courses</h2><Tiles list={pop} to={c => '/courses/' + c.id} />
+      <h2>Popular Courses</h2><Tiles list={pop} to={c => '/courses/' + c.id} />
       <p className="c b"><Link to="/courses?all=1" style={{ color: 'inherit' }}>See All Courses</Link></p>
     </div>
   );
@@ -655,12 +655,10 @@ export function Notes() {
 
   return (
     <div>
-      <div className="page-hero">
-        <div className="page-hero__info">
+
           <h1>My Study Notes</h1>
           <p>Organize, create, and review class notes and daily schedules</p>
-        </div>
-      </div>
+
 
       <Search v={q} set={setQ} ph="Search by note title or keyword..." />
 
@@ -695,7 +693,7 @@ export function Notes() {
             </button>
           </div>
 
-          <h2 style={{ textAlign: 'center', marginTop: 38, marginBottom: 20, fontSize: 26 }}>Course Collection</h2>
+          <h2 style={{ textAlign: 'center', marginTop: 38, marginBottom: 20, fontSize: 26 }}>My Collection</h2>
           {cols.length ? (
             <div className="grid">
               {cols.map(c => (
@@ -1386,12 +1384,8 @@ export function Settings({ setMe }: { setMe: (profile: any) => void }) {
 
   return (
     <div>
-      <div className="page-hero">
-        <div className="page-hero__info">
-          <h1>Settings & Preferences</h1>
-          <p>Manage themes, account credentials, and study network preferences</p>
-        </div>
-      </div>
+      <h1>Settings & Preferences</h1>
+      <p>Manage themes, account credentials, and study network preferences</p>
 
       <div style={{ marginTop: 20 }}>
         {rows.map(([k, icon, title, desc]) => (
@@ -1407,10 +1401,6 @@ export function Settings({ setMe }: { setMe: (profile: any) => void }) {
           </button>
         ))}
       </div>
-
-      <button className="pill alt" style={{ width: '100%', marginTop: 32 }} onClick={logout}>
-        Log out of StudyPath
-      </button>
 
       {m && (
         <Modal onClose={close}>
