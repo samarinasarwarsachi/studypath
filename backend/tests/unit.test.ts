@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { scoreRequest } from '../src/services/membership.js';
+import { scoreRequest, tierProgress } from '../src/services/membership.js';
 import { inspectUpload } from '../src/services/files.js';
 import * as v from '../src/middleware/validate.js';
 import { byIpAndEmail } from '../src/middleware/limits.js';
@@ -13,6 +13,12 @@ test('membership scoring follows proposal section 4.8', () => {
   assert.equal(scoreRequest('right', 3601, M).pointsDelta, 12);       // within 24 h
   assert.equal(scoreRequest('right', 86401, M).pointsDelta, 10);      // later: no bonus
   assert.deepEqual(scoreRequest('wrong', 5, M), { accuracyPoints: -10, speedBonus: 0, pointsDelta: -10 }); // no bonus when wrong
+});
+
+test('pair cap (R13): a capped rating records accuracy but moves no points', () => {
+  assert.deepEqual(scoreRequest('right', 60, M, true), { accuracyPoints: 0, speedBonus: 0, pointsDelta: 0 });
+  assert.deepEqual(scoreRequest('wrong', 60, M, true), { accuracyPoints: 0, speedBonus: 0, pointsDelta: 0 });
+  assert.equal(scoreRequest('right', 60, M, false).pointsDelta, 15);
 });
 
 const f = (name, buf) => ({ originalname: name, buffer: buf, size: buf.length });
@@ -43,4 +49,15 @@ test('validators', () => {
 
 test('email rate-limit key normalizes casing and surrounding whitespace', () => {
   assert.equal(byIpAndEmail({ ip: '127.0.0.1', body: { email: '  Student@Example.com ' } }), '127.0.0.1|student@example.com');
+});
+
+const TIERS = [{ name: 'Golden', min_points: 150 }, { name: 'Bronze', min_points: 0 }, { name: 'Silver', min_points: 50 }];
+test('tier progress: thresholds, next tier and top tier', () => {
+  assert.deepEqual(tierProgress(0, TIERS), { current: 'Bronze', next: 'Silver', pointsToNext: 50, percent: 0 });
+  assert.deepEqual(tierProgress(25, TIERS), { current: 'Bronze', next: 'Silver', pointsToNext: 25, percent: 50 });
+  assert.equal(tierProgress(49, TIERS).current, 'Bronze');
+  assert.deepEqual(tierProgress(50, TIERS), { current: 'Silver', next: 'Golden', pointsToNext: 100, percent: 0 });
+  assert.equal(tierProgress(100, TIERS).percent, 50);
+  assert.deepEqual(tierProgress(150, TIERS), { current: 'Golden', next: null, pointsToNext: 0, percent: 100 });
+  assert.equal(tierProgress(999, TIERS).current, 'Golden');
 });

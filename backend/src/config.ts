@@ -50,6 +50,9 @@ export const config = Object.freeze({
     fastSeconds: num(env.BONUS_FAST_SECONDS, 3600),
     slowBonus: num(env.BONUS_SLOW, 2),
     slowSeconds: num(env.BONUS_SLOW_SECONDS, 86400),
+    // Anti-gaming (risk R13): after this many rated requests between the SAME requester and owner inside the window, further ratings are recorded but earn 0 points.
+    pairCap: num(env.PAIR_CAP, 3),
+    pairWindowDays: num(env.PAIR_WINDOW_DAYS, 7),
   }),
 
   jobs: Object.freeze({ enabled: bool(env.ENABLE_JOBS, true) }),

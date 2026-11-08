@@ -1,0 +1,8 @@
+/* ---------- Back / Log out bar (shown at the top of every page) ---------- */
+.pagebar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:-14px 0 14px}
+.pagebar .pill{margin:0;white-space:nowrap}
+.pagebar .pill:disabled{opacity:.6;cursor:wait}
+
+/* The global "input{display:block}" rule was beating the HTML "hidden" attribute, which made hidden file pickers
+   appear as visible "Choose File" buttons. This keeps every hidden input hidden. */
+input[hidden]{display:none !important}

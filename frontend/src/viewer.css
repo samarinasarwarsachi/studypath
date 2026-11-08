@@ -1,0 +1,11 @@
+/* ---------- In-app file viewer ---------- */
+.fv{position:fixed;inset:0;z-index:90;display:flex;align-items:center;justify-content:center;padding:clamp(8px,2vw,28px);background:rgba(8,40,52,.55);backdrop-filter:blur(8px);animation:rise .2s ease}
+.fv__panel{display:flex;flex-direction:column;width:min(1200px,100%);height:min(92vh,100%);background:var(--mbox);border-radius:22px;overflow:hidden;box-shadow:0 30px 80px rgba(0,0,0,.45)}
+.fv__bar{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--line);background:var(--bar)}
+.fv__name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px}
+.fv__bar .pill.sm{margin:0;text-decoration:none;white-space:nowrap}
+.fv__x{flex:none;width:36px;height:36px;border:0;border-radius:50%;background:var(--pill);color:#fff;font-size:16px;cursor:pointer}
+.fv__body{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.06);overflow:auto}
+.fv__frame{width:100%;height:100%;border:0;background:#fff;margin:0;border-radius:0}
+.fv__img{max-width:100%;max-height:100%;object-fit:contain}
+.fv__msg{padding:30px}

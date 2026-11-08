@@ -1,8 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { Routes, Route, NavLink, Navigate } from 'react-router-dom';
+import { Routes, Route, NavLink, Navigate, useParams } from 'react-router-dom';
 import { api } from './api';
 import { getSupabaseClient, isSupabaseConfigured } from './authClient';
 import * as P from './Pages.tsx';
+import { Books } from './Books.tsx';
+import { Research } from './Research.tsx';
+import { Messages } from './Messages.tsx';
+import { FileViewerHost, PageBar } from './shared';
+
+// Old chat links (/chat/:uid) now open inside the two-pane Messages page.
+const ChatRedirect = () => { const { uid } = useParams(); return <Navigate to={'/messages/' + uid} replace />; };
 
 const LINKS = [
   ['/', '🏠', 'Home'], ['/courses', '🎓', 'Courses'], ['/notes', '✍️', 'Notes'], ['/books', '📖', 'Books'],
@@ -66,16 +73,18 @@ export default function App() {
     <div className="app">
       <main className="main">
         <div className="page">
+          <PageBar />
           <Routes>
             {R('/', <P.Home me={me} />)}{R('/profile', <P.Profile me={me} setMe={setMe} />)}{R('/notifications', <P.Notifications />)}
             {R('/courses', <P.Courses />)}{R('/courses/:id', <P.Course />)}{R('/questions/:id', <P.Question />)}
             {R('/notes', <P.Notes />)}{R('/notes/:name', <P.Collection />)}
-            {R('/books', <P.Items kind="book" />)}{R('/research', <P.Items kind="paper" />)}
-            {R('/messages', <P.Messages />)}{R('/chat/:uid', <P.Chat me={me} />)}{R('/assistant', <P.Assistant />)}
-            {R('/settings', <P.Settings setMe={setMe} />)}{R('/admin', <P.Admin />)}{R('*', <Navigate to="/" />)}
+            {R('/books', <Books me={me} />)}{R('/research', <Research me={me} />)}
+            {R('/messages/:uid?', <Messages me={me} />)}{R('/chat/:uid', <ChatRedirect />)}{R('/assistant', <P.Assistant />)}{R('/settings', <P.Settings setMe={setMe} />)}{R('/admin', <P.Admin />)}{R('*', <Navigate to="/" />)}
           </Routes>
         </div>
       </main>
+
+      <FileViewerHost />
 
       <nav className="dock" aria-label="Main navigation">
         {links.map(([to, icon, label]) => (

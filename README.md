@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 # StudyPath
 
 Student study, discussion & resource-sharing platform (CSE 3102 project, Team Batman_Never_Studies).
@@ -29,7 +28,10 @@ StudyPath/
 ## 2. One-time Supabase setup (10 minutes)
 
 1. **Create a new, empty Supabase project.** (`schema.sql` creates types/tables and cannot be re-run on a project that already has them.)
-2. **SQL Editor →** run `database/schema.sql`, then `database/seed.sql` (seed is safe to re-run).
+2. **SQL Editor →** run `database/schema.sql`, then `database/seed.sql` and `database/seed_research_fields.sql` (both safe to re-run).
+   Then, from the repository root, run **`npm run db:migrate`**. It applies every file in `database/migrations/` in order
+   (`001_research_upgrade` paper year/DOI + reading library, `002_rank_reset` admin rank reset, `003_relax_doi` dummy DOIs) and
+   records them in `schema_migrations`, so it is safe to run again whenever new migrations arrive.
 3. **Authentication → Email Templates → "Confirm signup"**: make the body show the code, e.g. `Your StudyPath code: {{ .Token }}`
    (do the same for "Reset password" and "Change email address"). The UI asks for the 6-digit code, not a link.
 4. **Authentication → Providers → Email:** keep *Confirm email* **on**. Turn **Secure email change off**
@@ -43,6 +45,8 @@ StudyPath/
    password must be URL-encoded (`@` → `%40`).
 
 ## 3. Run it
+
+From the repository root, `npm run dev` starts the API and waits for its health check before launching Vite.
 
 ```bash
 cd backend
@@ -121,6 +125,3 @@ accept → send → save → rate → rank → notes → to-do, plus blocking, m
 * Background jobs (to-do "resets within 1 h" reminder, orphan-file cleanup) run inside the API process; disable with `ENABLE_JOBS=0`.
 * Seed playlist URLs are YouTube search links – replace them with real playlist URLs through the admin endpoints.
 * Do not commit `backend/.env`.
-=======
-# StudyPath
->>>>>>> d49f93ace9bce3047857d980090dcc5e0439eb07

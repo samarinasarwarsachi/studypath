@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { one, rows, query, tx } from '../db.js';
 import { wrap, bad, notFound } from '../middleware/errors.js';
-import { upload, saveUpload, discardFile } from '../services/files.js';
+import { upload, saveUpload, discardFile, inspectUpload } from '../services/files.js';
 import { notifyNewMessage } from '../services/notify.js';
 import { limit, byUser } from '../middleware/limits.js';
 import * as v from '../middleware/validate.js';
@@ -26,7 +26,7 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
   // Inbox: one row per conversation, newest first, with unread flag (FR-33).
   r.get('/inbox', wrap(async (req, res) => {
     res.json(await rows(
-      `select pr.partner_id, u.username, m.body, (m.file_id is not null) as attachment, m.created_at,
+      `select pr.partner_id, u.username, m.body, (m.file_id is not null) as attachment, m.share_kind, m.created_at,
               (m.sender_id <> $1 and m.created_at > coalesce(
                  case when c.user_low_id = $1 then c.last_read_low_at else c.last_read_high_at end, '-infinity')) as unread
          from conversations c
@@ -39,6 +39,8 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
   }));
 
   // Messages with one person; attachments become short-lived signed URLs; marks the chat as read (FR-34).
+  // A message that delivered a requested file also carries request_id / request_rating / can_rate,
+  // so the receiver can rate it (right / wrong) right inside the chat.
   r.get('/messages/:uid', wrap(async (req, res) => {
     const other = v.uuid(req.params.uid, 'user id');
     const conv = await one(
@@ -47,11 +49,14 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
     if (!conv) return res.json([]);
     const list = (await rows(
       `select * from (
-         select m.id, m.sender_id, m.body, m.created_at, f.storage_key, f.original_name
+         select m.id, m.sender_id, m.body, m.share_kind, m.created_at, f.storage_key, f.original_name,
+                rr.id as request_id, rr.rating as request_rating,
+                (rr.requester_id = $2 and rr.status = 'sent' and rr.rating is null) as can_rate
            from messages m left join files f on f.id = m.file_id
+           left join resource_requests rr on rr.delivered_message_id = m.id
           where m.conversation_id = $1 and not m.is_removed
           order by m.created_at desc, m.id desc limit 200) x
-        order by created_at, id`, [conv.id]));
+        order by created_at, id`, [conv.id, req.user.id]));
     const urls = await storage.signedUrls(list.filter(m => m.storage_key).map(m => m.storage_key));
     await query(
       `update conversations set ${conv.user_low_id === req.user.id ? 'last_read_low_at' : 'last_read_high_at'} = now() where id = $1`, [conv.id]);
@@ -65,6 +70,13 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
     if (other === req.user.id) bad('You cannot message yourself');
     const body = v.str(req.body.body ?? '', { name: 'Message', max: 4000 });
     if (!body && !req.file) bad('Empty message');
+    // Shared PDF / text note: 'book' and 'paper' must be a PDF, 'note' is a PDF or plain text. Anything else is a normal message.
+    const shareKind = req.body.share_kind ? v.oneOf(req.body.share_kind, ['book', 'note', 'paper'], 'share_kind') : null;
+    if (shareKind) {
+      if (req.file && inspectUpload(req.file).mime !== 'application/pdf') bad('Books, notes and research papers must be shared as a PDF');
+      if (shareKind !== 'note' && !req.file) bad('Attach a PDF to share a book or a research paper');
+      if (shareKind === 'note' && !req.file && !body) bad('Write the text you want to share as a note');
+    }
     if (!(await one(`select 1 from users where id = $1 and status = 'active'`, [other]))) notFound('User');
     if (await isBlocked({ one }, req.user.id, other)) bad('Not allowed', 403);
 
@@ -78,8 +90,8 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
            on conflict (user_low_id, user_high_id) do update set user_low_id = excluded.user_low_id
            returning id, user_low_id`, [req.user.id, other]);
         const m = await t.one(
-          `insert into messages(conversation_id, sender_id, body, file_id) values ($1,$2,$3,$4)
-           returning id, sender_id, body, created_at`, [conv.id, req.user.id, body || null, fileRow?.id ?? null]);
+          `insert into messages(conversation_id, sender_id, body, file_id, share_kind) values ($1,$2,$3,$4,$5)
+           returning id, sender_id, body, share_kind, created_at`, [conv.id, req.user.id, body || null, fileRow?.id ?? null, shareKind]);
         await t.query(
           `update conversations set last_message_at = $2, ${conv.user_low_id === req.user.id ? 'last_read_low_at' : 'last_read_high_at'} = $2 where id = $1`,
           [conv.id, m.created_at]);
@@ -88,6 +100,64 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
       });
       res.status(201).json({ ...msg, attachment: fileRow ? await storage.signedUrl(fileRow.storage_key) : null, attachment_name: fileRow?.original_name ?? null });
     } catch (err) { await discardFile({ db, storage, fileRow }); throw err; }
+  }));
+
+  // ---- Save a shared PDF / text note I RECEIVED into my own library.
+  //   share_kind 'book'  -> Books   (My Books)
+  //   share_kind 'note'  -> Notes   (My Notes, a PDF file or a text note)
+  //   share_kind 'paper' -> never saved: research papers are read-only.
+  r.post('/messages/:id/save', limit({ max: 60, key: byUser }), wrap(async (req, res) => {
+    const id = v.id(req.params.id);
+    const m = await one(
+      `select m.id, m.body, m.file_id, m.share_kind, f.original_name
+         from messages m
+         join conversations c on c.id = m.conversation_id
+         left join files f on f.id = m.file_id and f.deleted_at is null
+        where m.id = $1 and not m.is_removed and $2 in (c.user_low_id, c.user_high_id) and m.sender_id <> $2`, [id, req.user.id]);
+    if (!m) notFound('Message');
+    if (!m.share_kind) bad('This message cannot be saved');
+    if (m.share_kind === 'paper') bad('Research papers are read-only. You can read this paper here, but it cannot be saved or changed.', 403);
+    if (m.file_id && !m.original_name) bad('The file is no longer available', 410);
+    const baseName = m.original_name ? String(m.original_name).replace(/\.pdf$/i, '') : '';
+
+    if (m.share_kind === 'book') {
+      if (!m.file_id) bad('There is no file to save');
+      const title = v.str(req.body.title || baseName, { name: 'Title', min: 1, max: 300 }).replace(/\s+/g, ' ');
+      const author = v.str(req.body.author ?? '', { name: 'Author', max: 300 }).replace(/\s+/g, ' ');
+      const resourceId = await tx(async t => {
+        const rid = (await t.one(
+          `insert into resources(type, title, author) values ('book', $1, $2)
+           on conflict (type, lower(title), lower(coalesce(author,''))) do update set title = resources.title
+           returning id`, [title, author || null])).id;
+        await t.query(
+          `insert into user_resources(user_id, resource_id, file_id) values ($1,$2,$3)
+           on conflict (user_id, resource_id) do update set file_id = coalesce(user_resources.file_id, excluded.file_id)`,
+          [req.user.id, rid, m.file_id]);
+        return rid;
+      });
+      return res.json({ ok: true, kind: 'book', id: resourceId, title });
+    }
+
+    // share_kind === 'note'
+    if (!m.file_id && !m.body) bad('There is nothing to save');
+    const collection = v.str(req.body.collection || 'Shared Notes', { name: 'Collection', min: 1, max: 30 }).replace(/\s+/g, ' ');
+    const title = v.str(req.body.title || baseName, { name: 'Title', max: 150 });
+    if (m.file_id && await one(
+      `select 1 from notes n join note_collections c on c.id = n.collection_id where c.user_id = $1 and n.file_id = $2`, [req.user.id, m.file_id])) {
+      bad('This note is already saved in your Notes', 409);
+    }
+    const note = await tx(async t => {
+      const col = await t.one(
+        `insert into note_collections(user_id, course_code) values ($1,$2)
+         on conflict (user_id, course_code) do update set course_code = excluded.course_code returning id`, [req.user.id, collection]);
+      await t.query('select pg_advisory_xact_lock($1)', [col.id]);
+      const { n } = await t.one('select coalesce(max(lecture_no), 0) + 1 as n from notes where collection_id = $1', [col.id]);
+      return t.one(
+        `insert into notes(collection_id, file_id, title, lecture_no, paper, paper_color, content)
+         values ($1,$2,$3,$4,'plain'::paper_type,'#FFFFFF',$5) returning id, title`,
+        [col.id, m.file_id, title || `Lecture_${n}`, n, m.file_id ? null : m.body]);
+    });
+    res.json({ ok: true, kind: 'note', id: note.id, title: note.title, collection });
   }));
 
   // ---- Blocking (FR-36, FR-54)
