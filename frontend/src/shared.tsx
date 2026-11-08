@@ -45,10 +45,14 @@ export function PageBar() {
   };
   return (
     <div className="pagebar">
+      {pathname !== '/' && <button className="pagebar__icon pagebar__back" onClick={back} aria-label="Go back" title="Back">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m0 0 7-7m-7 7 7 7" /></svg>
+      </button>}
       <div className="pagebar__identity" aria-label="StudyPath"><span aria-hidden="true">🎓</span><b>StudyPath</b></div>
       <div className="pagebar__actions">
-        {pathname !== '/' && <button className="pagebar__icon" onClick={back} aria-label="Go back" title="Back">←</button>}
-        <button className="pagebar__icon pagebar__logout" onClick={out} disabled={busy} aria-label="Log out" title="Log out">⎋</button>
+        <button className="pagebar__icon pagebar__logout" onClick={out} disabled={busy} aria-label="Log out" title="Log out">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M10 16l4-4-4-4m4 4H3" /></svg>
+        </button>
       </div>
     </div>
   );
