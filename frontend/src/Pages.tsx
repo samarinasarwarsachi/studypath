@@ -3,20 +3,32 @@ import type { ThemeDefinition } from './themes';
 import React, { useState, useEffect } from 'react';
 import { Link, useParams, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import { api, useLoad, logout } from './api';
-import { GOALS } from './content.ts';
-import Landing from './Landing.tsx';
+import { GOALS } from './content';
+import Landing from './Landing';
 
 const L = (x: any): any[] => Array.isArray(x) ? x : [];
-const ago = (d: string | number | Date) => { const m = Math.round((Date.now() - new Date(d).getTime()) / 6e4); return m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + 'h ago' : Math.round(m / 1440) + 'd ago'; };
+const ago = (d: string | number | Date) => {
+  const m = Math.round((Date.now() - new Date(d).getTime()) / 6e4);
+  return m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + 'h ago' : Math.round(m / 1440) + 'd ago';
+};
 const Err = ({ e }: { e?: string }) => e ? <p className="err">{e}</p> : null;
-const Back = () => { const n = useNavigate(); return <button className="ci" onClick={() => n(-1)}>ΓÇ╣</button>; };
-const Modal = ({ onClose, children }: { onClose: () => void; children: React.ReactNode }) => <div className="modal"><div className="mbox"><button className="ci" onClick={onClose}>ΓÇ╣</button>{children}</div></div>;
+const Back = () => { const n = useNavigate(); return <button className="ci" onClick={() => n(-1)}>‹</button>; };
+const Modal = ({ onClose, children }: { onClose: () => void; children: React.ReactNode }) => (
+  <div className="modal"><div className="mbox"><button className="ci" onClick={onClose}>‹</button>{children}</div></div>
+);
 const wordCount = (s: string) => s.trim() ? s.trim().split(/\s+/).length : 0;
-const Search = ({ v, set, ph, onEnter }: { v: string; set: (value: string) => void; ph: string; onEnter?: () => void }) => <div className="search"><input value={v} placeholder={ph} onChange={e => set(e.target.value)} onKeyDown={e => e.key === 'Enter' && onEnter && onEnter()} /><span>≡ƒöì</span></div>;
-const Tiles = ({ list, to }: { list: any; to: (item: any) => string }) => <div className="grid">{L(list).map(c => <Link key={c.id || c.title} className="tile" to={to(c)}>{c.title}</Link>)}</div>;
+const Search = ({ v, set, ph, onEnter }: { v: string; set: (value: string) => void; ph: string; onEnter?: () => void }) => (
+  <div className="search">
+    <input value={v} placeholder={ph} onChange={e => set(e.target.value)} onKeyDown={e => e.key === 'Enter' && onEnter && onEnter()} />
+    <span>🔍</span>
+  </div>
+);
+const Tiles = ({ list, to }: { list: any; to: (item: any) => string }) => (
+  <div className="grid">{L(list).map(c => <Link key={c.id || c.title} className="tile" to={to(c)}>{c.title}</Link>)}</div>
+);
 const Av = ({ n }: { n?: string }) => <div className="av">{(n || '?').slice(0, 2).replace(/^./, c => c.toUpperCase())}</div>;
-// Goals strip (logged-in Home). Data comes from content.js
-const Goals = () => <div className="goals">{GOALS.map(g => <div key={g.id} className="goal"><span>{g.icon}</span><b>{g.label}</b></div>)}</div>;
+// Goals strip (logged-in Home). Data comes from content
+const Goals = () => <div className="goals">{GOALS.map((g: any) => <div key={g.id} className="goal"><span>{g.icon}</span><b>{g.label}</b></div>)}</div>;
 
 // Your own picture: save it as src/assets/lamp.png (or .webp / .jpg / .svg) and it replaces
 // the drawing below automatically. Delete the file to go back to the drawing.
@@ -39,7 +51,7 @@ const paperStyle = (p: string, c: string) => ({
 const COV = ['linear-gradient(#0e3b5c,#1b6a8f)', 'linear-gradient(#ff6b4a,#4b3f8f)', 'linear-gradient(#2e5a2e,#9c3b1b)', 'linear-gradient(#e8d8a8,#5a9a6a)', 'linear-gradient(#222,#a33)', '#7a5c8f'];
 
 /* ---------- Landing / auth ---------- */
-// The page lives in Landing.jsx, the sign in/up popup in AuthModal.jsx.
+// The page lives in Landing.tsx, the sign in/up popup in AuthModal.tsx.
 export const Auth = (props: Omit<React.ComponentProps<typeof Landing>, 'lamp'>) => <Landing {...props} lamp={<Lamp />} />;
 
 /* ---------- Home ---------- */
@@ -47,9 +59,17 @@ export function Home({ me }: { me: any }) {
   const n = useNavigate(), [q, setQ] = useState(''), [pop] = useLoad('/courses');
   return (
     <div>
-      <div className="hd"><div><h1 className="big">WELCOME<br />{(me?.username || '').toUpperCase()}</h1><p>{me?.bio || 'Student Bio accepted under 60 words'}</p></div><Lamp /></div>
-      <div className="row2"><Link className="pill" to="/profile">Visit My Profile</Link>
-        <Search v={q} set={setQ} ph="Search" onEnter={() => n('/courses?q=' + encodeURIComponent(q))} /></div>
+      <div className="hd">
+        <div>
+          <h1 className="big">WELCOME<br />{(me?.username || '').toUpperCase()}</h1>
+          <p>{me?.bio || 'Student Bio accepted under 60 words'}</p>
+        </div>
+        <Lamp />
+      </div>
+      <div className="row2">
+        <Link className="pill" to="/profile">Visit My Profile</Link>
+        <Search v={q} set={setQ} ph="Search" onEnter={() => n('/courses?q=' + encodeURIComponent(q))} />
+      </div>
       <Goals /><h2>Popular Courses</h2><Tiles list={pop} to={c => '/courses/' + c.id} />
       <p className="c b"><Link to="/courses?all=1" style={{ color: 'inherit' }}>See All Courses</Link></p>
     </div>
@@ -57,7 +77,6 @@ export function Home({ me }: { me: any }) {
 }
 
 /* ---------- Profile ---------- */
-
 export function Profile({ me, setMe }: { me: any; setMe: (profile: any) => void }) {
   const [ed, setEd] = useState(false);
   const [f, setF] = useState<{
@@ -126,21 +145,17 @@ export function Profile({ me, setMe }: { me: any; setMe: (profile: any) => void 
   };
 
   const workspace = [
-    ['Courses', '≡ƒôÜ', '/courses', 'Browse courses and community Q&A'],
-    ['Notes', '≡ƒô¥', '/notes', 'Organize your study notes and to-dos'],
-    ['Books', '≡ƒôû', '/books', 'Explore textbooks and sharing resources'],
-    ['Research', '≡ƒö¼', '/research', 'Explore papers and research collections'],
+    ['Courses', '📚', '/courses', 'Browse courses and community Q&A'],
+    ['Notes', '📝', '/notes', 'Organize your study notes and to-dos'],
+    ['Books', '📖', '/books', 'Explore textbooks and sharing resources'],
+    ['Research', '🔬', '/research', 'Explore papers and research collections'],
   ] as const;
 
   return (
     <div>
       <div className="card profile-hero">
-        <Link
-          to="/notifications"
-          className="bellb profile-bell"
-          aria-label="Notifications"
-        >
-          ≡ƒöö{unread > 0 && <i>{unread}</i>}
+        <Link to="/notifications" className="bellb profile-bell" aria-label="Notifications">
+          🔔{unread > 0 && <i>{unread}</i>}
         </Link>
 
         <div className="avwrap profile-avatar">
@@ -148,9 +163,7 @@ export function Profile({ me, setMe }: { me: any; setMe: (profile: any) => void 
             {me.avatar_url ? (
               <img src={me.avatar_url} alt="Profile" />
             ) : (
-              <span>
-                {(me.full_name || me.username || '?').slice(0, 1).toUpperCase()}
-              </span>
+              <span>{(me.full_name || me.username || '?').slice(0, 1).toUpperCase()}</span>
             )}
           </div>
 
@@ -179,9 +192,7 @@ export function Profile({ me, setMe }: { me: any; setMe: (profile: any) => void 
 
           <div className="profile-badges">
             <span className="badge">Status: {me.status || 'Studying'}</span>
-            <span className="badge">
-              Resource Sharing: {me.sharing ? 'Active' : 'Off'}
-            </span>
+            <span className="badge">Resource Sharing: {me.sharing ? 'Active' : 'Off'}</span>
           </div>
 
           <button
@@ -197,7 +208,7 @@ export function Profile({ me, setMe }: { me: any; setMe: (profile: any) => void 
               setEd(true);
             }}
           >
-            Γ£Å∩╕Å Edit Profile
+            ✏️ Edit Profile
           </button>
         </div>
       </div>
@@ -238,9 +249,7 @@ export function Profile({ me, setMe }: { me: any; setMe: (profile: any) => void 
 
       {me.role === 'admin' && (
         <div className="profile-admin">
-          <Link to="/admin" className="pill alt">
-            Open Administrator Panel
-          </Link>
+          <Link to="/admin" className="pill alt">Open Administrator Panel</Link>
         </div>
       )}
 
@@ -294,21 +303,8 @@ export function Profile({ me, setMe }: { me: any; setMe: (profile: any) => void 
           <Err e={er} />
 
           <div className="row">
-            <button
-              className="pill alt"
-              disabled={busy}
-              onClick={() => setEd(false)}
-            >
-              Cancel
-            </button>
-
-            <button
-              className="pill"
-              disabled={busy}
-              onClick={save}
-            >
-              {busy ? 'Saving...' : 'Save Changes'}
-            </button>
+            <button className="pill alt" disabled={busy} onClick={() => setEd(false)}>Cancel</button>
+            <button className="pill" disabled={busy} onClick={save}>{busy ? 'Saving...' : 'Save Changes'}</button>
           </div>
         </Modal>
       )}
@@ -319,13 +315,18 @@ export function Profile({ me, setMe }: { me: any; setMe: (profile: any) => void 
 /* ---------- Notifications ---------- */
 export function Notifications() {
   const n = useNavigate(), [ns] = useLoad('/notifications');
-  useEffect(() => { const t = setTimeout(() => api('/notifications/read', { method: 'POST' }), 1500); return () => clearTimeout(t); }, []);
+  useEffect(() => {
+    const t = setTimeout(() => api('/notifications/read', { method: 'POST' }), 1500);
+    return () => clearTimeout(t);
+  }, []);
   return (
-    <Modal onClose={() => n(-1)}><h3>Notifications</h3>
+    <Modal onClose={() => n(-1)}>
+      <h3>Notifications</h3>
       <div className="scroll" style={{ maxHeight: 420 }}>
-        <b>New</b>{L(ns).filter(x => !x.read).map(x => <p key={x.id}>≡ƒæñ {x.text}</p>)}
-        <b>Old</b>{L(ns).filter(x => x.read).map(x => <p key={x.id}>≡ƒæñ {x.text}</p>)}
-      </div></Modal>
+        <b>New</b>{L(ns).filter(x => !x.read).map(x => <p key={x.id}>👤 {x.text}</p>)}
+        <b>Old</b>{L(ns).filter(x => x.read).map(x => <p key={x.id}>👤 {x.text}</p>)}
+      </div>
+    </Modal>
   );
 }
 
@@ -362,11 +363,11 @@ function Upload({ onClose, done }: { onClose: () => void; done: () => void }) {
           up(e.dataTransfer.files[0]);
         }}
       >
-        <span style={{ fontSize: 52 }}>Γÿü∩╕Å</span>
+        <span style={{ fontSize: 52 }}>☁️</span>
         <b>Drag and drop your notes or slides here</b>
         <span style={{ opacity: 0.75, fontSize: 13 }}>Supported: PDF, TXT, DOCX</span>
         <label className="pill sm" style={{ cursor: 'pointer', marginTop: 8 }}>
-          ≡ƒôü Browse Files from Device
+          📁 Browse Files from Device
           <input type="file" hidden onChange={e => up(e.target.files?.[0])} />
         </label>
       </div>
@@ -405,7 +406,7 @@ function Paper({ onClose, done }: { onClose: () => void; done: () => void }) {
         {['plain', 'grid', 'graph'].map(t => (
           <div key={t} className="pp">
             <div className="paper" style={paperStyle(t, c)} onClick={() => setP(t)}>
-              {p === t && 'Γ£ö'}
+              {p === t && '✔'}
             </div>
             {t === 'plain' ? 'Plain' : t[0].toUpperCase() + t.slice(1)}
           </div>
@@ -425,7 +426,7 @@ function Paper({ onClose, done }: { onClose: () => void; done: () => void }) {
             onClick={() => setC(n)}
             title={n}
           >
-            {c === n && 'Γ£ö'}
+            {c === n && '✔'}
           </i>
         ))}
       </div>
@@ -433,7 +434,7 @@ function Paper({ onClose, done }: { onClose: () => void; done: () => void }) {
       <Err e={er} />
       <div className="row2" style={{ marginTop: 20 }}>
         <button className="pill alt" onClick={onClose} disabled={busy}>Cancel</button>
-        <button className="pill" onClick={ok} disabled={busy}>{busy ? 'CreatingΓÇª' : 'Create Note'}</button>
+        <button className="pill" onClick={ok} disabled={busy}>{busy ? 'Creating…' : 'Create Note'}</button>
       </div>
     </Modal>
   );
@@ -473,7 +474,7 @@ function Todo({ onClose }: { onClose: () => void }) {
                   rl();
                 }}
               >
-                {x.done ? 'Γÿæ' : 'ΓÿÉ'} {x.text}
+                {x.done ? '☑' : '☐'} {x.text}
               </span>
               <button
                 className="x"
@@ -482,7 +483,7 @@ function Todo({ onClose }: { onClose: () => void }) {
                   rl();
                 }}
               >
-                Γ£ò
+                ✕
               </button>
             </div>
           ))
@@ -495,7 +496,7 @@ function Todo({ onClose }: { onClose: () => void }) {
 
       <div className="row" style={{ marginTop: 12 }}>
         <input
-          placeholder="New task (e.g. Finish Chapter 4 exercises)ΓÇª"
+          placeholder="New task (e.g. Finish Chapter 4 exercises)…"
           value={t}
           onChange={e => setT(e.target.value)}
           onKeyDown={e => e.key === 'Enter' && add()}
@@ -515,7 +516,7 @@ function Todo({ onClose }: { onClose: () => void }) {
 
 export function Notes() {
   const [q, setQ] = useState(''), [notes, rl] = useLoad('/notes?q=' + encodeURIComponent(q), [q]), [m, setM] = useState<string | null>(null);
-  const cols = [...new Set(L(notes).map(x => x.collection))];
+  const cols = [...new Set(L(notes).map(x => x.collection))] as string[];
   const [renameCol, setRenameCol] = useState<string | null>(null);
   const [renameVal, setRenameVal] = useState('');
   const [renameErr, setRenameErr] = useState('');
@@ -539,6 +540,7 @@ export function Notes() {
         body: { name: trimmed },
       });
       setRenameCol(null);
+      setRenameBusy(false);
       rl();
     } catch (e: any) {
       setRenameErr(e?.message || 'Failed to rename folder');
@@ -548,7 +550,6 @@ export function Notes() {
 
   return (
     <div>
-      {/* Clean Header matching Image 1 */}
       <div className="page-hero">
         <div className="page-hero__info">
           <h1>My Study Notes</h1>
@@ -556,7 +557,7 @@ export function Notes() {
         </div>
       </div>
 
-      <Search v={q} set={setQ} ph="Search by note title or keywordΓÇª" />
+      <Search v={q} set={setQ} ph="Search by note title or keyword..." />
 
       {q ? (
         L(notes).map(x => (
@@ -574,18 +575,17 @@ export function Notes() {
         ))
       ) : (
         <>
-          {/* 3 Action Cards matching Image 1 */}
           <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 18, margin: '22px 0' }}>
             <button className="tile ic" onClick={() => setM('up')} style={{ minHeight: 140, padding: '22px 16px' }}>
-              <span style={{ fontSize: 38, marginBottom: 8 }}>Γÿü∩╕Å</span>
+              <span style={{ fontSize: 38, marginBottom: 8 }}>☁️</span>
               <span style={{ fontSize: 16, fontWeight: 800 }}>Upload A new Note</span>
             </button>
             <button className="tile ic" onClick={() => setM('paper')} style={{ minHeight: 140, padding: '22px 16px' }}>
-              <span style={{ fontSize: 38, marginBottom: 8 }}>Γ₧ò</span>
+              <span style={{ fontSize: 38, marginBottom: 8 }}>➕</span>
               <span style={{ fontSize: 16, fontWeight: 800 }}>Create A New Note</span>
             </button>
             <button className="tile ic" onClick={() => setM('todo')} style={{ minHeight: 140, padding: '22px 16px' }}>
-              <span style={{ fontSize: 38, marginBottom: 8 }}>≡ƒôà</span>
+              <span style={{ fontSize: 38, marginBottom: 8 }}>📅</span>
               <span style={{ fontSize: 16, fontWeight: 800 }}>To do list</span>
             </button>
           </div>
@@ -596,7 +596,7 @@ export function Notes() {
               {cols.map(c => (
                 <div key={c} style={{ position: 'relative' }}>
                   <Link className="tile" to={'/notes/' + encodeURIComponent(c)}>
-                    <span style={{ fontSize: 26 }}>≡ƒùé∩╕Å</span>
+                    <span style={{ fontSize: 26 }}>🗂️</span>
                     <span style={{ fontWeight: 800 }}>{c}</span>
                   </Link>
                   <button
@@ -610,7 +610,7 @@ export function Notes() {
                       fontSize: 11,
                       zIndex: 2,
                     }}
-                    onClick={(e) => {
+                    onClick={e => {
                       e.preventDefault();
                       e.stopPropagation();
                       setRenameCol(c);
@@ -651,7 +651,7 @@ export function Notes() {
           <Err e={renameErr} />
           <div className="row2" style={{ marginTop: 20 }}>
             <button className="pill alt" onClick={() => setRenameCol(null)} disabled={renameBusy}>Cancel</button>
-            <button className="pill" onClick={handleRenameCol} disabled={renameBusy}>{renameBusy ? 'RenamingΓÇª' : 'Rename'}</button>
+            <button className="pill" onClick={handleRenameCol} disabled={renameBusy}>{renameBusy ? 'Renaming…' : 'Rename'}</button>
           </div>
         </Modal>
       )}
@@ -680,10 +680,13 @@ export function Collection() {
   const [moveErr, setMoveErr] = useState('');
   const [moveBusy, setMoveBusy] = useState(false);
 
-  const existingFolders = Array.from(
+  // The API may return plain strings or objects, so handle both shapes.
+  const existingFolders: string[] = Array.from(
     new Set([
       name || '',
-      ...L(allCols).map((c: any) => c.title || c.course_code || '').filter(Boolean),
+      ...L(allCols)
+        .map((c: any) => (typeof c === 'string' ? c : c?.name || c?.collection || c?.title || c?.course_code || ''))
+        .filter(Boolean),
     ])
   );
 
@@ -705,6 +708,7 @@ export function Collection() {
         body: { name: trimmed },
       });
       setRenameModal(false);
+      setRenameBusy(false);
       navigate('/notes/' + encodeURIComponent(trimmed), { replace: true });
     } catch (err: any) {
       setRenameErr(err?.message || 'Failed to rename folder');
@@ -730,6 +734,7 @@ export function Collection() {
         body: { collection: finalFolder },
       });
       setMoveNote(null);
+      setMoveBusy(false);
       rl();
     } catch (err: any) {
       setMoveErr(err?.message || 'Failed to move note');
@@ -742,7 +747,7 @@ export function Collection() {
       <Back />
       <div className="page-hero" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
         <div className="page-hero__info">
-          <h1><span>≡ƒôü</span> {name}</h1>
+          <h1><span>📁</span> {name}</h1>
           <p>{L(ns).length} notes in this collection</p>
         </div>
         <button
@@ -755,16 +760,13 @@ export function Collection() {
           }}
           style={{ display: 'flex', alignItems: 'center', gap: 6 }}
         >
-          <span>Γ£Å∩╕Å</span> Rename Folder
+          <span>✏️</span> Rename Folder
         </button>
       </div>
 
       <div className="grid">
         {L(ns).map((n: any) => (
-          <div
-            key={n.id}
-            style={{ position: 'relative' }}
-          >
+          <div key={n.id} style={{ position: 'relative' }}>
             <div
               className="pp"
               style={{ cursor: 'pointer' }}
@@ -784,7 +786,7 @@ export function Collection() {
                 fontSize: 11,
                 zIndex: 2,
               }}
-              onClick={(e) => {
+              onClick={e => {
                 e.stopPropagation();
                 setMoveNote(n);
                 setMoveTarget(name || '');
@@ -793,7 +795,7 @@ export function Collection() {
               }}
               title={`Move "${n.title}" to another folder`}
             >
-              ≡ƒôü Move
+              📁 Move
             </button>
           </div>
         ))}
@@ -816,7 +818,7 @@ export function Collection() {
           <Err e={renameErr} />
           <div className="row2" style={{ marginTop: 20 }}>
             <button className="pill alt" onClick={() => setRenameModal(false)} disabled={renameBusy}>Cancel</button>
-            <button className="pill" onClick={handleRename} disabled={renameBusy}>{renameBusy ? 'RenamingΓÇª' : 'Rename'}</button>
+            <button className="pill" onClick={handleRename} disabled={renameBusy}>{renameBusy ? 'Renaming…' : 'Rename'}</button>
           </div>
         </Modal>
       )}
@@ -836,12 +838,12 @@ export function Collection() {
             onChange={e => setMoveTarget(e.target.value)}
             style={{ width: '100%', marginBottom: 12 }}
           >
-            {existingFolders.map(f => (
-              <option key={f} value={f}>
-                {f} {f === name ? '(current)' : ''}
+            {existingFolders.map(fo => (
+              <option key={fo} value={fo}>
+                {fo} {fo === name ? '(current)' : ''}
               </option>
             ))}
-            <option value="__NEW__">+ Create a new folderΓÇª</option>
+            <option value="__NEW__">+ Create a new folder…</option>
           </select>
 
           {moveTarget === '__NEW__' && (
@@ -858,7 +860,7 @@ export function Collection() {
           <Err e={moveErr} />
           <div className="row2" style={{ marginTop: 20 }}>
             <button className="pill alt" onClick={() => setMoveNote(null)} disabled={moveBusy}>Cancel</button>
-            <button className="pill" onClick={handleMove} disabled={moveBusy}>{moveBusy ? 'MovingΓÇª' : 'Move Note'}</button>
+            <button className="pill" onClick={handleMove} disabled={moveBusy}>{moveBusy ? 'Moving…' : 'Move Note'}</button>
           </div>
         </Modal>
       )}
@@ -868,26 +870,81 @@ export function Collection() {
 
 /* ---------- Books & research ---------- */
 export function Items({ kind }: { kind: 'book' | 'paper' }) {
-  const book = kind === 'book', [mine, rl] = useLoad('/items?kind=' + kind), [q, setQ] = useState(''), [res, setRes] = useState(null), [sel, setSel] = useState(null), [add, setAdd] = useState(false), [f, setF] = useState({}), [msg, setMsg] = useState('');
+  const book = kind === 'book';
+  const [mine, rl] = useLoad('/items?kind=' + kind);
+  const [q, setQ] = useState('');
+  const [res, setRes] = useState<any[] | null>(null);
+  const [sel, setSel] = useState<string | null>(null);
+  const [add, setAdd] = useState(false);
+  const [f, setF] = useState<any>({});
+  const [msg, setMsg] = useState('');
   const search = () => api(`/items/search?kind=${kind}&q=${encodeURIComponent(q)}`).then(setRes);
   const del = async (id: string | number) => { await api('/items/' + id, { method: 'DELETE' }); rl(); };
-  const fields = [...new Set(L(mine).map(x => x.field || 'General'))];
+  const fields = [...new Set(L(mine).map(x => x.field || 'General'))] as string[];
+
   return (
     <div>
       <h1>{book ? 'Search A Book' : 'Research Papers'}</h1>
       <Search v={q} set={setQ} ph={book ? 'Type a book title or author name' : "Type a research topic or publication's name"} onEnter={search} />
-      {res && (res.length === 0 ? <p className="c">No members with sharing enabled have this.</p> : res.map((x: any) => <div key={x.resource_id + x.owner_id} className="card row"><span><b>{x.title}</b> {x.author}<br /><small>{x.username} ┬╖ {x.tier}</small></span>
-        <button className="pill sm" onClick={() => api('/requests', { method: 'POST', body: { resource_id: x.resource_id, owner_id: x.owner_id } }).then(() => setMsg('Request sent!')).catch(e => setMsg(e.message))}>Request</button></div>))}
+      {res && (res.length === 0
+        ? <p className="c">No members with sharing enabled have this.</p>
+        : res.map((x: any) => (
+          <div key={x.resource_id + '-' + x.owner_id} className="card row">
+            <span><b>{x.title}</b> {x.author}<br /><small>{x.username} · {x.tier}</small></span>
+            <button
+              className="pill sm"
+              onClick={() => api('/requests', { method: 'POST', body: { resource_id: x.resource_id, owner_id: x.owner_id } })
+                .then(() => setMsg('Request sent!'))
+                .catch((e: any) => setMsg(e.message))}
+            >
+              Request
+            </button>
+          </div>
+        )))}
       <Err e={msg} />
       <h2>{book ? 'My Books' : 'My Personal Collection'}</h2>
-      {book ? <div className="grid">{L(mine).map((x, i) => <div key={x.id} className="pp"><div className="cover" style={{ background: COV[i % COV.length] }}>{x.title}</div>{x.title}<button className="x" onClick={() => del(x.id)}>Γ£ò</button></div>)}
-        <button className="tile" onClick={() => setAdd(true)}>∩╝ï</button></div>
-        : <><div className="grid">{fields.map(t => <button key={t} className="tile" onClick={() => setSel(t)}>{t}</button>)}<button className="tile" onClick={() => setAdd(true)}>∩╝ï</button></div>
-          {sel && L(mine).filter(x => (x.field || 'General') === sel).map(x => <div key={x.id} className="card row">{x.title}<button className="x" onClick={() => del(x.id)}>Γ£ò</button></div>)}</>}
-      {add && <Modal onClose={() => setAdd(false)}><h3>Add {book ? 'a book' : 'a paper'}</h3>
-        <input placeholder="Title" onChange={e => setF({ ...f, title: e.target.value })} /><input placeholder="Author" onChange={e => setF({ ...f, author: e.target.value })} />
-        {!book && <input placeholder="Field (AI/ML, Cyber Security, Data ScienceΓÇª)" onChange={e => setF({ ...f, field: e.target.value })} />}
-        <button className="pill" style={{ width: '100%' }} onClick={async () => { await api('/items', { method: 'POST', body: { ...f, kind } }); setAdd(false); rl(); }}>Add</button></Modal>}
+      {book ? (
+        <div className="grid">
+          {L(mine).map((x, i) => (
+            <div key={x.id} className="pp">
+              <div className="cover" style={{ background: COV[i % COV.length] }}>{x.title}</div>
+              {x.title}
+              <button className="x" onClick={() => del(x.id)}>✕</button>
+            </div>
+          ))}
+          <button className="tile" onClick={() => setAdd(true)}>＋</button>
+        </div>
+      ) : (
+        <>
+          <div className="grid">
+            {fields.map(t => <button key={t} className="tile" onClick={() => setSel(t)}>{t}</button>)}
+            <button className="tile" onClick={() => setAdd(true)}>＋</button>
+          </div>
+          {sel && L(mine).filter(x => (x.field || 'General') === sel).map(x => (
+            <div key={x.id} className="card row">{x.title}<button className="x" onClick={() => del(x.id)}>✕</button></div>
+          ))}
+        </>
+      )}
+      {add && (
+        <Modal onClose={() => setAdd(false)}>
+          <h3>Add {book ? 'a book' : 'a paper'}</h3>
+          <input placeholder="Title" onChange={e => setF({ ...f, title: e.target.value })} />
+          <input placeholder="Author" onChange={e => setF({ ...f, author: e.target.value })} />
+          {!book && <input placeholder="Field (AI/ML, Cyber Security, Data Science…)" onChange={e => setF({ ...f, field: e.target.value })} />}
+          <button
+            className="pill"
+            style={{ width: '100%' }}
+            onClick={async () => {
+              await api('/items', { method: 'POST', body: { ...f, kind } });
+              setAdd(false);
+              setF({});
+              rl();
+            }}
+          >
+            Add
+          </button>
+        </Modal>
+      )}
     </div>
   );
 }
@@ -897,43 +954,88 @@ export function Courses() {
   const [sp] = useSearchParams(), [q, setQ] = useState(sp.get('q') || ''), showAll = q || sp.get('all');
   const [res] = useLoad('/courses?all=1&q=' + encodeURIComponent(q), [q]), [mine] = useLoad('/my-courses');
   return (
-    <div><h1>My Courses</h1><Search v={q} set={setQ} ph="Type a course or playlist name" />
+    <div>
+      <h1>My Courses</h1>
+      <Search v={q} set={setQ} ph="Type a course or playlist name" />
       {showAll && <><h2>All Courses</h2><Tiles list={res} to={c => '/courses/' + c.id} /></>}
       <h2>My Personal Collection</h2><Tiles list={mine} to={c => '/courses/' + c.id} />
     </div>
   );
 }
+
 export function Course() {
-  const { id } = useParams(), [d] = useLoad('/courses/' + id), [pl, setPl] = useState(null), [q, setQ] = useState('');
+  const { id } = useParams(), [d] = useLoad('/courses/' + id), [pl, setPl] = useState<any>(null), [q, setQ] = useState('');
   const [qs, rl] = useLoad(pl ? `/playlists/${pl}/questions?q=${encodeURIComponent(q)}` : '/my-courses', [pl, q]);
   const [t, setT] = useState(''), [b, setB] = useState(''), [er, setEr] = useState(''), [all, setAll] = useState(false);
   useEffect(() => { if (d?.playlists?.[0] && !pl) setPl(d.playlists[0].id); }, [d]);
-  const ask = async () => { try { await api(`/playlists/${pl}/questions`, { method: 'POST', body: { title: t, body: b } }); setT(''); setB(''); setEr(''); rl(); } catch (x) { setEr(x.message); } };
+  const ask = async () => {
+    try {
+      await api(`/playlists/${pl}/questions`, { method: 'POST', body: { title: t, body: b } });
+      setT(''); setB(''); setEr(''); rl();
+    } catch (x: any) { setEr(x.message); }
+  };
   return (
-    <div><Back /><h1>Search Courses</h1>
-      <div className="row2"><button className="pill sm" onClick={() => api('/my-courses/' + id, { method: 'POST' })}>+ My Courses</button><button className="pill alt sm" onClick={() => api('/my-courses/' + id, { method: 'DELETE' })}>Remove</button></div>
-      <div className="grid grid2">{L(d?.playlists).map(p => <button key={p.id} className={'tile pl' + (p.id === pl ? ' on' : '')} onClick={() => setPl(p.id)}>Γû╢<small>Playlist by<br />{p.creator || 'ΓÇö'}</small></button>)}</div>
+    <div>
+      <Back /><h1>Search Courses</h1>
+      <div className="row2">
+        <button className="pill sm" onClick={() => api('/my-courses/' + id, { method: 'POST' })}>+ My Courses</button>
+        <button className="pill alt sm" onClick={() => api('/my-courses/' + id, { method: 'DELETE' })}>Remove</button>
+      </div>
+      <div className="grid grid2">
+        {L(d?.playlists).map(p => (
+          <button key={p.id} className={'tile pl' + (p.id === pl ? ' on' : '')} onClick={() => setPl(p.id)}>
+            ▶<small>Playlist by<br />{p.creator || '—'}</small>
+          </button>
+        ))}
+      </div>
       <p style={{ textAlign: 'right' }}><u>See more...</u></p>
       <div className="pill alt" style={{ cursor: 'default' }}>Search related topics</div>
       {L(d?.related).slice(0, all ? 99 : 3).map(r => <div key={r.topic} className="rel"><i />{r.topic}</div>)}
       <button className="rel" onClick={() => setAll(!all)}><i />View more....</button>
       <h2>Q&A</h2><Search v={q} set={setQ} ph="Search earlier questions" />
-      {L(qs).filter(x => x.snippet !== undefined).map(x => <Link key={x.id} to={'/questions/' + x.id} className="card" style={{ display: 'block', color: 'inherit', textDecoration: 'none' }}><b>{x.title}</b><br />{x.snippet}<br /><small>{x.answers} answers ┬╖ {x.username}</small></Link>)}
-      <h3>Ask a question</h3><input placeholder="Title" value={t} onChange={e => setT(e.target.value)} /><textarea rows={3} placeholder="Describe your doubt" value={b} onChange={e => setB(e.target.value)} />
+      {L(qs).filter(x => x.snippet !== undefined).map(x => (
+        <Link key={x.id} to={'/questions/' + x.id} className="card" style={{ display: 'block', color: 'inherit', textDecoration: 'none' }}>
+          <b>{x.title}</b><br />{x.snippet}<br /><small>{x.answers} answers · {x.username}</small>
+        </Link>
+      ))}
+      <h3>Ask a question</h3>
+      <input placeholder="Title" value={t} onChange={e => setT(e.target.value)} />
+      <textarea rows={3} placeholder="Describe your doubt" value={b} onChange={e => setB(e.target.value)} />
       <Err e={er} /><button className="pill" style={{ width: '100%' }} onClick={ask}>Ask</button>
     </div>
   );
 }
+
 export function Question() {
   const { id } = useParams(), [d, rl] = useLoad('/questions/' + id), [a, setA] = useState('');
-  const rep = (kind: string, target_id: string | number) => api('/reports', { method: 'POST', body: { kind, target_id, reason: 'inappropriate' } }).then(() => alert('Reported'));
+  const rep = (kind: string, target_id: string | number) =>
+    api('/reports', { method: 'POST', body: { kind, target_id, reason: 'inappropriate' } }).then(() => alert('Reported'));
   if (!d?.question) return null;
   return (
-    <div><Back /><h1>{d.question.title}</h1>
-      <div className="card">{d.question.body}<br /><small>by {d.question.username}</small> <button className="pill alt sm" onClick={() => rep('question', +id)}>Report</button></div>
-      {d.answers.map((x: any) => <div key={x.id} className="card">{x.body}<br /><small>{x.username}</small> <button className="pill alt sm" onClick={() => rep('answer', x.id)}>Report</button></div>)}
+    <div>
+      <Back /><h1>{d.question.title}</h1>
+      <div className="card">
+        {d.question.body}<br /><small>by {d.question.username}</small>{' '}
+        <button className="pill alt sm" onClick={() => rep('question', Number(id))}>Report</button>
+      </div>
+      {L(d.answers).map((x: any) => (
+        <div key={x.id} className="card">
+          {x.body}<br /><small>{x.username}</small>{' '}
+          <button className="pill alt sm" onClick={() => rep('answer', x.id)}>Report</button>
+        </div>
+      ))}
       <textarea rows={3} placeholder="Your answer" value={a} onChange={e => setA(e.target.value)} />
-      <button className="pill" style={{ width: '100%' }} onClick={async () => { await api(`/questions/${id}/answers`, { method: 'POST', body: { body: a } }); setA(''); rl(); }}>Answer</button>
+      <button
+        className="pill"
+        style={{ width: '100%' }}
+        onClick={async () => {
+          await api(`/questions/${id}/answers`, { method: 'POST', body: { body: a } });
+          setA('');
+          rl();
+        }}
+      >
+        Answer
+      </button>
     </div>
   );
 }
@@ -941,63 +1043,169 @@ export function Question() {
 /* ---------- Messages ---------- */
 export function Messages() {
   const [tab, setTab] = useState('in'), [dir, setDir] = useState('to'), [inbox] = useLoad('/inbox', [tab]);
-  const [to, rt] = useLoad('/requests?dir=to', [tab, dir]), [from, rf] = useLoad('/requests?dir=from', [tab, dir]), [q, setQ] = useState(''), [us, setUs] = useState([]);
-  const act = (id: string | number, action: string) => api('/requests/' + id, { method: 'PATCH', body: { action } }).then(() => { rt(); rf(); });
-  const send = (id: string | number, ev: React.ChangeEvent<HTMLInputElement>) => { const form = new FormData(); form.append('file', ev.target.files![0]); api(`/requests/${id}/send`, { method: 'POST', form }).then(() => { rt(); alert('File sent'); }).catch(e => alert(e.message)); };
+  const [to, rt] = useLoad('/requests?dir=to', [tab, dir]), [from, rf] = useLoad('/requests?dir=from', [tab, dir]);
+  const [q, setQ] = useState(''), [us, setUs] = useState<any[]>([]);
+  const act = (id: string | number, action: string) =>
+    api('/requests/' + id, { method: 'PATCH', body: { action } }).then(() => { rt(); rf(); });
+  const send = (id: string | number, ev: React.ChangeEvent<HTMLInputElement>) => {
+    const file = ev.target.files?.[0];
+    if (!file) return;
+    const form = new FormData();
+    form.append('file', file);
+    api(`/requests/${id}/send`, { method: 'POST', form })
+      .then(() => { rt(); alert('File sent'); })
+      .catch((e: any) => alert(e.message));
+  };
   const list = dir === 'to' ? L(to) : L(from);
   return (
-    <div><h1>Messages</h1>
-      <Search v={q} set={v => { setQ(v); if (v.length > 1) api('/users/search?q=' + encodeURIComponent(v)).then(setUs); }} ph="Type a username or mail address" />
-      {q && L(us).map(u => <Link key={u.id} to={'/chat/' + u.id} state={{ name: u.username }} className="card row" style={{ color: 'inherit', textDecoration: 'none' }}><Av n={u.username} />{u.username}</Link>)}
-      <div className="row2"><button className={'pill' + (tab === 'in' ? '' : ' alt')} onClick={() => setTab('in')}>Inbox</button><button className={'pill' + (tab === 'req' ? '' : ' alt')} onClick={() => setTab('req')}>Requests</button></div>
-      {tab === 'in' ? L(inbox).map(m => <Link key={m.partner_id} to={'/chat/' + m.partner_id} state={{ name: m.username }} className="row" style={{ color: 'inherit', textDecoration: 'none', margin: '14px 0' }}>
-        <Av n={m.username} /><div style={{ flex: 1 }}><div className="row"><b>{m.username}</b><b>{ago(m.created_at)}</b></div><small>{m.attachment ? 'Sent an attachment' : m.body}</small></div></Link>)
-        : <><div className="cap"><button className={dir === 'to' ? 'on' : ''} onClick={() => setDir('to')}>To Me</button><button className={dir === 'from' ? 'on' : ''} onClick={() => setDir('from')}>From Me</button></div>
-          {list.map(x => <div key={x.id} className="row" style={{ margin: '14px 0', alignItems: 'flex-start' }}><Av n={x.username} />
-            <div style={{ flex: 1 }}><div className="row"><b>{x.username}</b><b>{ago(x.created_at)}</b></div><small>"{x.title}" ┬╖ {x.status}</small><br />
-              {dir === 'to' && x.status === 'pending' && <><button className="pill sm" onClick={() => act(x.id, 'accept')}>Accept</button><button className="pill alt sm" onClick={() => act(x.id, 'reject')}>Reject</button></>}
-              {dir === 'to' && x.status === 'accepted' && <label className="pill sm">Send file<input type="file" hidden onChange={ev => send(x.id, ev)} /></label>}
-              {dir === 'from' && x.status === 'pending' && <button className="pill sm" onClick={() => act(x.id, 'cancel')}>Cancel Request</button>}
-              {dir === 'from' && x.status === 'sent' && <><button className="pill sm" onClick={() => api(`/requests/${x.id}/save`, { method: 'POST' }).then(() => alert('Saved to your collection'))}>Save</button>
-                <button className="pill sm" onClick={() => api(`/requests/${x.id}/rate`, { method: 'POST', body: { right: true } }).then(rf)}>Right resource</button>
-                <button className="pill alt sm" onClick={() => api(`/requests/${x.id}/rate`, { method: 'POST', body: { right: false } }).then(rf)}>Wrong resource</button></>}
-            </div></div>)}</>}
+    <div>
+      <h1>Messages</h1>
+      <Search
+        v={q}
+        set={v => { setQ(v); if (v.length > 1) api('/users/search?q=' + encodeURIComponent(v)).then(setUs); }}
+        ph="Type a username or mail address"
+      />
+      {q && L(us).map(u => (
+        <Link key={u.id} to={'/chat/' + u.id} state={{ name: u.username }} className="card row" style={{ color: 'inherit', textDecoration: 'none' }}>
+          <Av n={u.username} />{u.username}
+        </Link>
+      ))}
+      <div className="row2">
+        <button className={'pill' + (tab === 'in' ? '' : ' alt')} onClick={() => setTab('in')}>Inbox</button>
+        <button className={'pill' + (tab === 'req' ? '' : ' alt')} onClick={() => setTab('req')}>Requests</button>
+      </div>
+      {tab === 'in' ? (
+        L(inbox).map(m => (
+          <Link key={m.partner_id} to={'/chat/' + m.partner_id} state={{ name: m.username }} className="row" style={{ color: 'inherit', textDecoration: 'none', margin: '14px 0' }}>
+            <Av n={m.username} />
+            <div style={{ flex: 1 }}>
+              <div className="row"><b>{m.username}</b><b>{ago(m.created_at)}</b></div>
+              <small>{m.attachment ? 'Sent an attachment' : m.body}</small>
+            </div>
+          </Link>
+        ))
+      ) : (
+        <>
+          <div className="cap">
+            <button className={dir === 'to' ? 'on' : ''} onClick={() => setDir('to')}>To Me</button>
+            <button className={dir === 'from' ? 'on' : ''} onClick={() => setDir('from')}>From Me</button>
+          </div>
+          {list.map(x => (
+            <div key={x.id} className="row" style={{ margin: '14px 0', alignItems: 'flex-start' }}>
+              <Av n={x.username} />
+              <div style={{ flex: 1 }}>
+                <div className="row"><b>{x.username}</b><b>{ago(x.created_at)}</b></div>
+                <small>"{x.title}" · {x.status}</small><br />
+                {dir === 'to' && x.status === 'pending' && (
+                  <>
+                    <button className="pill sm" onClick={() => act(x.id, 'accept')}>Accept</button>
+                    <button className="pill alt sm" onClick={() => act(x.id, 'reject')}>Reject</button>
+                  </>
+                )}
+                {dir === 'to' && x.status === 'accepted' && (
+                  <label className="pill sm">Send file<input type="file" hidden onChange={ev => send(x.id, ev)} /></label>
+                )}
+                {dir === 'from' && x.status === 'pending' && (
+                  <button className="pill sm" onClick={() => act(x.id, 'cancel')}>Cancel Request</button>
+                )}
+                {dir === 'from' && x.status === 'sent' && (
+                  <>
+                    <button className="pill sm" onClick={() => api(`/requests/${x.id}/save`, { method: 'POST' }).then(() => alert('Saved to your collection'))}>Save</button>
+                    <button className="pill sm" onClick={() => api(`/requests/${x.id}/rate`, { method: 'POST', body: { right: true } }).then(rf)}>Right resource</button>
+                    <button className="pill alt sm" onClick={() => api(`/requests/${x.id}/rate`, { method: 'POST', body: { right: false } }).then(rf)}>Wrong resource</button>
+                  </>
+                )}
+              </div>
+            </div>
+          ))}
+        </>
+      )}
     </div>
   );
 }
+
 export function Chat({ me }: { me: any }) {
   const { uid } = useParams(), { state } = useLocation(), [ms, rl] = useLoad('/messages/' + uid), [t, setT] = useState(''), [er, setEr] = useState('');
-  useEffect(() => { const i = setInterval(rl, 4000); return () => clearInterval(i); }, [uid]);
-  const send = async (form?: FormData) => { try { await api('/messages/' + uid, { method: 'POST', ...(form ? { form } : { body: { body: t } }) }); setT(''); setEr(''); rl(); } catch (x) { setEr(x.message); } };
+  useEffect(() => {
+    const i = setInterval(rl, 4000);
+    return () => clearInterval(i);
+  }, [uid]);
+  const send = async (form?: FormData) => {
+    try {
+      await api('/messages/' + uid, { method: 'POST', ...(form ? { form } : { body: { body: t } }) });
+      setT(''); setEr(''); rl();
+    } catch (x: any) { setEr(x.message); }
+  };
   return (
-    <div><div className="row"><Back /><Av n={state?.name} /><h2 style={{ flex: 1, textAlign: 'left' }}>{state?.name || 'Chat'}</h2><button className="pill alt sm" onClick={() => api('/blocks/' + uid, { method: 'POST' }).then(() => alert('Blocked'))}>Block</button></div>
-      {L(ms).map(m => <div key={m.id} className={'msg' + (m.sender_id === me?.id ? ' me' : '')}>{m.body}{m.attachment && <><br /><a href={m.attachment} target="_blank" rel="noreferrer">≡ƒôÄ Attachment</a></>}<br /><small>{new Date(m.created_at).toLocaleString()}</small></div>)}
-      <Err e={er} /><input value={t} placeholder="Message" onChange={e => setT(e.target.value)} onKeyDown={e => e.key === 'Enter' && send()} />
-      <div className="row"><button className="pill sm" onClick={() => send()}>Send</button><label className="pill alt sm">≡ƒôÄ Attach<input type="file" hidden onChange={ev => { const f = new FormData(); f.append('file', ev.target.files[0]); send(f); }} /></label></div>
+    <div>
+      <div className="row">
+        <Back /><Av n={state?.name} />
+        <h2 style={{ flex: 1, textAlign: 'left' }}>{state?.name || 'Chat'}</h2>
+        <button className="pill alt sm" onClick={() => api('/blocks/' + uid, { method: 'POST' }).then(() => alert('Blocked'))}>Block</button>
+      </div>
+      {L(ms).map(m => (
+        <div key={m.id} className={'msg' + (m.sender_id === me?.id ? ' me' : '')}>
+          {m.body}
+          {m.attachment && <><br /><a href={m.attachment} target="_blank" rel="noreferrer">📎 Attachment</a></>}
+          <br /><small>{new Date(m.created_at).toLocaleString()}</small>
+        </div>
+      ))}
+      <Err e={er} />
+      <input value={t} placeholder="Message" onChange={e => setT(e.target.value)} onKeyDown={e => e.key === 'Enter' && send()} />
+      <div className="row">
+        <button className="pill sm" onClick={() => send()}>Send</button>
+        <label className="pill alt sm">
+          📎 Attach
+          <input
+            type="file"
+            hidden
+            onChange={ev => {
+              const file = ev.target.files?.[0];
+              if (!file) return;
+              const fd = new FormData();
+              fd.append('file', file);
+              send(fd);
+              ev.target.value = '';
+            }}
+          />
+        </label>
+      </div>
     </div>
   );
 }
 
 /* ---------- AI assistant ---------- */
 export function Assistant() {
-  const [h, setH] = useState([]), [t, setT] = useState(''), [busy, setBusy] = useState(false);
+  const [h, setH] = useState<{ role: string; content: string }[]>([]), [t, setT] = useState(''), [busy, setBusy] = useState(false);
   const ask = async () => {
-    const hist = h, question = t; setH([...h, { role: 'user', content: question }]); setBusy(true); setT('');
-    try { const { answer } = await api('/ai', { method: 'POST', body: { question, history: hist } }); setH(x => [...x, { role: 'assistant', content: answer }]); }
-    catch (e) { setH(x => [...x, { role: 'assistant', content: e.message }]); }
+    const hist = h, question = t;
+    setH([...h, { role: 'user', content: question }]);
+    setBusy(true);
+    setT('');
+    try {
+      const { answer } = await api('/ai', { method: 'POST', body: { question, history: hist } });
+      setH(x => [...x, { role: 'assistant', content: answer }]);
+    } catch (e: any) {
+      setH(x => [...x, { role: 'assistant', content: e.message }]);
+    }
     setBusy(false);
   };
   return (
-    <div><h1>≡ƒñû Study Assistant</h1><p className="c"><small>AI answers may be inaccurate.</small></p>
-      {h.map((m, i) => <div key={i} className={'msg' + (m.role === 'user' ? ' me' : '')}>{m.content}</div>)}{busy && <p className="c">ThinkingΓÇª</p>}
-      <input value={t} placeholder="Explain TchebysheffΓÇÖs theoremΓÇª" onChange={e => setT(e.target.value)} onKeyDown={e => e.key === 'Enter' && t && ask()} />
-      <div className="row"><button className="pill sm" disabled={busy || !t} onClick={ask}>Ask</button><button className="pill alt sm" onClick={() => setH([])}>Clear</button></div>
+    <div>
+      <h1>🤖 Study Assistant</h1>
+      <p className="c"><small>AI answers may be inaccurate.</small></p>
+      {h.map((m, i) => <div key={i} className={'msg' + (m.role === 'user' ? ' me' : '')}>{m.content}</div>)}
+      {busy && <p className="c">Thinking…</p>}
+      <input value={t} placeholder="Explain Tchebysheff’s theorem…" onChange={e => setT(e.target.value)} onKeyDown={e => e.key === 'Enter' && t && !busy && ask()} />
+      <div className="row">
+        <button className="pill sm" disabled={busy || !t} onClick={ask}>Ask</button>
+        <button className="pill alt sm" onClick={() => setH([])}>Clear</button>
+      </div>
     </div>
   );
 }
 
 /* ---------- Settings ---------- */
-
 export function Settings({ setMe }: { setMe: (profile: any) => void }) {
   const [m, setM] = useState<string | null>(null);
   const [f, setF] = useState<any>({});
@@ -1015,8 +1223,8 @@ export function Settings({ setMe }: { setMe: (profile: any) => void }) {
     setListError('');
 
     api(m === 'blk' ? '/blocks' : '/connections')
-      .then(data => m === 'blk' ? setBl(data) : setCn(data))
-      .catch(e => setListError(e.message))
+      .then((data: any) => m === 'blk' ? setBl(data) : setCn(data))
+      .catch((e: any) => setListError(e.message))
       .finally(() => setListLoading(false));
   }, [m]);
 
@@ -1029,12 +1237,12 @@ export function Settings({ setMe }: { setMe: (profile: any) => void }) {
 
   const submit = (path: string) =>
     api(path, { method: 'POST', body: f })
-      .then(d => setMsg(
+      .then((d: any) => setMsg(
         d?.needs_code
           ? 'A verification code was sent to the new e-mail. Enter it below to confirm.'
           : 'Updated!'
       ))
-      .catch(e => setMsg(e.message));
+      .catch((e: any) => setMsg(e.message));
 
   const pickTheme = async (themeDef: ThemeDefinition) => {
     applyTheme(themeDef.id);
@@ -1054,11 +1262,11 @@ export function Settings({ setMe }: { setMe: (profile: any) => void }) {
   };
 
   const rows = [
-    ['theme', '≡ƒÄ¿', 'Theme & Color Palette', 'Customize StudyPath colors'],
-    ['pw', '≡ƒöÆ', 'Change Password', 'Update your login password securely'],
-    ['mail', 'Γ£ë∩╕Å', 'Change Mail Address', 'Change or verify your registered email'],
-    ['conn', '≡ƒæÑ', 'My Connections', 'Classmates and study buddies'],
-    ['blk', '≡ƒÜ½', 'Blocked Accounts', 'Manage blocked users'],
+    ['theme', '🎨', 'Theme & Color Palette', 'Customize StudyPath colors'],
+    ['pw', '🔒', 'Change Password', 'Update your login password securely'],
+    ['mail', '✉️', 'Change Mail Address', 'Change or verify your registered email'],
+    ['conn', '👥', 'My Connections', 'Classmates and study buddies'],
+    ['blk', '🚫', 'Blocked Accounts', 'Manage blocked users'],
   ];
 
   return (
@@ -1080,16 +1288,12 @@ export function Settings({ setMe }: { setMe: (profile: any) => void }) {
                 <span>{desc}</span>
               </div>
             </div>
-            <span>ΓÇ║</span>
+            <span>›</span>
           </button>
         ))}
       </div>
 
-      <button
-        className="pill alt"
-        style={{ width: '100%', marginTop: 32 }}
-        onClick={logout}
-      >
+      <button className="pill alt" style={{ width: '100%', marginTop: 32 }} onClick={logout}>
         Log out of StudyPath
       </button>
 
@@ -1098,9 +1302,7 @@ export function Settings({ setMe }: { setMe: (profile: any) => void }) {
           {m === 'theme' && (
             <>
               <h3>Choose Theme Palette</h3>
-              <p className="theme-description">
-                Select a comfortable color scheme for reading and focus.
-              </p>
+              <p className="theme-description">Select a comfortable color scheme for reading and focus.</p>
 
               <div className="theme-picker-grid">
                 {THEMES.map(th => {
@@ -1113,13 +1315,11 @@ export function Settings({ setMe }: { setMe: (profile: any) => void }) {
                       className={`theme-option ${isActive ? 'active' : ''}`}
                       onClick={() => pickTheme(th)}
                     >
-                      {isActive && <span className="theme-check">Γ£ô Active</span>}
+                      {isActive && <span className="theme-check">✓ Active</span>}
 
                       <div
                         className="theme-swatch"
-                        style={{
-                          background: `linear-gradient(135deg, ${th.preview.bg1}, ${th.preview.bg2})`
-                        }}
+                        style={{ background: `linear-gradient(135deg, ${th.preview.bg1}, ${th.preview.bg2})` }}
                       >
                         <div className="theme-swatch-dot" style={{ background: th.preview.ink }} />
                         <div className="theme-swatch-dot" style={{ background: th.preview.tile }} />
@@ -1158,9 +1358,7 @@ export function Settings({ setMe }: { setMe: (profile: any) => void }) {
                 placeholder="Confirm new password"
                 onChange={e => setF({ ...f, confirm: e.target.value })}
               />
-              <button className="pill" onClick={() => submit('/me/password')}>
-                Change Password
-              </button>
+              <button className="pill" onClick={() => submit('/me/password')}>Change Password</button>
             </>
           )}
 
@@ -1175,16 +1373,12 @@ export function Settings({ setMe }: { setMe: (profile: any) => void }) {
                 placeholder="Confirm Mail ID:"
                 onChange={e => setF({ ...f, confirm: e.target.value })}
               />
-              <button className="pill" onClick={() => submit('/me/email')}>
-                Send Verification Code
-              </button>
+              <button className="pill" onClick={() => submit('/me/email')}>Send Verification Code</button>
               <input
                 placeholder="Code from the new e-mail"
                 onChange={e => setF({ ...f, code: e.target.value })}
               />
-              <button className="pill alt" onClick={() => submit('/me/email/confirm')}>
-                Confirm Email Change
-              </button>
+              <button className="pill alt" onClick={() => submit('/me/email/confirm')}>Confirm Email Change</button>
             </>
           )}
 
@@ -1203,7 +1397,7 @@ export function Settings({ setMe }: { setMe: (profile: any) => void }) {
                     <div style={{ flex: 1 }}>
                       <b>{u.full_name || u.username}</b>
                       <br />
-                      <small>@{u.username} ┬╖ {u.status} ┬╖ {u.tier}</small>
+                      <small>@{u.username} · {u.status} · {u.tier}</small>
                     </div>
                   </div>
                 ))
@@ -1227,7 +1421,7 @@ export function Settings({ setMe }: { setMe: (profile: any) => void }) {
                     <div>
                       <b>{u.full_name || u.username}</b>
                       <br />
-                      <small>@{u.username} ┬╖ {u.status}</small>
+                      <small>@{u.username} · {u.status}</small>
                     </div>
                     <button
                       className="pill sm"
@@ -1257,15 +1451,25 @@ export function Settings({ setMe }: { setMe: (profile: any) => void }) {
   );
 }
 
-
 /* ---------- Admin ---------- */
 export function Admin() {
   const [rp, rl] = useLoad('/admin/reports'), [st] = useLoad('/admin/stats'), [c, setC] = useState('');
-  const act = (id: string | number, action: string) => api('/admin/reports/' + id, { method: 'POST', body: { action } }).then(rl);
+  const act = (id: string | number, action: string) =>
+    api('/admin/reports/' + id, { method: 'POST', body: { action } }).then(rl);
   return (
-    <div><Back /><h1>Admin</h1>{st?.users !== undefined && <p className="c">{st.users} users ┬╖ {st.questions} questions ┬╖ {st.requests} requests</p>}
-      <h2>Moderation queue</h2>{L(rp).map(x => <div key={x.id} className="card">{x.kind} #{x.target_id}: {x.reason}<br /><button className="pill sm" onClick={() => act(x.id, 'remove')}>Remove</button><button className="pill alt sm" onClick={() => act(x.id, 'dismiss')}>Dismiss</button></div>)}
-      <h2>Add course</h2><input value={c} placeholder="Course title" onChange={e => setC(e.target.value)} />
+    <div>
+      <Back /><h1>Admin</h1>
+      {st?.users !== undefined && <p className="c">{st.users} users · {st.questions} questions · {st.requests} requests</p>}
+      <h2>Moderation queue</h2>
+      {L(rp).map(x => (
+        <div key={x.id} className="card">
+          {x.kind} #{x.target_id}: {x.reason}<br />
+          <button className="pill sm" onClick={() => act(x.id, 'remove')}>Remove</button>
+          <button className="pill alt sm" onClick={() => act(x.id, 'dismiss')}>Dismiss</button>
+        </div>
+      ))}
+      <h2>Add course</h2>
+      <input value={c} placeholder="Course title" onChange={e => setC(e.target.value)} />
       <button className="pill" onClick={() => api('/admin/courses', { method: 'POST', body: { title: c } }).then(() => setC(''))}>Add</button>
     </div>
   );
