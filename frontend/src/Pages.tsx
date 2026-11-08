@@ -1,6 +1,6 @@
 import { THEMES, applyTheme, getSavedThemeId } from './themes';
 import type { ThemeDefinition } from './themes';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link, useParams, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import { api, useLoad, logout } from './api';
 import { GOALS } from './content';
@@ -15,6 +15,91 @@ const Err = ({ e }: { e?: string }) => e ? <p className="err">{e}</p> : null;
 const Back = () => { const n = useNavigate(); return <button className="ci" onClick={() => n(-1)}>‹</button>; };
 const Modal = ({ onClose, children }: { onClose: () => void; children: React.ReactNode }) => (
   <div className="modal"><div className="mbox"><button className="ci" onClick={onClose}>‹</button>{children}</div></div>
+);
+
+// ⋮ dropdown menu. Place inside a position:relative parent.
+type MenuItem = { label: string; icon: string; onClick: () => void; danger?: boolean };
+const KebabMenu = ({ items }: { items: MenuItem[] }) => {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: Event) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('mousedown', close);
+    document.addEventListener('touchstart', close);
+    document.addEventListener('keydown', esc);
+    return () => {
+      document.removeEventListener('mousedown', close);
+      document.removeEventListener('touchstart', close);
+      document.removeEventListener('keydown', esc);
+    };
+  }, [open]);
+  return (
+    <div
+      ref={ref}
+      style={{ position: 'absolute', top: 8, right: 8, zIndex: 5 }}
+      onClick={e => { e.preventDefault(); e.stopPropagation(); }}
+    >
+      <button
+        type="button"
+        className="pill sm alt"
+        style={{ padding: '2px 10px', fontSize: 18, lineHeight: 1 }}
+        aria-label="More options"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen(o => !o)}
+      >
+        ⋮
+      </button>
+      {open && (
+        <div
+          role="menu"
+          style={{
+            position: 'absolute', top: '100%', right: 0, marginTop: 6, minWidth: 150,
+            background: 'var(--card, #fff)', color: 'inherit',
+            border: '1px solid rgba(0,0,0,.12)', borderRadius: 12,
+            boxShadow: '0 8px 24px rgba(0,0,0,.18)', padding: 6,
+            display: 'flex', flexDirection: 'column', gap: 2,
+          }}
+        >
+          {items.map(it => (
+            <button
+              key={it.label}
+              type="button"
+              role="menuitem"
+              onClick={() => { setOpen(false); it.onClick(); }}
+              style={{
+                display: 'flex', alignItems: 'center', gap: 8, width: '100%',
+                padding: '8px 10px', border: 'none', background: 'transparent',
+                borderRadius: 8, cursor: 'pointer', textAlign: 'left',
+                fontSize: 14, fontWeight: 600, color: it.danger ? '#d33' : 'inherit',
+                borderTop: it.danger ? '1px solid rgba(0,0,0,.1)' : 'none',
+              }}
+            >
+              <span>{it.icon}</span>{it.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+const ConfirmModal = ({ title, message, confirmLabel = 'Delete', busy, error, onConfirm, onClose }: {
+  title: string; message: React.ReactNode; confirmLabel?: string; busy?: boolean; error?: string;
+  onConfirm: () => void; onClose: () => void;
+}) => (
+  <Modal onClose={() => !busy && onClose()}>
+    <h3>{title}</h3>
+    <p style={{ fontSize: 14, opacity: 0.85, marginBottom: 12 }}>{message}</p>
+    <Err e={error} />
+    <div className="row2" style={{ marginTop: 20 }}>
+      <button className="pill alt" onClick={onClose} disabled={busy}>Cancel</button>
+      <button className="pill" style={{ background: '#d33', color: '#fff' }} onClick={onConfirm} disabled={busy}>
+        {busy ? 'Deleting…' : confirmLabel}
+      </button>
+    </div>
+  </Modal>
 );
 const wordCount = (s: string) => s.trim() ? s.trim().split(/\s+/).length : 0;
 const Search = ({ v, set, ph, onEnter }: { v: string; set: (value: string) => void; ph: string; onEnter?: () => void }) => (
@@ -548,6 +633,26 @@ export function Notes() {
     }
   };
 
+  const [delCol, setDelCol] = useState<string | null>(null);
+  const [delBusy, setDelBusy] = useState(false);
+  const [delErr, setDelErr] = useState('');
+
+  const handleDeleteCol = async () => {
+    if (!delCol) return;
+    setDelBusy(true);
+    setDelErr('');
+    try {
+      const inFolder = L(notes).filter(x => x.collection === delCol);
+      await Promise.all(inFolder.map(x => api('/notes/' + x.id, { method: 'DELETE' })));
+      setDelCol(null);
+      rl();
+    } catch (e: any) {
+      setDelErr(e?.message || 'Failed to delete folder');
+    } finally {
+      setDelBusy(false);
+    }
+  };
+
   return (
     <div>
       <div className="page-hero">
@@ -599,29 +704,12 @@ export function Notes() {
                     <span style={{ fontSize: 26 }}>🗂️</span>
                     <span style={{ fontWeight: 800 }}>{c}</span>
                   </Link>
-                  <button
-                    type="button"
-                    className="pill sm alt"
-                    style={{
-                      position: 'absolute',
-                      top: 10,
-                      right: 10,
-                      padding: '2px 8px',
-                      fontSize: 11,
-                      zIndex: 2,
-                    }}
-                    onClick={e => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      setRenameCol(c);
-                      setRenameVal(c);
-                      setRenameErr('');
-                      setRenameBusy(false);
-                    }}
-                    title={`Rename folder "${c}"`}
-                  >
-                    Rename
-                  </button>
+                  <KebabMenu
+                    items={[
+                      { label: 'Rename', icon: '✏️', onClick: () => { setRenameCol(c); setRenameVal(c); setRenameErr(''); setRenameBusy(false); } },
+                      { label: 'Delete', icon: '🗑️', danger: true, onClick: () => { setDelErr(''); setDelCol(c); } },
+                    ]}
+                  />
                 </div>
               ))}
             </div>
@@ -654,6 +742,17 @@ export function Notes() {
             <button className="pill" onClick={handleRenameCol} disabled={renameBusy}>{renameBusy ? 'Renaming…' : 'Rename'}</button>
           </div>
         </Modal>
+      )}
+
+      {delCol && (
+        <ConfirmModal
+          title="Delete Folder"
+          message={<>Delete <b>"{delCol}"</b> and all {L(notes).filter(x => x.collection === delCol).length} note(s) inside it? This cannot be undone.</>}
+          busy={delBusy}
+          error={delErr}
+          onConfirm={handleDeleteCol}
+          onClose={() => setDelCol(null)}
+        />
       )}
 
       {m === 'up' && <Upload onClose={() => setM(null)} done={rl} />}
@@ -742,6 +841,25 @@ export function Collection() {
     }
   };
 
+  const [delNote, setDelNote] = useState<any | null>(null);
+  const [delBusy, setDelBusy] = useState(false);
+  const [delErr, setDelErr] = useState('');
+
+  const handleDeleteNote = async () => {
+    if (!delNote) return;
+    setDelBusy(true);
+    setDelErr('');
+    try {
+      await api('/notes/' + delNote.id, { method: 'DELETE' });
+      setDelNote(null);
+      rl();
+    } catch (e: any) {
+      setDelErr(e?.message || 'Failed to delete note');
+    } finally {
+      setDelBusy(false);
+    }
+  };
+
   return (
     <div>
       <Back />
@@ -775,31 +893,28 @@ export function Collection() {
               <div className="paper" style={paperStyle(n.paper, n.color)} />
               <span style={{ display: 'block', marginTop: 8, fontWeight: 700 }}>{n.title}</span>
             </div>
-            <button
-              type="button"
-              className="pill sm alt"
-              style={{
-                position: 'absolute',
-                top: 10,
-                right: 10,
-                padding: '2px 8px',
-                fontSize: 11,
-                zIndex: 2,
-              }}
-              onClick={e => {
-                e.stopPropagation();
-                setMoveNote(n);
-                setMoveTarget(name || '');
-                setNewFolderName('');
-                setMoveErr('');
-              }}
-              title={`Move "${n.title}" to another folder`}
-            >
-              📁 Move
-            </button>
+            <KebabMenu
+              items={[
+                { label: 'Move', icon: '📁', onClick: () => { setMoveNote(n); setMoveTarget(name || ''); setNewFolderName(''); setMoveErr(''); } },
+                { label: 'Delete', icon: '🗑️', danger: true, onClick: () => { setDelErr(''); setDelNote(n); } },
+              ]}
+            />
           </div>
         ))}
       </div>
+
+      {L(ns).length === 0 && <p className="c">This folder is empty.</p>}
+
+      {delNote && (
+        <ConfirmModal
+          title="Delete Note"
+          message={<>Delete <b>"{delNote.title}"</b>? This cannot be undone.</>}
+          busy={delBusy}
+          error={delErr}
+          onConfirm={handleDeleteNote}
+          onClose={() => setDelNote(null)}
+        />
+      )}
 
       {renameModal && (
         <Modal onClose={() => !renameBusy && setRenameModal(false)}>
