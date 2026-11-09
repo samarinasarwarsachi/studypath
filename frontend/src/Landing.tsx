@@ -19,6 +19,8 @@ type CustomCSSProperties = React.CSSProperties & {
   [key: `--${string}`]: string | number;
 };
 
+/* Reusable hover effect: tilts toward the mouse and follows the cursor
+   with a soft lamp light. */
 const MAX_TILT = 9;
 
 export const spot = {
@@ -40,6 +42,7 @@ export const spot = {
   },
 };
 
+/* Fades its children in when scrolled into view. */
 export function Reveal({
   as = 'div',
   className = '',
@@ -87,7 +90,12 @@ export function Reveal({
   );
 }
 
-export default function Landing({ onLogin, lamp, authError }: LandingProps) {
+/* Guest landing page. */
+export default function Landing({
+  onLogin,
+  lamp,
+  authError,
+}: LandingProps) {
   const [modal, setModal] = useState<AuthMode>(null);
 
   const openSignIn = () => setModal('in');
