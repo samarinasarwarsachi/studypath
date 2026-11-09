@@ -1,12 +1,12 @@
-
 {
   "name": "studypath",
   "version": "1.0.0",
   "description": "StudyPath project",
   "main": "index.js",
   "scripts": {
-    "dev": "concurrently -k -n BACKEND,FRONTEND \"npm run dev --prefix backend\" \"npm run dev --prefix frontend\"",
+    "dev": "concurrently -k -n BACKEND,FRONTEND \"npm run dev --prefix backend\" \"node scripts/wait-for-backend.cjs && npm run dev --prefix frontend\"",
     "build": "npm run build --prefix backend && npm run build --prefix frontend",
+    "db:migrate": "npm run db:migrate --prefix backend",
     "typecheck": "npm run typecheck --prefix backend && npm run typecheck --prefix frontend",
     "test": "npm test --prefix backend"
   },

@@ -92,6 +92,18 @@ export default function adminRoutes() {
         order by u.created_at desc limit 100`, [q, v.like(q)]));
   }));
 
+  // Reset a member's rank to zero (R13: fake or abused ratings). History stays in the ledger and in the audit log.
+  r.post('/users/:id/reset-rank', wrap(async (req, res) => {
+    const id = v.uuid(req.params.id, 'user id');
+    const reason = v.str(req.body?.reason, { name: 'Reason', min: 3, max: 300 });
+    await tx(async t => {
+      const row = await t.one('update user_profiles set membership_points = 0, tier_id = 1, rank_reset_at = now() where user_id = $1 returning user_id', [id]);
+      if (!row) notFound('User');
+      await audit(t, req.user.id, 'reset_rank', 'user', null, { user: id, reason });
+    });
+    res.json({ ok: true });
+  }));
+
   r.patch('/users/:id', wrap(async (req, res) => {
     const id = v.uuid(req.params.id, 'user id');
     const role = req.body.role === undefined ? null : v.oneOf(req.body.role, ['student', 'admin'], 'role');
