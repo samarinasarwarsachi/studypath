@@ -2,7 +2,7 @@ import { THEMES, applyTheme, getSavedThemeId } from './themes';
 import type { ThemeDefinition } from './themes';
 import React, { useState, useEffect, useRef } from 'react';
 import { Link, useParams, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
-import { api, useLoad, logout } from './api';
+import { api, useLoad } from './api';
 import { GOALS } from './content';
 import Landing from './Landing';
 
@@ -655,10 +655,8 @@ export function Notes() {
 
   return (
     <div>
-
-          <h1>My Study Notes</h1>
-          <p>Organize, create, and review class notes and daily schedules</p>
-
+      <h1>My Study Notes</h1>
+      <p>Organize, create, and review class notes and daily schedules</p>
 
       <Search v={q} set={setQ} ph="Search by note title or keyword..." />
 
@@ -1169,6 +1167,16 @@ export function Messages() {
       .then(() => { rt(); alert('File sent'); })
       .catch((e: any) => alert(e.message));
   };
+  const rate = (id: string | number, right: boolean) => {
+    if (!window.confirm(right
+      ? 'Mark this file as the RIGHT resource? The sender earns points and you cannot undo this.'
+      : 'Mark this file as the WRONG resource? The sender loses points and you cannot undo this.')) return;
+    api(`/requests/${id}/rate`, { method: 'POST', body: { right } }).then(rf).catch((e: any) => alert(e.message));
+  };
+  const sendSaved = (id: string | number) =>
+    api(`/requests/${id}/send`, { method: 'POST' })
+      .then(() => { rt(); alert('File sent'); })
+      .catch((e: any) => alert(e.message));
   const list = dir === 'to' ? L(to) : L(from);
   return (
     <div>
@@ -1216,16 +1224,31 @@ export function Messages() {
                   </>
                 )}
                 {dir === 'to' && x.status === 'accepted' && (
-                  <label className="pill sm">Send file<input type="file" hidden onChange={ev => send(x.id, ev)} /></label>
+                  <>
+                    {x.has_stored_file && (
+                      <button className="pill sm" onClick={() => sendSaved(x.id)}>Send my saved file</button>
+                    )}
+                    <label className={'pill sm' + (x.has_stored_file ? ' alt' : '')}>
+                      {x.has_stored_file ? 'Send a different file' : 'Send file'}
+                      <input type="file" hidden onChange={ev => send(x.id, ev)} />
+                    </label>
+                  </>
                 )}
-                {dir === 'from' && x.status === 'pending' && (
+                {dir === 'from' && (x.status === 'pending' || x.status === 'accepted') && (
                   <button className="pill sm" onClick={() => act(x.id, 'cancel')}>Cancel Request</button>
                 )}
                 {dir === 'from' && x.status === 'sent' && (
                   <>
-                    <button className="pill sm" onClick={() => api(`/requests/${x.id}/save`, { method: 'POST' }).then(() => alert('Saved to your collection'))}>Save</button>
-                    <button className="pill sm" onClick={() => api(`/requests/${x.id}/rate`, { method: 'POST', body: { right: true } }).then(rf)}>Right resource</button>
-                    <button className="pill alt sm" onClick={() => api(`/requests/${x.id}/rate`, { method: 'POST', body: { right: false } }).then(rf)}>Wrong resource</button>
+                    <button
+                      className="pill sm"
+                      onClick={() => api(`/requests/${x.id}/save`, { method: 'POST' })
+                        .then(() => alert('Saved to your collection'))
+                        .catch((e: any) => alert(e.message))}
+                    >
+                      Save
+                    </button>
+                    <button className="pill sm" onClick={() => rate(x.id, true)}>Right resource</button>
+                    <button className="pill alt sm" onClick={() => rate(x.id, false)}>Wrong resource</button>
                   </>
                 )}
               </div>

@@ -6,6 +6,7 @@ import courseRoutes from './courses.js';
 import qaRoutes from './qa.js';
 import aiRoutes from './ai.js';
 import resourceRoutes from './resources.js';
+import rankingRoutes from './ranking.js';
 import messageRoutes from './messages.js';
 import toolkitRoutes from './toolkit.js';
 import adminRoutes from './admin.js';
@@ -30,6 +31,7 @@ export default function buildRouter(deps: AppDependencies) {
   api.use(qaRoutes(deps));
   api.use(aiRoutes());
   api.use(resourceRoutes(deps));
+  api.use(rankingRoutes());
   api.use(messageRoutes(deps));
   api.use(toolkitRoutes(deps));
   api.use('/admin', requireAdmin, adminRoutes());

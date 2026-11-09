@@ -326,6 +326,7 @@ CREATE TABLE messages (
   body            TEXT,
   file_id         BIGINT REFERENCES files(id) ON DELETE SET NULL,
   is_removed      BOOLEAN NOT NULL DEFAULT FALSE,
+  share_kind      TEXT CHECK (share_kind IS NULL OR share_kind IN ('book','note','paper')),  -- shared PDF / text note (see migration 004)
   created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
   CHECK (body IS NOT NULL OR file_id IS NOT NULL)
 );

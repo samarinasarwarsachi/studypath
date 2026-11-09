@@ -1,0 +1,30 @@
+/* Drive-style folders (Folders.tsx), shared by the Books and Research pages. Uses the app's own colour variables. */
+.fd-crumbs{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin:12px 0 8px;font-size:14px}
+.fd-crumbs>span{opacity:.5}
+.fd-crumb{border:1px solid transparent;background:none;color:var(--ink);font:inherit;font-weight:700;padding:6px 12px;border-radius:999px;cursor:pointer;transition:background .15s}
+.fd-crumb:hover{background:var(--soft)}
+.fd-crumb.cur{background:var(--soft);border-color:var(--line);cursor:default}
+.fd-search{margin:12px 0 8px;font-size:14px;font-weight:700;opacity:.85}
+
+.fd-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px;margin:10px 0 16px}
+.fd-tile{display:flex;align-items:center;gap:2px;border:1px solid var(--line);background:var(--soft);border-radius:16px;padding:4px 8px 4px 4px;transition:transform .15s;cursor:grab}
+.fd-tile:hover{transform:translateY(-2px)}
+.fd-open{flex:1;min-width:0;display:flex;align-items:center;gap:10px;border:0;background:none;color:var(--ink);font:inherit;text-align:left;padding:8px;border-radius:12px;cursor:pointer}
+.fd-ico{font-size:30px;line-height:1;flex:none}
+.fd-txt{min-width:0;display:flex;flex-direction:column}
+.fd-txt b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fd-txt small{opacity:.8}
+.fd-act{flex:none;border:0;background:none;font-size:15px;line-height:1;cursor:pointer;padding:7px;border-radius:10px;opacity:.65}
+.fd-act:hover,.fd-act:focus-visible{opacity:1;background:var(--line)}
+
+/* something is being dragged over a folder or a name in the path bar */
+.fd-crumb.over,.fd-tile.over{outline:3px dashed var(--pill);outline-offset:2px;background:var(--soft)}
+[draggable="true"].bk-card,[draggable="true"].rp{cursor:grab}
+
+.fd-where{display:inline-block;font:inherit;font-size:11.5px;font-weight:700;padding:2px 10px;border-radius:999px;border:1px solid var(--line);background:none;color:inherit;cursor:pointer;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fd-where:hover{background:var(--soft)}
+.fd-lbl{display:block;font-size:12px;font-weight:800;opacity:.75;margin:10px 0 0;text-transform:uppercase;letter-spacing:.4px}
+.fd-hint{display:block;margin:4px 0 8px;opacity:.85}
+.fd-empty{text-align:center;padding:26px 18px}
+.fd-empty h3{text-align:center;margin-top:0}
+.fd-sel{width:100%;margin:6px 0}

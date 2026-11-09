@@ -1,7 +1,20 @@
 import React from 'react';
 import { getSupabaseClient, isSupabaseConfigured } from './authClient';
 
+/* ---- Last-known data per page request (stale-while-revalidate) ----
+   useLoad() starts from the cached copy, so switching pages shows the previous data instantly and refreshes it quietly in
+   the background (no empty-state flash). Entries are keyed by the signed-in user id, and the cache is wiped on logout / session end. */
+const cache = new Map<string, unknown>();
+const userId = (): string => {
+  try { return JSON.parse(atob(String(localStorage.token).split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).sub || ''; }
+  catch { return ''; }
+};
+const keyOf = (path: string) => userId() + '|' + path;
+export const peek = (path: string): any => cache.get(keyOf(path));
+export const clearCache = () => cache.clear();
+
 const clearSession = async () => {
+  clearCache();
   localStorage.removeItem('token');
   localStorage.removeItem('refresh');
   if (isSupabaseConfigured) {
@@ -61,4 +74,22 @@ export const logout = async () => {
   await clearSession();
   location.reload();
 };
-export const useLoad = (path: string, deps: unknown[] = []) => { const [d, setD] = React.useState<any>(null); const load = () => api(path).then(setD).catch(() => setD([])); React.useEffect(() => { load(); }, [path, ...deps]); return [d, load] as const; };
+/** Fill the cache in the background (called once after login) so the first visit to a page is instant too. */
+export const prefetch = (...paths: string[]) => paths.forEach(p => { api(p).then(d => { cache.set(keyOf(p), d); }).catch(() => { /* the page will retry when it opens */ }); });
+
+/** Returns [data, reload, error]. data is null only until the first answer; error is set when the very first load fails. */
+export const useLoad = (path: string, deps: unknown[] = []) => {
+  const [d, setD] = React.useState<any>(() => peek(path) ?? null); // cached copy first, null only on the very first visit
+  const [error, setError] = React.useState('');
+  const current = React.useRef(path); current.current = path;
+  const shown = React.useRef(d !== null); shown.current = d !== null;
+  const load = () => api(path)
+    .then(r => { cache.set(keyOf(path), r); if (current.current === path) { setD(r); setError(''); } })
+    .catch(e => {
+      console.error('[useLoad]', path, e);
+      if (current.current !== path || shown.current) return; // a failed background refresh keeps what is already on screen
+      setD([]); setError(e?.message || 'Request failed');
+    });
+  React.useEffect(() => { const c = peek(path); if (c !== undefined) setD(c); load(); }, [path, ...deps]);
+  return [d, load, error] as const;
+};

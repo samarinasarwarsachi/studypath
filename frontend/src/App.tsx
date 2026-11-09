@@ -13,6 +13,9 @@ import { getSupabaseClient, isSupabaseConfigured } from "./authClient";
 import * as P from "./Pages.tsx";
 import NoteEditor from "./NoteEditor.tsx";
 import { applyTheme, getSavedThemeId } from "./themes";
+import { Books } from "./Books.tsx";
+import { Research } from "./Research.tsx";
+import { FileViewerHost, PageBar } from "./shared";
 
 function syncUserTheme(profileTheme?: string) {
   let hasSavedTheme = false;
@@ -30,7 +33,7 @@ function syncUserTheme(profileTheme?: string) {
   applyTheme(themeId);
 }
 
-const PRIMARY_LINKS = [
+const PRIMARY_LINKS: [string, string, string][] = [
   ["/", "🏠", "Home"],
   ["/courses", "🎓", "Courses"],
   ["/notes", "📝", "Notes"],
@@ -69,21 +72,43 @@ function Shell({
           </Link>
 
           <nav className="topbar__nav" aria-label="Quick utility navigation">
-            <NavLink to="/messages" className={({ isActive }) => isActive ? "active" : ""} title="Messages" aria-label="Messages">
+            <NavLink
+              to="/messages"
+              className={({ isActive }) => isActive ? "active" : ""}
+              title="Messages"
+              aria-label="Messages"
+            >
               <span>🗪</span>
             </NavLink>
 
-            <NavLink to="/assistant" className={({ isActive }) => isActive ? "active" : ""} title="Assistant" aria-label="Assistant">
+            <NavLink
+              to="/assistant"
+              className={({ isActive }) => isActive ? "active" : ""}
+              title="Assistant"
+              aria-label="Assistant"
+            >
               <span>🤖</span>
             </NavLink>
 
-            <NavLink to="/settings" className={({ isActive }) => isActive ? "active" : ""} title="Settings" aria-label="Settings">
+            <NavLink
+              to="/settings"
+              className={({ isActive }) => isActive ? "active" : ""}
+              title="Settings"
+              aria-label="Settings"
+            >
               <span>⚙️</span>
             </NavLink>
 
-            <NavLink to="/notifications" className={({ isActive }) => isActive ? "active" : ""} title="Notifications" aria-label="Notifications">
+            <NavLink
+              to="/notifications"
+              className={({ isActive }) => isActive ? "active" : ""}
+              title="Notifications"
+              aria-label="Notifications"
+            >
               <span>🔔</span>
-              {unread > 0 && <b className="topbar__badge">{unread}</b>}
+              {unread > 0 && (
+                <b className="topbar__badge">{unread}</b>
+              )}
             </NavLink>
           </nav>
 
@@ -119,6 +144,8 @@ function Shell({
           </Routes>
         ) : (
           <div className="page">
+            <PageBar />
+
             <Routes>
               {R("/", <P.Home me={me} />)}
               {R("/profile", <P.Profile me={me} setMe={setMe} />)}
@@ -128,8 +155,12 @@ function Shell({
               {R("/questions/:id", <P.Question />)}
               {R("/notes", <P.Notes />)}
               {R("/notes/:name", <P.Collection />)}
-              {R("/books", <P.Items kind="book" />)}
-              {R("/research", <P.Items kind="paper" />)}
+
+              {/* New Books and Research features */}
+              {R("/books", <Books me={me} />)}
+              {R("/research", <Research me={me} />)}
+
+              {/* Existing main branch features */}
               {R("/messages", <P.Messages />)}
               {R("/chat/:uid", <P.Chat me={me} />)}
               {R("/assistant", <P.Assistant />)}
@@ -157,6 +188,8 @@ function Shell({
           ))}
         </nav>
       )}
+
+      <FileViewerHost />
     </div>
   );
 }
@@ -170,6 +203,7 @@ export default function App() {
   const [profileLoading, setProfileLoading] = useState(!!localStorage.token);
   const [profileError, setProfileError] = useState("");
 
+  // Restore Google/OAuth session when no saved token exists.
   useEffect(() => {
     if (authReady) return;
 
@@ -179,7 +213,9 @@ export default function App() {
       try {
         if (!isSupabaseConfigured) return;
 
-        const { data, error } = await getSupabaseClient().auth.getSession();
+        const { data, error } =
+          await getSupabaseClient().auth.getSession();
+
         if (error) throw error;
         if (!data.session) return;
 
@@ -199,7 +235,9 @@ export default function App() {
         if (isSupabaseConfigured) {
           try {
             const { error: signOutError } =
-              await getSupabaseClient().auth.signOut({ scope: "local" });
+              await getSupabaseClient().auth.signOut({
+                scope: "local",
+              });
 
             if (signOutError) {
               console.error(
@@ -217,7 +255,7 @@ export default function App() {
 
         if (active) {
           setAuthError(
-            error.message || "Could not complete Google sign-in."
+            error?.message || "Could not complete Google sign-in."
           );
         }
       } finally {
@@ -232,6 +270,7 @@ export default function App() {
     };
   }, []);
 
+  // Load profile after sign-in.
   useEffect(() => {
     if (!authed) return;
 
@@ -240,15 +279,16 @@ export default function App() {
     setProfileError("");
 
     api("/me")
-      .then((profile) => {
+      .then((profile: any) => {
         if (!active) return;
+
         setMe(profile);
         syncUserTheme(profile.theme);
       })
-      .catch((error) => {
+      .catch((error: any) => {
         if (active) {
           setProfileError(
-            error.message || "Could not load your profile."
+            error?.message || "Could not load your profile."
           );
         }
       })
@@ -261,13 +301,16 @@ export default function App() {
     };
   }, [authed]);
 
+  // Poll unread notifications.
   useEffect(() => {
     if (!authed) return;
 
     const poll = () =>
       api("/notifications")
         .then((n: any[]) =>
-          setUnread(n.filter((x: any) => !x.read).length)
+          setUnread(
+            n.filter((x: any) => !x.read).length
+          )
         )
         .catch(() => {});
 
@@ -287,7 +330,7 @@ export default function App() {
       syncUserTheme(profile.theme);
     } catch (error: any) {
       setProfileError(
-        error.message || "Could not load your profile."
+        error?.message || "Could not load your profile."
       );
     } finally {
       setProfileLoading(false);
@@ -326,15 +369,25 @@ export default function App() {
               <p className="err">
                 Your profile could not be loaded: {profileError}
               </p>
-              <button className="pill" onClick={retryProfile}>
+
+              <button
+                className="pill"
+                onClick={retryProfile}
+              >
                 Try again
               </button>
-              <button className="pill alt" onClick={logout}>
+
+              <button
+                className="pill alt"
+                onClick={logout}
+              >
                 Sign out
               </button>
             </>
           ) : (
-            <p className="c">Loading your StudyPath profile…</p>
+            <p className="c">
+              Loading your StudyPath profile…
+            </p>
           )}
         </div>
       </div>

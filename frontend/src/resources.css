@@ -1,0 +1,80 @@
+/* Books, research papers, ranking and tiers (Resources.tsx) */
+.tier{display:inline-block;padding:2px 10px;border-radius:999px;font-size:11.5px;font-weight:800;color:#fff;letter-spacing:.3px;background:var(--pill)}
+.tier.bronze{background:#b9773e}
+.tier.silver{background:#7f8c96}
+.tier.golden{background:#d49a12}
+
+.rs-note{border-left:5px solid var(--pill);font-weight:600}
+.rs-file{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px;margin-top:6px;font-size:12px;font-weight:600}
+.rs-file .ok{color:#2e9d5b}
+.rs-file label{cursor:pointer}
+.rs-who{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px}
+.rs-list{display:flex;flex-direction:column;gap:2px}
+
+.rk-me{display:flex;flex-wrap:wrap;gap:22px;align-items:center;justify-content:space-between}
+.rk-pts{font-size:44px;font-weight:800;line-height:1}
+.rk-pts small{font-size:14px;font-weight:700;margin-left:4px}
+.rk-rank{font-size:22px;font-weight:800}
+.bar{height:14px;border-radius:999px;background:var(--line);overflow:hidden;margin:12px 0 6px}
+.bar i{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,var(--tile),var(--pill));transition:width .5s var(--ease,ease)}
+
+.ladder{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px;margin:12px 0}
+.ladder .step{text-align:center;padding:16px 10px;border-radius:18px;background:var(--soft);border:1px solid var(--line)}
+.ladder .step.on{outline:3px solid var(--pill);outline-offset:2px;box-shadow:var(--sh)}
+.ladder .step b{display:block;margin-top:8px}
+.ladder .step small{opacity:.8}
+
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:14px;margin:12px 0}
+.stats .card{text-align:center;margin:0}
+.stats .card b{display:block;font-size:26px}
+
+.lb{display:flex;align-items:center;gap:12px;padding:11px 16px;margin:8px 0;border-radius:16px;background:var(--soft);border:1px solid var(--line)}
+.lb.me{background:var(--pill);color:#fff;border-color:transparent}
+.lb .pos{width:44px;font-weight:800;font-size:18px;text-align:center}
+.lb .nm{flex:1;font-weight:700;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.lb .pt{font-weight:800}
+.lb-gap{text-align:center;opacity:.6;margin:2px 0;letter-spacing:4px}
+
+.hist{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 4px;border-bottom:1px solid var(--line);font-size:14px}
+.hist:last-child{border-bottom:0}
+.hist .good{color:#2e9d5b;font-weight:800}
+.hist .badd{color:#d23b3b;font-weight:800}
+/* ---- Search bar fix: the global :focus-visible outline drew a rectangle inside the rounded bar.
+   Now the whole bar gets the focus ring (this applies to every .search bar once this file is loaded). ---- */
+.search:focus-within{border-color:var(--pill);box-shadow:0 0 0 4px rgba(59,138,165,.18)}
+.search input:focus,.search input:focus-visible{outline:0;box-shadow:none;border:0}
+
+/* ---- Messages, attention strip, consent, milestones, trend ---- */
+.okmsg{color:#2e9d5b;font-weight:700;margin:8px 0}
+.rs-status{display:flex;flex-wrap:wrap;gap:10px;align-items:center;border-left:5px solid var(--pill)}
+.rs-chip{font-size:12.5px;font-weight:700;padding:4px 12px;border-radius:999px;background:var(--soft);border:1px solid var(--line)}
+.rs-status .pill{margin:0}
+.consent{display:flex;gap:8px;align-items:flex-start;font-size:12.5px;line-height:1.45;margin:8px 0;cursor:pointer}
+.consent input{flex:none;margin:3px 0 0}
+.rs-tip{font-size:13px;opacity:.85}
+.lib-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+.miles{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;margin:12px 0}
+.mile{position:relative;display:flex;gap:12px;align-items:center;padding:12px 14px;border-radius:16px;background:var(--soft);border:1px solid var(--line);opacity:.75}
+.mile b{display:block;font-size:14px}
+.mile small{display:block;opacity:.85}
+.mile-mark{width:28px;height:28px;flex:none;border-radius:50%;display:grid;place-items:center;font-weight:800;border:2px solid var(--line)}
+.mile.done{opacity:1;border-color:#2e9d5b}
+.mile.done .mile-mark{background:#2e9d5b;border-color:#2e9d5b;color:#fff}
+
+.trend{width:100%;height:auto;display:block;margin-bottom:6px}
+.trend polyline{fill:none;stroke:var(--pill);stroke-width:3;stroke-linejoin:round;stroke-linecap:round}
+.trend circle{fill:var(--pill)}
+/* Reliability badge beside a sharer (Books / Research search results). Named .rel-badge because styles.css already uses .rel for something else. */
+.rel-badge { margin-left: 6px; padding: 1px 8px; border-radius: 999px; font-weight: 600; border: 1px solid currentColor; }
+.rel-badge.high { color: #0b6b3a; } .rel-badge.mid { color: #8a5a00; } .rel-badge.low { color: #a12a2a; } .rel-badge.new { color: #55606b; font-weight: 500; }
+
+/* Dropdowns (sort, reading status) get the same fully rounded pill look as the search bar and buttons */
+.bk-toolbar select, .toolbar select, .bk-body select, .rp-side select, .mbox select {
+  appearance: none; -webkit-appearance: none;
+  border: 1.5px solid var(--line); border-radius: 999px; background-color: var(--soft);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%233b8aa5' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 16px center;
+  padding-left: 18px; padding-right: 40px; font-weight: 600; cursor: pointer;
+}
+.bk-toolbar select:focus, .toolbar select:focus, .bk-body select:focus, .rp-side select:focus, .mbox select:focus { border-color: var(--pill); }
