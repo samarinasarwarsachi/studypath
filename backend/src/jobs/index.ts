@@ -1,4 +1,5 @@
 import { query, rows } from '../db.js';
+import { reconcileStaleReservations } from '../services/ai-budget.js';
 import { storageService } from '../services/storage.js';
 
 /**
@@ -38,8 +39,15 @@ const every = (ms, name, fn) => {
   const t = setInterval(run, ms); t.unref(); timers.push(t);
   setTimeout(run, 15_000).unref();
 };
+export async function pruneAiTables() {
+  const a = await query(`DELETE FROM rate_limit_hits WHERE window_start < now() - interval '2 days'`);
+  const b = await query(`DELETE FROM ai_requests WHERE state <> 'reserved' AND created_at < now() - interval '35 days'`);
+  return (a.rowCount ?? 0) + (b.rowCount ?? 0);
+}
 export function startJobs() {
   every(10 * 60 * 1000, 'todo-reminders', todoReminders);
   every(6 * 60 * 60 * 1000, 'file-cleanup', () => cleanupOrphanFiles());
+  every(5 * 60 * 1000, 'ai-reconcile', () => reconcileStaleReservations());
+  every(24 * 60 * 60 * 1000, 'ai-prune', pruneAiTables);
 }
 export function stopJobs() { timers.forEach(clearInterval); timers.length = 0; }

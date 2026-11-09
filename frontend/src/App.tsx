@@ -15,7 +15,8 @@ import NoteEditor from "./NoteEditor.tsx";
 import { applyTheme, getSavedThemeId } from "./themes";
 import { Books } from "./Books.tsx";
 import { Research } from "./Research.tsx";
-import { FileViewerHost, PageBar } from "./shared";
+import { FileViewerHost } from "./shared";
+import Assistant from "./Assistant";
 
 function syncUserTheme(profileTheme?: string) {
   let hasSavedTheme = false;
@@ -55,7 +56,7 @@ function Shell({
 
   const links =
     me?.role === "admin"
-      ? [...PRIMARY_LINKS, ["/admin", "🛡️", "Admin"]]
+      ? [...PRIMARY_LINKS, ["/admin", "🛡️", "Admin"] as [string, string, string]]
       : PRIMARY_LINKS;
 
   const R = (path: string, el: React.ReactNode) => (
@@ -63,7 +64,9 @@ function Shell({
   );
 
   return (
-    <div className="app">
+    <div
+      className={`app${location.pathname === "/assistant" ? " assistant-active" : ""}`}
+    >
       {!isEditor && (
         <header className="topbar">
           <Link to="/profile" className="topbar__user" title="View Profile">
@@ -144,8 +147,6 @@ function Shell({
           </Routes>
         ) : (
           <div className="page">
-            <PageBar />
-
             <Routes>
               {R("/", <P.Home me={me} />)}
               {R("/profile", <P.Profile me={me} setMe={setMe} />)}
@@ -156,14 +157,17 @@ function Shell({
               {R("/notes", <P.Notes />)}
               {R("/notes/:name", <P.Collection />)}
 
-              {/* New Books and Research features */}
+              {/* Books and Research features from the current branch */}
               {R("/books", <Books me={me} />)}
               {R("/research", <Research me={me} />)}
 
-              {/* Existing main branch features */}
+              {/* Existing messaging features */}
               {R("/messages", <P.Messages />)}
               {R("/chat/:uid", <P.Chat me={me} />)}
-              {R("/assistant", <P.Assistant />)}
+
+              {/* New AI Assistant from learning branch */}
+              {R("/assistant", <Assistant me={me} />)}
+
               {R("/settings", <P.Settings setMe={setMe} />)}
               {R("/admin", <P.Admin />)}
               {R("*", <Navigate to="/" />)}
@@ -223,6 +227,7 @@ export default function App() {
         localStorage.refresh = data.session.refresh_token;
 
         const profile = await api("/me");
+
         if (!active) return;
 
         setMe(profile);

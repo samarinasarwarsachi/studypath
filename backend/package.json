@@ -1,3 +1,4 @@
+
 {
   "name": "studypath-api",
   "version": "2.0.0",
@@ -12,9 +13,13 @@
     "dev": "tsx watch src/server.ts",
     "db:check": "tsx scripts/db-check.ts",
     "db:migrate": "tsx scripts/db-migrate.ts",
+    "chat:migrate-encryption": "tsx scripts/migrate-ai-chat-encryption.ts",
+    "ai:check": "tsx scripts/ai-check.ts",
+    "ai:eval": "tsx eval/run.ts",
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test --test-concurrency=1 tests/unit.test.ts tests/crypto.test.ts tests/integration.test.ts tests/folders.test.ts tests/sharing.test.ts"
+    "test": "tsx --test --test-concurrency=1 tests/unit.test.ts tests/crypto.test.ts tests/folders.test.ts tests/sharing.test.ts tests/ai.test.ts tests/ai.integration.test.ts tests/integration.test.ts",
+    "test:ai": "tsx --test --test-concurrency=1 tests/ai.test.ts tests/ai.integration.test.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.45.0",
