@@ -103,7 +103,7 @@ function PaperModal({ p, br, onClose, onChanged }: { p: Paper; br: Browser; onCl
       <label className="lbl">File for sharing</label>
       <div className="rp-chips">
         {hasFile ? <><span className="badge ready">📎 File saved. You can send it in one tap.</span><button className="pill sm" onClick={read}>📖 Open &amp; read</button><button className="x" onClick={detach}>✕ remove file</button></>
-          : <label className="pill alt sm">📎 Attach file<input type="file" hidden onChange={e => { attach(e.target.files?.[0]); e.target.value = ''; }} /></label>}
+          : <label className="resource-file-picker">Choose file<input type="file" hidden onChange={e => { attach(e.target.files?.[0]); e.target.value = ''; }} /></label>}
       </div>
 
       <Err e={msg} />
@@ -165,7 +165,11 @@ function AddPaper({ fields, br, onClose, onDone }: { fields: string[]; br: Brows
       <input placeholder="Field (AI/ML, Cyber Security…)" list="rh-fields" value={f.field} onChange={set('field')} />
       <datalist id="rh-fields">{fields.map(x => <option key={x} value={x} />)}</datalist>
       <input placeholder="Tags (comma separated)" value={f.tags} onChange={set('tags')} />
-      <label className="rp-chips" style={{ margin: '8px 0' }}>📎 Attach the paper file (optional): <input type="file" onChange={e => { setFile(e.target.files?.[0] ?? null); setAgreed(false); }} /></label>
+      <div className="resource-file-row">
+        <span>📎 Attach the paper file (optional):</span>
+        <label className="resource-file-picker">Choose file<input type="file" onChange={e => { setFile(e.target.files?.[0] ?? null); setAgreed(false); }} /></label>
+        <span className="resource-file-name">{file?.name || 'No file chosen'}</span>
+      </div>
       {file && <ShareConsent checked={agreed} onChange={setAgreed} />}
       <Err e={err} />
       <button className="pill" style={{ width: '100%' }} disabled={busy} onClick={create}>{busy ? 'Adding…' : 'Add paper'}</button>

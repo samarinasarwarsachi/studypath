@@ -53,6 +53,12 @@
 .consent input{flex:none;margin:3px 0 0}
 .rs-tip{font-size:13px;opacity:.85}
 .lib-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.resource-file-row{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:8px 0}
+.resource-file-picker{position:relative;display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:0 24px;border:1px solid #8bc4d5;border-radius:999px;background:linear-gradient(180deg,#e6f5f9,#c8e8f0);box-shadow:0 3px 9px rgba(37,115,139,.18),inset 0 1px 2px rgba(255,255,255,.9);color:#287f98;font:inherit;font-weight:700;cursor:pointer;transition:box-shadow .15s,transform .15s}
+.resource-file-picker:hover{box-shadow:0 4px 12px rgba(37,115,139,.25),inset 0 1px 2px rgba(255,255,255,.9);transform:translateY(-1px)}
+.resource-file-picker:focus-within{outline:3px solid rgba(59,138,165,.25);outline-offset:2px}
+.resource-file-picker input{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap}
+.resource-file-name{font-size:13px;opacity:.8;overflow-wrap:anywhere}
 
 .miles{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;margin:12px 0}
 .mile{position:relative;display:flex;gap:12px;align-items:center;padding:12px 14px;border-radius:16px;background:var(--soft);border:1px solid var(--line);opacity:.75}

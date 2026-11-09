@@ -7,9 +7,9 @@ type Rect = { x: number; y: number; w: number; h: number };
 type Mark =
   | { id: string; kind: 'highlight'; page: number; color: string; rects: Rect[] }
   | { id: string; kind: 'pen'; page: number; color: string; points: Point[] }
-  | { id: string; kind: 'text' | 'comment'; page: number; color: string; x: number; y: number; text: string };
-type Mode = 'select' | 'highlight' | 'pen' | 'text' | 'comment' | 'eraser';
-type ColorTarget = 'highlight' | 'pen' | 'text' | 'comment';
+  | { id: string; kind: 'text'; page: number; color: string; x: number; y: number; text: string };
+type Mode = 'select' | 'highlight' | 'pen' | 'text' | 'eraser';
+type ColorTarget = 'highlight' | 'pen' | 'text';
 type PdfDocument = Awaited<ReturnType<typeof pdfjs.getDocument>['promise']>;
 type TextItem = { value: string; x: number; y: number; width: number; height: number };
 
@@ -18,13 +18,11 @@ const COLOR_TARGETS: { id: ColorTarget; name: string; short: string }[] = [
   { id: 'highlight', name: 'Highlight', short: 'H' },
   { id: 'pen', name: 'Pen', short: 'P' },
   { id: 'text', name: 'Text', short: 'T' },
-  { id: 'comment', name: 'Comment', short: 'C' },
 ];
 const INITIAL_COLORS: Record<ColorTarget, string> = {
   highlight: COLORS[0],
   pen: COLORS[0],
   text: COLORS[0],
-  comment: COLORS[0],
 };
 const markId = () => crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
 const clamp = (v: number) => Math.max(0, Math.min(100, v));
@@ -68,7 +66,7 @@ function PdfPage({ doc, pageNumber, marks, query, mode, color, zoom, onAdd, onEr
   const [text, setText] = useState<TextItem[]>([]);
   const [viewportSize, setViewportSize] = useState({ width: 0, height: 0, scale: 1 });
   const [availableWidth, setAvailableWidth] = useState(0);
-  const [draft, setDraft] = useState<{ x: number; y: number; kind: 'text' | 'comment' } | null>(null);
+  const [draft, setDraft] = useState<{ x: number; y: number; kind: 'text' } | null>(null);
   const [selection, setSelection] = useState<{ text: string; left: number; top: number } | null>(null);
   const [copyError, setCopyError] = useState(false);
 
@@ -234,7 +232,7 @@ function PdfPage({ doc, pageNumber, marks, query, mode, color, zoom, onAdd, onEr
     }
   };
   const placeDraft = (event: React.MouseEvent<HTMLDivElement>) => {
-    if (mode !== 'text' && mode !== 'comment') return;
+    if (mode !== 'text') return;
     const position = point(event);
     if (!position) return;
     draftFinished.current = false;
@@ -276,15 +274,13 @@ function PdfPage({ doc, pageNumber, marks, query, mode, color, zoom, onAdd, onEr
       onPointerUp={up}
       onPointerCancel={up}
     />
-    {marks.filter((mark): mark is Extract<Mark, { kind: 'text' | 'comment' }> => mark.kind === 'text' || mark.kind === 'comment')
-      .map(mark => <div key={mark.id} className={'pdf-note pdf-note--' + mark.kind} style={{ left: `${mark.x}%`, top: `${mark.y}%`, color: mark.color }} title={mark.kind === 'comment' ? mark.text : undefined} aria-label={mark.kind === 'comment' ? `Comment: ${mark.text}` : mark.text}>
-        {mark.kind === 'comment' ? '💬' : mark.text}
-      </div>)}
+    {marks.filter((mark): mark is Extract<Mark, { kind: 'text' }> => mark.kind === 'text')
+      .map(mark => <div key={mark.id} className="pdf-note pdf-note--text" style={{ left: `${mark.x}%`, top: `${mark.y}%`, color: mark.color }} aria-label={mark.text}>{mark.text}</div>)}
     {draft && <textarea
       className="pdf-draft"
       autoFocus
       style={{ left: `${draft.x}%`, top: `${draft.y}%` }}
-      placeholder={draft.kind === 'comment' ? 'Write a comment…' : 'Write text…'}
+      placeholder="Write text…"
       onBlur={event => finishDraft(event.target.value)}
       onKeyDown={event => {
         if (event.key === 'Escape') {
@@ -383,7 +379,6 @@ export function PdfReader({ src, fileName }: { src: string; fileName: string }) 
     ['highlight', '▰', 'Highlight text'],
     ['pen', '✎', 'Draw with pen'],
     ['text', 'T', 'Add text box'],
-    ['comment', '💬', 'Add comment'],
     ['eraser', '⌫', 'Erase annotation'],
   ];
 
@@ -412,7 +407,7 @@ export function PdfReader({ src, fileName }: { src: string; fileName: string }) 
       <button className={mode === 'select' ? 'on' : ''} aria-pressed={mode === 'select'} title="Select text" onClick={() => setMode('select')}>↖<span>Select text</span></button>
       {tools.map(([id, icon, label]) => <button key={id} className={mode === id ? 'on' : ''} aria-pressed={mode === id} title={label} onClick={() => {
         setMode(id);
-        if (id === 'highlight' || id === 'pen' || id === 'text' || id === 'comment') setColorTarget(id);
+        if (id === 'highlight' || id === 'pen' || id === 'text') setColorTarget(id);
       }}>{icon}<span>{label}</span></button>)}
       <span className="pdf-color-controls" role="group" aria-label="Annotation colors">
         <span className="pdf-color-targets">
@@ -471,7 +466,7 @@ export function PdfReader({ src, fileName }: { src: string; fileName: string }) 
         marks={pageMarks(index + 1)}
         query={query}
         mode={mode}
-        color={colors[mode === 'highlight' || mode === 'pen' || mode === 'text' || mode === 'comment' ? mode : colorTarget]}
+        color={colors[mode === 'highlight' || mode === 'pen' || mode === 'text' ? mode : colorTarget]}
         zoom={zoom}
         onAdd={add}
         onErase={erase}

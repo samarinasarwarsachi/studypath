@@ -91,7 +91,7 @@ function BookModal({ b, br, onClose, onChanged }: { b: Book; br: Browser; onClos
       <div className="bk-fileline">
         {hasFile
           ? <><span className="bk-badge ready">📎 File saved. You can send it in one tap.</span><button className="pill sm" onClick={read}>📖 Open &amp; read</button><button className="x" onClick={detach}>✕ remove file</button></>
-          : <label className="pill alt sm">📎 Attach file<input type="file" hidden onChange={e => { attach(e.target.files?.[0]); e.target.value = ''; }} /></label>}
+          : <label className="resource-file-picker">Choose file<input type="file" hidden onChange={e => { attach(e.target.files?.[0]); e.target.value = ''; }} /></label>}
       </div>
 
       <Err e={msg} />
@@ -103,7 +103,7 @@ function BookModal({ b, br, onClose, onChanged }: { b: Book; br: Browser; onClos
 
 /* ---------- Add a book ---------- */
 function AddBook({ br, onClose, onDone }: { br: Browser; onClose: () => void; onDone: (note?: string) => void }) {
-  const [f, setF] = useState({ title: '', author: '', tags: '' });
+  const [f, setF] = useState({ title: '', tags: '' });
   const [file, setFile] = useState<File | null>(null), [agreed, setAgreed] = useState(false), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value });
 
@@ -114,7 +114,7 @@ function AddBook({ br, onClose, onDone }: { br: Browser; onClose: () => void; on
     if (file && !agreed) return setErr('Please confirm that you have the right to share the file');
     setBusy(true);
     try {
-      const made = await api('/items', { method: 'POST', body: { kind: 'book', title, author: f.author, tags: tagList(f.tags), folder_id: br.curId } });
+      const made = await api('/items', { method: 'POST', body: { kind: 'book', title, tags: tagList(f.tags), folder_id: br.curId } });
       let note: string | undefined;
       if (file) {
         const form = new FormData(); form.append('file', file);
@@ -130,9 +130,12 @@ function AddBook({ br, onClose, onDone }: { br: Browser; onClose: () => void; on
       <h3>Add a book</h3>
       <small className="c fd-hint">Saving into: {['📚 ' + br.rootLabel, ...br.trail.map(x => x.name)].join(' › ')}</small>
       <input placeholder="Title *" aria-label="Book title" value={f.title} onChange={set('title')} />
-      <input placeholder="Author" aria-label="Author" value={f.author} onChange={set('author')} />
       <input placeholder="Tags (comma separated)" aria-label="Tags" value={f.tags} onChange={set('tags')} />
-      <label className="bk-fileline" style={{ margin: '8px 0' }}>📎 Attach the book file (optional): <input type="file" onChange={e => { setFile(e.target.files?.[0] ?? null); setAgreed(false); }} /></label>
+      <div className="resource-file-row">
+        <span>📎 Attach the book file (optional):</span>
+        <label className="resource-file-picker">Choose file<input type="file" onChange={e => { setFile(e.target.files?.[0] ?? null); setAgreed(false); }} /></label>
+        <span className="resource-file-name">{file?.name || 'No file chosen'}</span>
+      </div>
       {file && <ShareConsent checked={agreed} onChange={setAgreed} />}
       <Err e={err} />
       <button className="pill" style={{ width: '100%' }} disabled={busy} onClick={create}>{busy ? 'Adding…' : 'Add book'}</button>
