@@ -58,19 +58,19 @@ async function call(method: string, path: string, { token, body, form }: { token
 
 async function signUp(name: string, { admin = false }: { admin?: boolean } = {}) {
   const email = `${name}@test.dev`;
-  let r = await call('POST', '/auth/register', { body: { username: name, email, password: 'passw0rdX' } });
+  let r = await call('POST', '/auth/register', { body: { username: name, email, password: 'passw0rdX!' } });
   assert.equal(r.status, 201, JSON.stringify(r.data));
   const beforeVerify = await pool.query('select is_verified from users where email=$1', [email]);
   assert.equal(beforeVerify.rows[0].is_verified, false);
   assert.ok(fakes.otpRequests.some(otp => otp.email === email && otp.type === 'signup' && /^\d{6}$/.test(otp.code)));
-  r = await call('POST', '/auth/login', { body: { email, password: 'passw0rdX' } });
+  r = await call('POST', '/auth/login', { body: { email, password: 'passw0rdX!' } });
   assert.equal(r.status, 403, 'login before verification must be refused');
   assert.equal(r.data.error, 'Please verify your e-mail first');
   r = await call('POST', '/auth/verify', { body: { email, code: '123456' } });
   assert.equal(r.status, 200);
   const afterVerify = await pool.query('select is_verified from users where email=$1', [email]);
   assert.equal(afterVerify.rows[0].is_verified, true);
-  r = await call('POST', '/auth/login', { body: { email, password: 'passw0rdX' } });
+  r = await call('POST', '/auth/login', { body: { email, password: 'passw0rdX!' } });
   assert.equal(r.status, 200);
   if (admin) await pool.query(`update users set role='admin' where email=$1`, [email]);
   const me = (await call('GET', '/me', { token: r.data.token })).data;
@@ -144,6 +144,7 @@ test('AI regression: new and existing conversations, persistence, ownership, fai
   assert.equal(first.status, 200); assert.match(first.data.answer, /Bayes/); assert.equal(first.data.teaching_mode, 'learn');
   const id = first.data.conversation_id;
   assert.match(systemOf(lastChat()), /Mode: LEARN/);
+  assert.doesNotMatch(systemOf(lastChat()), /TITLE:/);
   assert.ok(!lastChat().messages.some((m: any) => m.content === 'ignored client history'), 'client-supplied history is still ignored');
   const stored = await pool.query('select encrypted_content, nonce, authentication_tag, encryption_version from ai_messages where conversation_id=$1 order by id', [id]);
   assert.equal(stored.rowCount, 2);

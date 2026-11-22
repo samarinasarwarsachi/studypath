@@ -50,6 +50,7 @@ export const config = Object.freeze({
     summaryMaxOutputTokens: num(env.AI_SUMMARY_MAX_OUTPUT_TOKENS, 500),
     maxQuestionChars: num(env.AI_MAX_QUESTION_CHARS, 4000),
     streamTimeoutMs: num(env.AI_STREAM_TIMEOUT_MS, 90000),
+    perfLogging: bool(env.AI_PERF_LOG, false),
     resetTimezone: env.AI_RESET_TIMEZONE || 'America/Los_Angeles',
     globalDailyCapUsd: num(env.AI_GLOBAL_DAILY_CAP_USD, 5),
     globalDailyRequestLimit: num(env.AI_GLOBAL_DAILY_REQUEST_LIMIT, 0),

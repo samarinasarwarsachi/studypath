@@ -6,17 +6,27 @@ import { HttpError } from '../../src/middleware/errors.js';
 export function makeFakes(pool) {
   const passwords = new Map(), tokens = new Map(), pendingEmail = new Map();
   const signupOtps = new Map(), recoveryOtps = new Map();
+  const otpGenerationCounts = new Map();
   const otpRequests = [], otpVerifications = [];
   const q = (t, p) => pool.query(t, p);
   const issue = userId => { const t = `tok_${crypto.randomUUID()}`; tokens.set(t, userId); return t; };
   const recordOtp = (map, email, type) => {
-    const otp = { code: type === 'signup' ? '123456' : '654321', expiresAt: Date.now() + 10 * 60 * 1000 };
+    const key = `${type}:${email}`;
+    const generation = otpGenerationCounts.get(key) || 0;
+    otpGenerationCounts.set(key, generation + 1);
+    const initialCode = type === 'signup' ? 123456 : 654321;
+    const otp = {
+      code: String((initialCode + generation) % 1_000_000).padStart(6, '0'),
+      expiresAt: Date.now() + 10 * 60 * 1000,
+    };
     map.set(email, otp);
     otpRequests.push({ email, type, code: otp.code });
   };
   const validOtp = (map, email, code) => {
     const otp = map.get(email);
-    return otp?.code === code && otp.expiresAt > Date.now();
+    if (otp?.code !== code || otp.expiresAt <= Date.now()) return false;
+    map.delete(email);
+    return true;
   };
 
   const auth = {

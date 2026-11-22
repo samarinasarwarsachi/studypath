@@ -1,5 +1,5 @@
 
-import React, { useEffect, useState } from "react";
+import React, { lazy, Suspense, useEffect, useState } from "react";
 import {
   Routes,
   Route,
@@ -7,16 +7,73 @@ import {
   Navigate,
   Link,
   useLocation,
+  useNavigate,
 } from "react-router-dom";
-import { api, logout } from "./api";
+import { api, logout, SESSION_CLEARED_EVENT } from "./api";
 import { getSupabaseClient, isSupabaseConfigured } from "./authClient";
-import * as P from "./Pages.tsx";
-import NoteEditor from "./NoteEditor.tsx";
 import { applyTheme, getSavedThemeId } from "./themes";
-import { Books } from "./Books.tsx";
-import { Research } from "./Research.tsx";
 import { FileViewerHost } from "./shared";
-import Assistant from "./Assistant";
+
+const P = {
+  Auth: lazy(() => import("./Pages.tsx").then(({ Auth }) => ({ default: Auth }))),
+  Home: lazy(() => import("./Pages.tsx").then(({ Home }) => ({ default: Home }))),
+  Profile: lazy(() => import("./Pages.tsx").then(({ Profile }) => ({ default: Profile }))),
+  Notifications: lazy(() => import("./Pages.tsx").then(({ Notifications }) => ({ default: Notifications }))),
+  Courses: lazy(() => import("./Pages.tsx").then(({ Courses }) => ({ default: Courses }))),
+  Course: lazy(() => import("./Pages.tsx").then(({ Course }) => ({ default: Course }))),
+  Question: lazy(() => import("./Pages.tsx").then(({ Question }) => ({ default: Question }))),
+  Notes: lazy(() => import("./Pages.tsx").then(({ Notes }) => ({ default: Notes }))),
+  Collection: lazy(() => import("./Pages.tsx").then(({ Collection }) => ({ default: Collection }))),
+  Messages: lazy(() => import("./Pages.tsx").then(({ Messages }) => ({ default: Messages }))),
+  Chat: lazy(() => import("./Pages.tsx").then(({ Chat }) => ({ default: Chat }))),
+  Settings: lazy(() => import("./Pages.tsx").then(({ Settings }) => ({ default: Settings }))),
+  Admin: lazy(() => import("./Pages.tsx").then(({ Admin }) => ({ default: Admin }))),
+};
+const NoteEditor = lazy(() => import("./NoteEditor.tsx"));
+const Books = lazy(() => import("./Books.tsx").then(({ Books }) => ({ default: Books })));
+const Research = lazy(() => import("./Research.tsx").then(({ Research }) => ({ default: Research })));
+const Assistant = lazy(() => import("./Assistant.tsx"));
+const preloadedModules = new Set<string>();
+
+function preloadRoute(path: string) {
+  let moduleName = "pages";
+  let loadModule: () => Promise<unknown> = () => import("./Pages.tsx");
+
+  if (path.startsWith("/notes/edit/")) {
+    moduleName = "note-editor";
+    loadModule = () => import("./NoteEditor.tsx");
+  } else if (path === "/books") {
+    moduleName = "books";
+    loadModule = () => import("./Books.tsx");
+  } else if (path === "/research") {
+    moduleName = "research";
+    loadModule = () => import("./Research.tsx");
+  } else if (path === "/assistant") {
+    moduleName = "assistant";
+    loadModule = () => import("./Assistant.tsx");
+  }
+
+  if (preloadedModules.has(moduleName)) return;
+  preloadedModules.add(moduleName);
+  void loadModule().catch(error => {
+    preloadedModules.delete(moduleName);
+    console.error(`Failed to preload ${moduleName} route`, error);
+  });
+}
+
+function preloadRouteFromEvent(event: React.SyntheticEvent<HTMLDivElement>) {
+  if (!(event.target instanceof Element)) return;
+  const link = event.target.closest("a[href]");
+  if (!(link instanceof HTMLAnchorElement) || link.origin !== window.location.origin) return;
+  preloadRoute(new URL(link.href).pathname);
+}
+
+const PageLoading = () => (
+  <div className="page-loading" role="status">
+    <span className="page-loading__spinner" aria-hidden="true" />
+    Loading page…
+  </div>
+);
 
 function syncUserTheme(profileTheme?: string) {
   let hasSavedTheme = false;
@@ -66,11 +123,19 @@ function Shell({
   return (
     <div
       className={`app${location.pathname === "/assistant" ? " assistant-active" : ""}`}
+      onPointerOver={preloadRouteFromEvent}
+      onFocusCapture={preloadRouteFromEvent}
     >
       {!isEditor && (
         <header className="topbar">
           <Link to="/profile" className="topbar__user" title="View Profile">
-            <div className="topbar__avatar">👤</div>
+            <div className="topbar__avatar">
+              {me?.avatar_url ? (
+                <img src={me.avatar_url} alt="" />
+              ) : (
+                "👤"
+              )}
+            </div>
             <span className="topbar__name">{me?.username || "Kitty"}</span>
           </Link>
 
@@ -141,37 +206,41 @@ function Shell({
 
       <main className={isEditor ? undefined : "main"}>
         {isEditor ? (
-          <Routes>
-            {R("/notes/edit/:id", <NoteEditor />)}
-            {R("*", <Navigate to="/notes" />)}
-          </Routes>
+          <Suspense fallback={<PageLoading />}>
+            <Routes>
+              {R("/notes/edit/:id", <NoteEditor />)}
+              {R("*", <Navigate to="/notes" />)}
+            </Routes>
+          </Suspense>
         ) : (
           <div className="page">
-            <Routes>
-              {R("/", <P.Home me={me} />)}
-              {R("/profile", <P.Profile me={me} setMe={setMe} />)}
-              {R("/notifications", <P.Notifications />)}
-              {R("/courses", <P.Courses />)}
-              {R("/courses/:id", <P.Course />)}
-              {R("/questions/:id", <P.Question />)}
-              {R("/notes", <P.Notes />)}
-              {R("/notes/:name", <P.Collection />)}
+            <Suspense fallback={<PageLoading />}>
+              <Routes>
+                {R("/", <P.Home me={me} />)}
+                {R("/profile", <P.Profile me={me} setMe={setMe} />)}
+                {R("/notifications", <P.Notifications />)}
+                {R("/courses", <P.Courses />)}
+                {R("/courses/:id", <P.Course />)}
+                {R("/questions/:id", <P.Question />)}
+                {R("/notes", <P.Notes />)}
+                {R("/notes/:name", <P.Collection />)}
 
-              {/* Books and Research features from the current branch */}
-              {R("/books", <Books me={me} />)}
-              {R("/research", <Research me={me} />)}
+                {/* Books and Research features from the current branch */}
+                {R("/books", <Books me={me} />)}
+                {R("/research", <Research me={me} />)}
 
-              {/* Existing messaging features */}
-              {R("/messages", <P.Messages />)}
-              {R("/chat/:uid", <P.Chat me={me} />)}
+                {/* Existing messaging features */}
+                {R("/messages", <P.Messages />)}
+                {R("/chat/:uid", <P.Chat me={me} />)}
 
-              {/* New AI Assistant from learning branch */}
-              {R("/assistant", <Assistant me={me} />)}
+                {/* New AI Assistant from learning branch */}
+                {R("/assistant", <Assistant me={me} />)}
 
-              {R("/settings", <P.Settings setMe={setMe} />)}
-              {R("/admin", <P.Admin />)}
-              {R("*", <Navigate to="/" />)}
-            </Routes>
+                {R("/settings", <P.Settings setMe={setMe} />)}
+                {R("/admin", <P.Admin />)}
+                {R("*", <Navigate to="/" />)}
+              </Routes>
+            </Suspense>
           </div>
         )}
       </main>
@@ -199,6 +268,7 @@ function Shell({
 }
 
 export default function App() {
+  const navigate = useNavigate();
   const [me, setMe] = useState<any>(null);
   const [authed, setAuthed] = useState(!!localStorage.token);
   const [unread, setUnread] = useState(0);
@@ -206,6 +276,26 @@ export default function App() {
   const [authError, setAuthError] = useState("");
   const [profileLoading, setProfileLoading] = useState(!!localStorage.token);
   const [profileError, setProfileError] = useState("");
+
+  useEffect(() => {
+    if (authed) preloadRoute("/");
+  }, [authed]);
+
+  useEffect(() => {
+    const handleSessionCleared = () => {
+      setAuthed(false);
+      setMe(null);
+      setUnread(0);
+      setAuthError("");
+      setProfileError("");
+      setProfileLoading(false);
+      setAuthReady(true);
+      navigate("/", { replace: true });
+    };
+
+    window.addEventListener(SESSION_CLEARED_EVENT, handleSessionCleared);
+    return () => window.removeEventListener(SESSION_CLEARED_EVENT, handleSessionCleared);
+  }, [navigate]);
 
   // Restore Google/OAuth session when no saved token exists.
   useEffect(() => {
@@ -277,7 +367,7 @@ export default function App() {
 
   // Load profile after sign-in.
   useEffect(() => {
-    if (!authed) return;
+    if (!authed || me) return;
 
     let active = true;
     setProfileLoading(true);
@@ -304,7 +394,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [authed]);
+  }, [authed, me]);
 
   // Poll unread notifications.
   useEffect(() => {
@@ -356,10 +446,9 @@ export default function App() {
     return (
       <div className="authpage">
         <div className="authin">
-          <P.Auth
-            authError={authError}
-            onLogin={() => setAuthed(true)}
-          />
+          <Suspense fallback={<PageLoading />}>
+            <P.Auth authError={authError} onLogin={() => setAuthed(true)} />
+          </Suspense>
         </div>
       </div>
     );

@@ -36,11 +36,11 @@ export function username(v) {
   if (!/^[A-Za-z0-9_.-]+$/.test(s)) bad('Username may contain letters, digits, dot, dash and underscore only');
   return s;
 }
-/** Password policy from the proposal: >= 8 characters, letters + digits. bcrypt-style 72-byte ceiling kept. */
+/** Password policy: >= 8 characters, letters, digits and a special character. bcrypt-style 72-byte ceiling kept. */
 export function password(v) {
   if (typeof v !== 'string') bad('Password is required');
-  if (v.length < 8 || !/[A-Za-z]/.test(v) || !/\d/.test(v) || Buffer.byteLength(v) > 72) {
-    bad('Password must be 8-72 characters and contain letters and digits');
+  if (v.length < 8 || !/[A-Za-z]/.test(v) || !/\d/.test(v) || !/[^A-Za-z0-9\s]/.test(v) || Buffer.byteLength(v) > 72) {
+    bad('Password must be 8-72 characters and contain a letter, a digit, and a special character');
   }
   return v;
 }

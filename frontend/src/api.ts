@@ -19,6 +19,8 @@ const userId = (): string => {
 
 const keyOf = (path: string) => userId() + '|' + path;
 
+export const SESSION_CLEARED_EVENT = 'studypath:session-cleared';
+
 export const peek = (path: string): any => cache.get(keyOf(path));
 export const clearCache = () => cache.clear();
 
@@ -37,7 +39,13 @@ const clearSession = async () => {
   }
 };
 
+const endSession = () => {
+  void clearSession();
+  window.dispatchEvent(new Event(SESSION_CLEARED_EVENT));
+};
+
 let refreshing: Promise<boolean> | null = null;
+const inFlightGets = new Map<string, Promise<unknown>>();
 
 // One refresh at a time, even if several requests get a 401 together.
 const refresh = () => (refreshing ??= (async () => {
@@ -88,6 +96,35 @@ const refresh = () => (refreshing ??= (async () => {
 
 export const api = async <T = any>(
   path: string,
+  options: {
+    method?: string;
+    body?: unknown;
+    form?: BodyInit;
+  } = {},
+  retried = false,
+): Promise<T> => {
+  const { method = 'GET', body, form } = options;
+  const isDeduplicatedGet = method.toUpperCase() === 'GET' && !body && !form && !retried;
+
+  if (isDeduplicatedGet) {
+    const key = `${localStorage.token || ''}|${path}`;
+    const pending = inFlightGets.get(key);
+    if (pending) return pending as Promise<T>;
+
+    const request = requestApi<T>(path, options, retried);
+    inFlightGets.set(key, request);
+    try {
+      return await request;
+    } finally {
+      if (inFlightGets.get(key) === request) inFlightGets.delete(key);
+    }
+  }
+
+  return requestApi<T>(path, options, retried);
+};
+
+const requestApi = async <T>(
+  path: string,
   { method = 'GET', body, form }: {
     method?: string;
     body?: unknown;
@@ -114,8 +151,7 @@ export const api = async <T = any>(
       return api(path, { method, body, form }, true);
     }
 
-    await clearSession();
-    location.reload();
+    void endSession();
   }
 
   if (!res.ok) throw new Error(d.error || 'Request failed');
@@ -123,15 +159,23 @@ export const api = async <T = any>(
   return d;
 };
 
-export const logout = async () => {
-  try {
-    await api('/auth/logout', { method: 'POST' });
-  } catch {
-    // Already expired.
+export const logout = () => {
+  const token = localStorage.token;
+  endSession();
+
+  if (token) {
+    void fetch('/api/auth/logout', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + token },
+    })
+      .then(res => {
+        if (!res.ok && res.status !== 401) {
+          throw new Error(`Logout request failed with status ${res.status}`);
+        }
+      })
+      .catch(error => console.error('[auth] Could not revoke server session', error));
   }
 
-  await clearSession();
-  location.reload();
 };
 
 /** Fill the cache in the background (called once after login) so the first visit to a page is instant too. */
@@ -192,16 +236,21 @@ export async function streamAi(
   onDelta: (text: string) => void,
   signal: AbortSignal,
   retried = false,
+  requestId?: string,
+  onResponse?: (status: number, durationMs: number) => void,
 ): Promise<any> {
+  const requestStartedAt = performance.now();
   const res = await fetch('/api/ai/stream', {
     method: 'POST',
     signal,
     headers: {
       'Content-Type': 'application/json',
       Authorization: 'Bearer ' + (localStorage.token || ''),
+      ...(requestId ? { 'X-Request-ID': requestId } : {}),
     },
     body: JSON.stringify(body),
   });
+  onResponse?.(res.status, performance.now() - requestStartedAt);
 
   if (
     res.status === 401 &&
@@ -209,7 +258,7 @@ export async function streamAi(
     localStorage.refresh &&
     await refresh()
   ) {
-    return streamAi(body, onDelta, signal, true);
+    return streamAi(body, onDelta, signal, true, requestId, onResponse);
   }
 
   if (!res.ok || !res.body) {

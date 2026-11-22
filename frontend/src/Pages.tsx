@@ -1477,7 +1477,7 @@ export function Settings({ setMe }: { setMe: (profile: any) => void }) {
               <input
                 type="password"
                 autoComplete="new-password"
-                placeholder="New password (8+ characters, letters and digits)"
+                placeholder="New password (8+ characters, letter, number, special character)"
                 onChange={e => setF({ ...f, password: e.target.value })}
               />
               <input

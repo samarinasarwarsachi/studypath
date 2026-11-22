@@ -176,7 +176,7 @@ export function Books(_props: { me?: any }) {
 
   return (
     <div>
-      <h1>📖 Books</h1>
+      <h1>Books</h1>
       <p className="bk-sub">Keep your books on a shelf, sort them into folders and track what you have read. To find a book other members share, search in Messages.</p>
       <SharingStatus />
       <Err e={msg} />

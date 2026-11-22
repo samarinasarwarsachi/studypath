@@ -36,6 +36,8 @@ const LOAD_USER = `
 
 export function makeAuthMiddleware(authService: typeof import('../services/auth.js').authService) {
   const requireAuth = async (req, res, next) => {
+    const perf = res.locals.aiPerf;
+    const authStartedAt = perf ? performance.now() : 0;
     try {
       const header = req.headers.authorization || '';
       const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
@@ -56,6 +58,10 @@ export function makeAuthMiddleware(authService: typeof import('../services/auth.
       next();
     } catch (err) {
       next(err);
+    } finally {
+      if (perf) {
+        perf.stages.auth_ms = Math.round((performance.now() - authStartedAt) * 10) / 10;
+      }
     }
   };
 

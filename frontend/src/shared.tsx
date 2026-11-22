@@ -3,7 +3,8 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { api, logout, useLoad } from './api';
 import './viewer.css';
 import './pagebar.css';
-import { PdfReader } from './PdfReader';
+
+const PdfReader = React.lazy(() => import('./PdfReader').then(({ PdfReader }) => ({ default: PdfReader })));
 
 /* Pieces shared by Books, Research and Ranking, so each is written (and fixed) once. */
 
@@ -132,7 +133,11 @@ export function FileViewerHost() {
         <div className="fv__body">
           {state === 'loading' && <p className="c fv__msg">Loading file…</p>}
           {state === 'ready' && canShow && isImg && <img className="fv__img" src={src} alt={file.name} />}
-          {state === 'ready' && isPdf && <PdfReader src={src || file.url} fileName={file.name} />}
+          {state === 'ready' && isPdf && (
+            <React.Suspense fallback={<p className="c fv__msg" role="status">Loading PDF viewer…</p>}>
+              <PdfReader src={src || file.url} fileName={file.name} />
+            </React.Suspense>
+          )}
           {state === 'ready' && canShow && !isImg && !isPdf && <iframe className="fv__frame" src={src} title={file.name} />}
           {state === 'ready' && !canShow && (
             <div className="fv__msg c"><div style={{ fontSize: 54 }}>📄</div><p>This file type cannot be previewed in the browser.</p>

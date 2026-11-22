@@ -412,6 +412,27 @@ const dismissPrivacy = () => {
   const send = async () => {
     const question = input.trim();
     if (!question || sending || loadingChat || usage?.remaining === 0) return;
+    const traceId = globalThis.crypto?.randomUUID?.() || `ai-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const submittedAt = performance.now();
+    const submittedWallTime = new Date().toISOString();
+    const perfEnabled = import.meta.env.DEV || (() => {
+      try { return localStorage.getItem('studypath_ai_perf') === '1'; } catch { return false; }
+    })();
+    let responseHeadersMs: number | undefined;
+    let visibleTokenMs: number | undefined;
+    let perfLogged = false;
+    const logPerf = (outcome: string) => {
+      if (!perfEnabled || perfLogged) return;
+      perfLogged = true;
+      console.info('[ai-perf-client]', JSON.stringify({
+        request_id: traceId,
+        submitted_at: submittedWallTime,
+        response_headers_ms: responseHeadersMs,
+        visible_ttft_ms: visibleTokenMs,
+        total_ms: Math.round(performance.now() - submittedAt),
+        outcome,
+      }));
+    };
     const requestId = activeRequest.current;
     const conversationId = selectedRef.current;
     const still = () => activeRequest.current === requestId && selectedRef.current === conversationId;
@@ -424,6 +445,7 @@ const dismissPrivacy = () => {
       const result = await streamAi(
         { question, mode, ...(conversationId === null ? {} : { conversation_id: conversationId }) },
         text => {
+          if (visibleTokenMs === undefined) visibleTokenMs = performance.now() - submittedAt;
           if (!still()) return;
           const first = !started;
           started = true;
@@ -432,7 +454,11 @@ const dismissPrivacy = () => {
             : [...current.slice(0, -1), { ...current[current.length - 1], content: current[current.length - 1].content + text }]);
         },
         controller.signal,
+        false,
+        traceId,
+        (_status, durationMs) => { responseHeadersMs = durationMs; },
       );
+      logPerf('complete');
       const visible = still();
       setConversations(current => {
         const existing = current.filter(c => c.id !== result.conversation_id);
@@ -455,6 +481,7 @@ const dismissPrivacy = () => {
       setUsage({ remaining: result.remaining, limit: result.limit, resets_at: result.resets_at });
       setUsageError('');
     } catch (error) {
+      logPerf(controller.signal.aborted ? 'cancelled' : 'error');
       if (controller.signal.aborted) {
         if (still()) {
           if (started) setMessages(current => [...current.slice(0, -1), { ...current[current.length - 1], content: current[current.length - 1].content + STOPPED }]);
@@ -563,7 +590,7 @@ const dismissPrivacy = () => {
         </article>)}
         {sending && messages[messages.length - 1]?.role !== 'assistant' && <article className="assistant-message from-assistant">
           <span className="assistant-message-mark"><Icon name="book" size={16} /></span>
-          <div className="assistant-message-content">{slow ? 'Still working… the assistant is busy, retrying.' : 'Thinking…'}</div>
+          <div className="assistant-message-content">{slow ? 'Still working… the response is taking longer than usual.' : 'Thinking…'}</div>
         </article>}
         {actionError && <div className="assistant-toast-error" role="alert">{actionError}<button onClick={() => setActionError('')} aria-label="Dismiss error"><Icon name="close" size={15} /></button></div>}
       </div>

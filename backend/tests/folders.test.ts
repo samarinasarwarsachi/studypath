@@ -26,11 +26,11 @@ async function call(method: string, path: string, { token, body }: { token?: str
 
 async function signUp(name: string) {
   const email = `${name}@test.dev`;
-  let r = await call('POST', '/auth/register', { body: { username: name, email, password: 'passw0rdX' } });
+  let r = await call('POST', '/auth/register', { body: { username: name, email, password: 'passw0rdX!' } });
   assert.equal(r.status, 201, JSON.stringify(r.data));
   r = await call('POST', '/auth/verify', { body: { email, code: '123456' } });
   assert.equal(r.status, 200);
-  r = await call('POST', '/auth/login', { body: { email, password: 'passw0rdX' } });
+  r = await call('POST', '/auth/login', { body: { email, password: 'passw0rdX!' } });
   assert.equal(r.status, 200);
   return { token: r.data.token as string };
 }

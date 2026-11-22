@@ -231,7 +231,9 @@ async function withProviderConcurrencyLimit<T>(
   ai: AiConfig,
   wait: (ms: number) => Promise<void>,
   fn: () => Promise<T>,
+  onQueueWait?: (durationMs: number) => void,
 ): Promise<T> {
+  const queueStartedAt = performance.now();
   const max = Math.max(
     1,
     Number.isFinite(ai.maxConcurrentProviderCalls)
@@ -253,6 +255,7 @@ async function withProviderConcurrencyLimit<T>(
     await wait(50);
   }
 
+  onQueueWait?.(performance.now() - queueStartedAt);
   try {
     return await fn();
   } finally {
@@ -343,6 +346,7 @@ type Deps = {
   sleep?: (ms: number) => Promise<void>;
   random?: () => number;
   config?: Partial<AiConfig>;
+  onTiming?: (stage: string, durationMs: number) => void;
 };
 
 /** Provider errors can echo prompts or responses, so log only non-sensitive metadata. */
@@ -769,11 +773,15 @@ async function callProviderWithCircuit(
     try {
       const gate = await ensureCircuitPermits();
       halfOpenAttempt = gate.halfOpen;
-      const timeout = AbortSignal.timeout(opts.timeoutMs);
+      const attemptStartedAt = performance.now();
+      deps.onTiming?.("provider_attempt_count", 1);
       let res: Response;
       try {
         res = await withProviderConcurrencyLimit(ai, sleep, async () =>
-          doFetch(ai.url, {
+          {
+            const fetchStartedAt = performance.now();
+            const timeout = AbortSignal.timeout(opts.timeoutMs);
+            const response = await doFetch(ai.url, {
             method: "POST",
             signal: opts.signal
               ? AbortSignal.any([opts.signal, timeout])
@@ -782,10 +790,16 @@ async function callProviderWithCircuit(
               "Content-Type": "application/json",
               Authorization: `Bearer ${ai.key}`,
             },
-            body,
-          }),
+              body,
+            });
+            deps.onTiming?.("provider_headers_ms", performance.now() - fetchStartedAt);
+            return response;
+          },
+          duration => deps.onTiming?.("provider_queue_ms", duration),
         );
+        deps.onTiming?.("provider_attempt_ms", performance.now() - attemptStartedAt);
       } catch (err) {
+        deps.onTiming?.("provider_attempt_ms", performance.now() - attemptStartedAt);
         if (opts.signal?.aborted) throw cancelled();
         const name = (err as Error)?.name || "Error";
         logAiFailure(
@@ -793,7 +807,9 @@ async function callProviderWithCircuit(
         );
         if (name === "TimeoutError" || name === "AbortError" || !canRetry)
           throw unavailable();
-        await sleep(backoff());
+        const delay = backoff();
+        deps.onTiming?.("provider_retry_wait_ms", delay);
+        await sleep(delay);
         continue;
       }
 
@@ -838,6 +854,7 @@ async function callProviderWithCircuit(
           backoff();
         if (delay > ai.maxRetryDelayMs)
           throw new HttpError(503, info.message, "PROVIDER_BUSY");
+        deps.onTiming?.("provider_retry_wait_ms", delay);
         await sleep(delay);
         continue;
       }
@@ -848,6 +865,7 @@ async function callProviderWithCircuit(
       );
       const delay = hinted ?? backoff();
       if (delay > ai.maxRetryDelayMs) throw unavailable();
+      deps.onTiming?.("provider_retry_wait_ms", delay);
       await sleep(delay);
     } finally {
       if (halfOpenAttempt) {
@@ -932,6 +950,8 @@ export async function streamAssistant(
   );
   if (!res.body) throw unavailable();
 
+  const generationStartedAt = performance.now();
+  let firstToken = true;
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "",
@@ -961,6 +981,10 @@ export async function streamAssistant(
     const delta = chunk?.choices?.[0]?.delta?.content;
     if (typeof delta === "string" && delta) {
       text += delta;
+      if (firstToken) {
+        firstToken = false;
+        deps.onTiming?.("provider_ttft_ms", performance.now() - generationStartedAt);
+      }
       onDelta(delta);
     }
     const fr = chunk?.choices?.[0]?.finish_reason;
@@ -996,6 +1020,7 @@ export async function streamAssistant(
     logAiFailure(`stream interrupted (${(err as Error)?.name || "Error"})`);
     throw unavailable();
   } finally {
+    deps.onTiming?.("provider_generation_ms", performance.now() - generationStartedAt);
     reader.cancel().catch(() => {});
   }
 

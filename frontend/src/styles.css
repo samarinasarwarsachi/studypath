@@ -271,12 +271,18 @@ input:focus,input:focus-visible,textarea:focus,textarea:focus-visible,select:foc
   width:36px;
   height:36px;
   border-radius:50%;
+  overflow:hidden;
   background:var(--ink);
   color:#fff;
   display:grid;
   place-items:center;
   font-size:18px;
   box-shadow:0 2px 6px rgba(0,0,0,.15);
+}
+.topbar__avatar img{
+  width:100%;
+  height:100%;
+  object-fit:cover;
 }
 .topbar__name{
   font-size:15px;
@@ -836,6 +842,21 @@ a.card:hover{transform:translateY(-3px);box-shadow:0 16px 36px rgba(0,0,0,.16)}
 .am__form{display:flex;flex-direction:column}
 .am__panel input{background:var(--input-bg);border-color:var(--line);color:var(--ink)}
 .password-field{position:relative}.password-field input{padding-right:52px}.password-toggle{position:absolute;right:10px;top:50%;transform:translateY(-50%);display:grid;place-items:center;border:0;background:none;color:var(--ink2);cursor:pointer}.password-toggle svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.am__password-meter{display:grid;grid-template-columns:30px 1fr auto;align-items:center;gap:8px 10px;margin:10px 0 0;padding:10px 12px;border:1px solid var(--line);border-radius:14px;background:var(--soft);color:var(--ink2);font-size:13px;font-weight:700}
+.am__password-meter-icon{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--line);color:var(--pill);font-size:18px}
+.am__password-meter-icon.is-loading{animation:password-spin 1.2s linear infinite}
+.am__password-meter.is-complete{border-color:var(--pill);background:var(--badge-bg);color:var(--badge-tx)}
+.am__password-meter.is-complete .am__password-meter-icon{background:var(--pill);color:#fff;font-size:15px}
+.am__password-meter strong{font-size:12px;font-variant-numeric:tabular-nums}
+.am__password-meter-track{grid-column:1/-1;height:5px;overflow:hidden;border-radius:999px;background:var(--line)}
+.am__password-meter-track span{display:block;height:100%;border-radius:inherit;background:var(--pill);transition:width .25s ease}
+.am__password-meter.is-complete .am__password-meter-track span{background:var(--badge-tx)}
+.am__password-hint{margin:5px 0 8px;color:var(--ink2);font-size:12px;text-align:center}
+.am__password-hint span{padding:0 3px;color:var(--pill)}
+.page-loading{display:flex;align-items:center;justify-content:center;gap:10px;min-height:180px;color:var(--ink2);font-weight:600}
+.page-loading__spinner{width:20px;height:20px;border:2px solid var(--line);border-top-color:var(--pill);border-radius:50%;animation:page-spin .7s linear infinite}
+@keyframes password-spin{to{transform:rotate(360deg)}}
+@keyframes page-spin{to{transform:rotate(360deg)}}
 .am__submit{display:block;width:100%;margin-top:10px;padding:16px;text-align:center}
 .am__link{border:0;background:none;padding:6px;color:var(--ink);font:inherit;font-size:14px;text-decoration:underline;cursor:pointer}
 @keyframes fade{from{opacity:0}}

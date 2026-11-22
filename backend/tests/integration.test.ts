@@ -45,19 +45,19 @@ const fileForm = (name: string, buf: Buffer, extra: Record<string, string> = {})
 
 async function signUp(name: string, { admin = false }: { admin?: boolean } = {}) {
   const email = `${name}@test.dev`;
-  let r = await call('POST', '/auth/register', { body: { username: name, email, password: 'passw0rdX' } });
+  let r = await call('POST', '/auth/register', { body: { username: name, email, password: 'passw0rdX!' } });
   assert.equal(r.status, 201, JSON.stringify(r.data));
   const beforeVerify = await pool.query('select is_verified from users where email=$1', [email]);
   assert.equal(beforeVerify.rows[0].is_verified, false);
   assert.ok(fakes.otpRequests.some(otp => otp.email === email && otp.type === 'signup' && /^\d{6}$/.test(otp.code)));
-  r = await call('POST', '/auth/login', { body: { email, password: 'passw0rdX' } });
+  r = await call('POST', '/auth/login', { body: { email, password: 'passw0rdX!' } });
   assert.equal(r.status, 403, 'login before verification must be refused');
   assert.equal(r.data.error, 'Please verify your e-mail first');
   r = await call('POST', '/auth/verify', { body: { email, code: '123456' } });
   assert.equal(r.status, 200);
   const afterVerify = await pool.query('select is_verified from users where email=$1', [email]);
   assert.equal(afterVerify.rows[0].is_verified, true);
-  r = await call('POST', '/auth/login', { body: { email, password: 'passw0rdX' } });
+  r = await call('POST', '/auth/login', { body: { email, password: 'passw0rdX!' } });
   assert.equal(r.status, 200);
   if (admin) await pool.query(`update users set role='admin' where email=$1`, [email]);
   const me = (await call('GET', '/me', { token: r.data.token })).data;
@@ -150,17 +150,18 @@ test('registration -> e-mail code -> login; chosen username replaces the trigger
   assert.equal(U.alice.me.username, 'alice_1');
   assert.equal(U.alice.me.tier, 'Bronze');
   assert.equal(U.alice.me.streak, 1);
-  assert.equal((await call('POST', '/auth/register', { body: { username: 'ALICE_1', email: 'x@test.dev', password: 'passw0rdX' } })).status, 409, 'usernames are case-insensitive unique');
-  assert.equal((await call('POST', '/auth/register', { body: { username: 'ok_name', email: 'bad', password: 'passw0rdX' } })).status, 400);
+  assert.equal((await call('POST', '/auth/register', { body: { username: 'ALICE_1', email: 'x@test.dev', password: 'passw0rdX!' } })).status, 409, 'usernames are case-insensitive unique');
+  assert.equal((await call('POST', '/auth/register', { body: { username: 'ok_name', email: 'bad', password: 'passw0rdX!' } })).status, 400);
   assert.equal((await call('POST', '/auth/register', { body: { username: 'ok_name', email: 'ok@test.dev', password: 'short' } })).status, 400);
-  // already-registered e-mail: same neutral answer, no account details leaked
-  const existingEmail = await call('POST', '/auth/register', { body: { username: 'other_1', email: U.alice.email, password: 'passw0rdX' } });
-  const newEmail = await call('POST', '/auth/register', { body: { username: 'other_2', email: 'new-address@test.dev', password: 'passw0rdX' } });
-  assert.equal(existingEmail.status, 201);
-  assert.deepEqual(existingEmail.data, newEmail.data);
+  // An existing e-mail is rejected without creating another account.
+  const existingEmail = await call('POST', '/auth/register', { body: { username: 'other_1', email: U.alice.email, password: 'passw0rdX!' } });
+  const newEmail = await call('POST', '/auth/register', { body: { username: 'other_2', email: 'new-address@test.dev', password: 'passw0rdX!' } });
+  assert.equal(existingEmail.status, 409);
+  assert.match(existingEmail.data.error, /already registered/i);
+  assert.equal(newEmail.status, 201);
   assert.equal((await call('POST', '/auth/verify', { body: { email: U.alice.email, code: '000000' } })).status, 400);
   const expiredEmail = 'expired_otp@test.dev';
-  assert.equal((await call('POST', '/auth/register', { body: { username: 'expired_otp', email: expiredEmail, password: 'passw0rdX' } })).status, 201);
+  assert.equal((await call('POST', '/auth/register', { body: { username: 'expired_otp', email: expiredEmail, password: 'passw0rdX!' } })).status, 201);
   fakes.auth.expireOtp({ email: expiredEmail });
   assert.equal((await call('POST', '/auth/verify', { body: { email: expiredEmail, code: '123456' } })).status, 400);
   const knownResend = await call('POST', '/auth/resend', { body: { email: U.alice.email } });
@@ -173,7 +174,7 @@ test('registration -> e-mail code -> login; chosen username replaces the trigger
   assert.deepEqual(wrongPassword.data, unknownEmail.data);
   await pool.query("update users set status = 'suspended' where id = $1", [U.alice.id]);
   try {
-    const suspended = await call('POST', '/auth/login', { body: { email: U.alice.email, password: 'passw0rdX' } });
+    const suspended = await call('POST', '/auth/login', { body: { email: U.alice.email, password: 'passw0rdX!' } });
     assert.equal(suspended.status, 403);
   } finally {
     await pool.query("update users set status = 'active' where id = $1", [U.alice.id]);
@@ -184,7 +185,7 @@ test('registration -> e-mail code -> login; chosen username replaces the trigger
     [U.alice.id, U.root.id],
   );
   try {
-    assert.equal((await call('POST', '/auth/login', { body: { email: U.alice.email, password: 'passw0rdX' } })).status, 403);
+    assert.equal((await call('POST', '/auth/login', { body: { email: U.alice.email, password: 'passw0rdX!' } })).status, 403);
   } finally {
     await pool.query('delete from user_sanctions where id=$1', [sanction.id]);
   }
@@ -200,21 +201,29 @@ test('registration -> e-mail code -> login; chosen username replaces the trigger
   assert.deepEqual(knownForgot, unknownForgot);
   assert.ok(fakes.otpRequests.some(otp => otp.email === U.alice.email && otp.type === 'recovery' && /^\d{6}$/.test(otp.code)));
   const signupCodeOnRecovery = await call('POST', '/auth/reset', {
-    body: { email: U.alice.email, code: '123456', password: 'newpass123' },
+    body: { email: U.alice.email, code: '123456', password: 'newpass123!' },
   });
   assert.equal(signupCodeOnRecovery.status, 400, 'a signup OTP must not be accepted as a recovery OTP');
   assert.equal((await call('POST', '/auth/forgot', { body: { email: U.alice.email } })).status, 200);
+  const recoveryCode = fakes.otpRequests
+    .slice()
+    .reverse()
+    .find(otp => otp.email === U.alice.email && otp.type === 'recovery')?.code;
+  assert.ok(recoveryCode);
   assert.equal((await call('POST', '/auth/reset', {
-    body: { email: U.alice.email, code: '654321', password: 'newpass123' },
+    body: { email: U.alice.email, code: recoveryCode, password: 'newpass123!' },
   })).status, 200);
   assert.equal(fakes.otpVerifications.at(-1).type, 'recovery');
+  assert.equal((await call('POST', '/auth/reset', {
+    body: { email: U.alice.email, code: recoveryCode, password: 'newpass123!' },
+  })).status, 400, 'a successful recovery code cannot be reused');
 });
 
 test('verification locks after five incorrect codes and clears after a valid code', { skip }, async () => {
   const email = 'verify_lock@test.dev';
   const attemptKey = createHash('sha256').update(email).digest('hex');
   try {
-    const registration = await call('POST', '/auth/register', { body: { full_name: 'Verify Lock', email, password: 'passw0rdX' } });
+    const registration = await call('POST', '/auth/register', { body: { full_name: 'Verify Lock', email, password: 'passw0rdX!' } });
     assert.equal(registration.status, 201);
     const statuses = [];
     for (let i = 0; i < 5; i++) statuses.push((await call('POST', '/auth/verify', { body: { email, code: '000000' } })).status);
@@ -225,6 +234,60 @@ test('verification locks after five incorrect codes and clears after a valid cod
     assert.equal((await pool.query('select 1 from auth_verification_attempts where email_hash = $1', [attemptKey])).rowCount, 0);
   } finally {
     await pool.query('delete from auth.users where email=$1', [email]);
+  }
+});
+
+test('verification codes are single-use, resend invalidates older codes, and concurrent verification succeeds once', { skip }, async () => {
+  const email = 'otp_replay@test.dev';
+  try {
+    assert.equal((await call('POST', '/auth/register', {
+      body: { full_name: 'OTP Replay', email, password: 'passw0rdX!' },
+    })).status, 201);
+
+    const originalCode = fakes.otpRequests
+      .slice()
+      .reverse()
+      .find(otp => otp.email === email && otp.type === 'signup')?.code;
+    assert.ok(originalCode);
+    assert.equal((await call('POST', '/auth/resend', { body: { email } })).status, 200);
+
+    const currentCode = fakes.otpRequests
+      .slice()
+      .reverse()
+      .find(otp => otp.email === email && otp.type === 'signup')?.code;
+    assert.ok(currentCode);
+    assert.notEqual(currentCode, originalCode);
+    assert.equal((await call('POST', '/auth/verify', {
+      body: { email, code: originalCode },
+    })).status, 400, 'resending invalidates the previously issued code');
+
+    const results = await Promise.all([
+      call('POST', '/auth/verify', { body: { email, code: currentCode } }),
+      call('POST', '/auth/verify', { body: { email, code: currentCode } }),
+    ]);
+    assert.deepEqual(results.map(result => result.status).sort(), [200, 400]);
+    assert.equal((await call('POST', '/auth/verify', {
+      body: { email, code: currentCode },
+    })).status, 400, 'a successful verification code cannot be reused');
+  } finally {
+    await pool.query('delete from auth.users where email=$1', [email]);
+  }
+});
+
+test('concurrent registrations cannot claim the same username', { skip }, async () => {
+  const username = 'race_user';
+  const emails = ['race_user_a@test.dev', 'race_user_b@test.dev'];
+  try {
+    const results = await Promise.all(emails.map(email => call('POST', '/auth/register', {
+      body: { username, email, password: 'passw0rdX!' },
+    })));
+    assert.deepEqual(results.map(result => result.status).sort(), [201, 409]);
+    const { rows } = await pool.query('select count(*)::int as count from users where username=$1', [username]);
+    assert.equal(rows[0].count, 1);
+    const { rows: authRows } = await pool.query('select count(*)::int as count from auth.users where email = any($1)', [emails]);
+    assert.equal(authRows[0].count, 1, 'the losing signup is cleaned up');
+  } finally {
+    await pool.query('delete from auth.users where email = any($1)', [emails]);
   }
 });
 
@@ -246,9 +309,9 @@ test('profile: edit, 60-word bio limit, theme, sharing', { skip }, async () => {
 
 test('settings: change password and e-mail with code', { skip }, async () => {
   const t = U.bob.token;
-  assert.equal((await call('POST', '/me/password', { token: t, body: { password: 'newpass123', confirm: 'different1' } })).status, 400);
-  assert.equal((await call('POST', '/me/password', { token: t, body: { current_password: 'wrong-password', password: 'newpass123', confirm: 'newpass123' } })).status, 400);
-  assert.equal((await call('POST', '/me/password', { token: t, body: { current_password: 'passw0rdX', password: 'newpass123', confirm: 'newpass123' } })).status, 200);
+  assert.equal((await call('POST', '/me/password', { token: t, body: { password: 'newpass123!', confirm: 'different1' } })).status, 400);
+  assert.equal((await call('POST', '/me/password', { token: t, body: { current_password: 'wrong-password', password: 'newpass123!', confirm: 'newpass123!' } })).status, 400);
+  assert.equal((await call('POST', '/me/password', { token: t, body: { current_password: 'passw0rdX!', password: 'newpass123!', confirm: 'newpass123!' } })).status, 200);
   assert.equal((await call('POST', '/me/email', { token: t, body: { email: 'bob_new@test.dev', confirm: 'bob_new@test.dev' } })).data.needs_code, true);
   assert.equal((await call('POST', '/me/email/confirm', { token: t, body: { email: 'bob_new@test.dev', code: '000000' } })).status, 400);
   assert.equal((await call('POST', '/me/email/confirm', { token: t, body: { email: 'bob_new@test.dev', code: '123456' } })).status, 200);
@@ -544,7 +607,7 @@ test('moderation: report -> admin removes / suspends; audit trail; permissions',
   assert.equal((await call('POST', `/admin/reports/${r2.id}`, { token: root, body: { action: 'remove' } })).status, 400, 'a user cannot be "removed"');
   assert.equal((await call('POST', `/admin/reports/${r2.id}`, { token: root, body: { action: 'suspend', note: 'spam' } })).status, 200);
   assert.equal((await call('GET', '/me', { token: b })).status, 403, 'suspended users are locked out immediately');
-  assert.equal((await call('POST', '/auth/login', { body: { email: 'bob_new@test.dev', password: 'newpass123' } })).status, 403);
+  assert.equal((await call('POST', '/auth/login', { body: { email: 'bob_new@test.dev', password: 'newpass123!' } })).status, 403);
 
   const users = (await call('GET', '/admin/users?q=bob', { token: root })).data;
   assert.equal(users[0].status, 'suspended');

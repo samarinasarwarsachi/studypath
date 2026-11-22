@@ -19,7 +19,9 @@ export default function authRoutes({ auth }: Pick<AppDependencies, 'auth'>) {
 
     if (name && await one('select 1 from users where username = $1', [name])) bad('Username already taken', 409);
 
-    const { userId } = await auth.signUp({ email: mail, password: pass, fullName, username: name });
+    const { userId, existing } = await auth.signUp({ email: mail, password: pass, fullName, username: name });
+    if (existing) bad('This e-mail is already registered. Please sign in or use a different e-mail.', 409);
+
     // The DB trigger creates users/user_profiles automatically and gives the new user a unique suffix
     // (name_ab12cd34). Replace it with the username the student actually chose.
     if (userId && name) {
@@ -31,8 +33,7 @@ export default function authRoutes({ auth }: Pick<AppDependencies, 'auth'>) {
         throw err;
       }
     }
-    // Same answer whether or not the e-mail already existed: do not reveal account details (UC-01 alt. B).
-    res.status(201).json({ ok: true, message: 'If the details are valid, a verification code has been e-mailed.' });
+    res.status(201).json({ ok: true, message: 'A verification code has been e-mailed.' });
   }));
 
   r.post('/auth/verify', limit({ max: 60, windowMs: 15 * 60 * 1000 }), wrap(async (req, res) => {

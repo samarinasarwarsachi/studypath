@@ -12,6 +12,7 @@ import { CONVERSATION_COLUMNS, MESSAGE_COLUMNS, encryptTitle, toApiConversation,
 import * as v from '../middleware/validate.js';
 import { TEACHING_MODES } from '../services/ai-prompt.js';
 import { getPreferences, resetPreferences, updatePreferences } from '../services/ai-preferences.js';
+import { recordAiPerf } from '../services/ai-perf.js';
 
 /** What an SSE `error` event may contain: never internals, only the safe message, code and extras. */
 const publicError = (err: any) => err instanceof HttpError && err.expose
@@ -60,6 +61,7 @@ export default function aiRoutes() {
   // Streaming over Server-Sent Events. Same auth, ownership, quota and spending checks (it calls the same code).
   r.post('/ai/stream', chatLimit, oneAtATime, globalRpm, wrap(async (req, res) => {
     const { question, conversationId, teachingMode } = parseTurn(req.body);
+    const perf = res.locals.aiPerf;
     const abort = new AbortController();
     res.on('close', () => { if (!res.writableEnded) abort.abort(); }); // student pressed Stop / closed the tab
 
@@ -77,10 +79,14 @@ export default function aiRoutes() {
     try {
       const result = await runChatTurn({
         userId: req.user.id, question, conversationId, teachingMode, mode: 'stream', signal: abort.signal,
+        perf,
         onDelta: text => { start(); send('delta', { text }); },
       });
       start(); send('done', result); res.end();
     } catch (err) {
+      if (perf && perf.stages.visible_ttft_ms === undefined) {
+        recordAiPerf(perf, 'visible_ttft_ms', performance.now() - perf.startedAt);
+      }
       if (!started) throw err;                       // nothing sent yet: normal JSON error with the right HTTP status
       if (!abort.signal.aborted) send('error', publicError(err));
       res.end();

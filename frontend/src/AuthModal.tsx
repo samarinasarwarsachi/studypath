@@ -3,6 +3,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from './api';
 import { getSupabaseClient } from './authClient';
+import { getPasswordChecks } from './authValidation';
 import { TEXT } from './content.ts';
 
 type AuthMode = 'in' | 'up' | 'verify' | 'forgot' | 'reset' | null;
@@ -27,8 +28,10 @@ export default function AuthModal({
   const [showPassword, setShowPassword] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [expiresAt, setExpiresAt] = useState(0);
+  const [resendSeconds, setResendSeconds] = useState(0);
 
   const firstField = useRef<HTMLInputElement | null>(null);
+  const submissionInProgress = useRef(false);
   const isOpen = !!mode;
 
   // Close with Escape and prevent background scrolling.
@@ -78,6 +81,17 @@ export default function AuthModal({
     return () => window.clearTimeout(timer);
   }, [mode, seconds]);
 
+  useEffect(() => {
+    if (mode !== 'verify' || resendSeconds <= 0) return;
+
+    const timer = window.setTimeout(
+      () => setResendSeconds(previous => Math.max(0, previous - 1)),
+      1000
+    );
+
+    return () => window.clearTimeout(timer);
+  }, [mode, resendSeconds]);
+
   if (!isOpen) return null;
 
   const set = (key: string) =>
@@ -101,6 +115,8 @@ export default function AuthModal({
   };
 
   const signInWithGoogle = async () => {
+    if (submissionInProgress.current) return;
+    submissionInProgress.current = true;
     setEr('');
     setBusy(true);
 
@@ -115,13 +131,16 @@ export default function AuthModal({
 
       if (error) throw error;
     } catch (x: any) {
-      setEr(x?.message || 'Google sign-in failed.');
+      setEr('Google sign-in could not be completed. Please try again.');
+      submissionInProgress.current = false;
       setBusy(false);
     }
   };
 
   const submit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (submissionInProgress.current) return;
+    submissionInProgress.current = true;
     setEr('');
     setBusy(true);
 
@@ -143,6 +162,9 @@ export default function AuthModal({
         if (f.password !== f.confirm) {
           throw new Error('Passwords must match');
         }
+        if (!Object.values(getPasswordChecks(f.password || '')).every(Boolean)) {
+          throw new Error('Password must be 8+ characters and include a letter, a number, and a special character.');
+        }
 
         await api('/auth/register', {
           method: 'POST',
@@ -154,8 +176,9 @@ export default function AuthModal({
         });
 
         setExpiresAt(Date.now() + 10 * 60 * 1000);
+        setResendSeconds(60);
         setMode('verify');
-        setInfo('Enter the 6-digit code sent to your e-mail.');
+        setInfo('If the address is eligible, a verification code has been sent.');
       } else if (mode === 'verify') {
         await api('/auth/verify', {
           method: 'POST',
@@ -183,6 +206,9 @@ export default function AuthModal({
         if (f.password !== f.confirm) {
           throw new Error('Passwords must match');
         }
+        if (!Object.values(getPasswordChecks(f.password || '')).every(Boolean)) {
+          throw new Error('Password must be 8+ characters and include a letter, a number, and a special character.');
+        }
 
         await api('/auth/reset', {
           method: 'POST',
@@ -199,11 +225,14 @@ export default function AuthModal({
     } catch (x: any) {
       setEr(x?.message || 'Something went wrong.');
     } finally {
+      submissionInProgress.current = false;
       setBusy(false);
     }
   };
 
   const resend = async () => {
+    if (submissionInProgress.current || resendSeconds > 0) return;
+    submissionInProgress.current = true;
     setEr('');
     setBusy(true);
 
@@ -220,9 +249,11 @@ export default function AuthModal({
       );
 
       setExpiresAt(Date.now() + 10 * 60 * 1000);
+      setResendSeconds(60);
     } catch (x: any) {
       setEr(x?.message || 'Could not resend the code.');
     } finally {
+      submissionInProgress.current = false;
       setBusy(false);
     }
   };
@@ -247,6 +278,12 @@ export default function AuthModal({
       <input
         type={showPassword ? 'text' : 'password'}
         placeholder={placeholder}
+        aria-label={placeholder}
+        aria-describedby={
+          key === 'password' && (mode === 'up' || mode === 'reset')
+            ? 'password-requirements'
+            : undefined
+        }
         autoComplete={autoComplete}
         value={f[key] || ''}
         onChange={set(key)}
@@ -268,6 +305,16 @@ export default function AuthModal({
       </button>
     </div>
   );
+  const passwordChecks = getPasswordChecks(f.password || '');
+  const passwordRequirements = [
+    { label: 'At least 8 characters', met: passwordChecks.length },
+    { label: 'At least one letter', met: passwordChecks.letters },
+    { label: 'At least one number', met: passwordChecks.digits },
+    { label: 'At least one special character', met: passwordChecks.specialCharacters },
+  ];
+  const completedPasswordRequirements = passwordRequirements.filter(({ met }) => met).length;
+  const allPasswordRequirementsMet =
+    completedPasswordRequirements === passwordRequirements.length;
 
   return createPortal(
     <div
@@ -347,6 +394,7 @@ export default function AuthModal({
             <input
               ref={firstField}
               placeholder="Full name"
+              aria-label="Full name"
               autoComplete="name"
               value={f.full_name || ''}
               onChange={set('full_name')}
@@ -360,6 +408,7 @@ export default function AuthModal({
               ref={mode === 'up' ? null : firstField}
               type="email"
               placeholder="E-mail"
+              aria-label="E-mail"
               autoComplete="email"
               value={f.email || ''}
               onChange={set('email')}
@@ -368,12 +417,50 @@ export default function AuthModal({
             />
           )}
 
-          {(mode === 'in' || mode === 'up') &&
+          {(mode === 'in' || mode === 'up' || mode === 'reset') &&
             passwordInput(
               'password',
-              'Password (8+ characters, letters and digits)',
-              mode === 'up' ? 'new-password' : 'current-password'
+              mode === 'in' ? 'Password' : 'Create password',
+              mode === 'in' ? 'current-password' : 'new-password'
             )}
+
+          {(mode === 'up' || mode === 'reset') && (
+            <>
+              <div
+                id="password-requirements"
+                className={`am__password-meter${allPasswordRequirementsMet ? ' is-complete' : ''}`}
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={passwordRequirements.length}
+                aria-valuenow={completedPasswordRequirements}
+                aria-label={`Password requirements: ${completedPasswordRequirements} of ${passwordRequirements.length} met`}
+              >
+                <span
+                  className={`am__password-meter-icon${allPasswordRequirementsMet ? '' : ' is-loading'}`}
+                  aria-hidden="true"
+                >
+                  {allPasswordRequirementsMet ? '✓' : '◌'}
+                </span>
+                <span className="am__password-meter-label" aria-live="polite">
+                  {allPasswordRequirementsMet
+                    ? 'All requirements met'
+                    : 'Password requirements'}
+                </span>
+                <strong>{completedPasswordRequirements}/{passwordRequirements.length}</strong>
+                <span className="am__password-meter-track" aria-hidden="true">
+                  <span
+                    style={{
+                      width: `${(completedPasswordRequirements / passwordRequirements.length) * 100}%`,
+                    }}
+                  />
+                </span>
+              </div>
+              <p className="am__password-hint">
+                8+ characters <span>·</span> one letter <span>·</span> one number
+                <span>·</span> one special character
+              </p>
+            </>
+          )}
 
           {(mode === 'up' || mode === 'reset') &&
             passwordInput(
@@ -385,6 +472,7 @@ export default function AuthModal({
           {(mode === 'verify' || mode === 'reset') && (
             <input
               placeholder="6-digit code"
+              aria-label="6-digit verification or recovery code"
               inputMode="numeric"
               autoComplete="one-time-code"
               value={f.code || ''}
@@ -409,6 +497,7 @@ export default function AuthModal({
             type="submit"
             className="pill am__submit"
             disabled={busy}
+            aria-busy={busy}
           >
             {busy ? '...' : submitLabel}
           </button>
@@ -443,9 +532,9 @@ export default function AuthModal({
             type="button"
             className="pill alt am__submit"
             onClick={resend}
-            disabled={busy}
+            disabled={busy || resendSeconds > 0}
           >
-            Resend code
+            {resendSeconds > 0 ? `Resend code in ${resendSeconds}s` : 'Resend code'}
           </button>
         )}
 

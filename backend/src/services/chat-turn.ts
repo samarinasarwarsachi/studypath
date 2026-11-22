@@ -10,12 +10,15 @@ import { scheduleSummary } from './ai-summary.js';
 import { encryptChatContent } from './chat-crypto.js';
 import { costMicros, reserve, safeSettle } from './ai-budget.js';
 import { CONTEXT_COLUMNS, MESSAGE_COLUMNS, encryptTitle, readSummary, tryDecryptMessage } from './ai-store.js';
-import { createTitleStripper, fallbackTitle } from './ai-titles.js';
+import { fallbackTitle } from './ai-titles.js';
+import type { AiPerfContext } from './ai-perf.js';
+import { recordAiPerf } from './ai-perf.js';
 
 export type TurnInput = {
   userId: string; question: string; conversationId?: number;
   teachingMode?: TeachingMode;                 // learn | hint | code | practice; omitted = the conversation's current mode
   mode: 'json' | 'stream'; onDelta?: (text: string) => void; signal?: AbortSignal;
+  perf?: AiPerfContext;
 };
 
 const STOPPED_NOTICE = '\n\n---\n*⏹ You stopped this answer before it finished.*';
@@ -45,38 +48,50 @@ async function loadAnchorText(conversationId: number, messageId: number): Promis
   return row ? tryDecryptMessage(row) : null;
 }
 
-export async function runChatTurn({ userId, question, conversationId, teachingMode, mode, onDelta, signal }: TurnInput) {
+export async function runChatTurn({ userId, question, conversationId, teachingMode, mode, onDelta, signal, perf }: TurnInput) {
+  const mark = (stage: string, startedAt: number) => recordAiPerf(perf, stage, performance.now() - startedAt);
+  let stageStartedAt = performance.now();
   const loaded = await loadConversation(userId, conversationId);
+  mark('conversation_history_ms', stageStartedAt);
   const { history } = loaded;
   const wantTitle = conversationId === undefined;
 
   // Mode: the request wins; otherwise the conversation keeps its last mode (old conversations are 'learn').
   const teaching: TeachingMode = teachingMode ?? loaded.state.mode;
   const plan = planSession(loaded.state, teaching, question);
-  const anchorText = plan.active && !plan.startsNew && conversationId !== undefined && loaded.state.anchorId !== null
-    ? await loadAnchorText(conversationId, loaded.state.anchorId) : null;
+  stageStartedAt = performance.now();
+  const [anchorText, preferences, courseRows] = await Promise.all([
+    plan.active && !plan.startsNew && conversationId !== undefined && loaded.state.anchorId !== null
+      ? loadAnchorText(conversationId, loaded.state.anchorId)
+      : Promise.resolve(null),
+    getPreferences(userId).catch(() => DEFAULT_PREFERENCES),
+    rows(
+      `SELECT c.title FROM user_courses uc JOIN courses c ON c.id = uc.course_id
+        WHERE uc.user_id = $1 AND c.is_active ORDER BY uc.added_at DESC LIMIT 20`, [userId],
+    ).catch(() => []),
+  ]);
+  mark('context_queries_ms', stageStartedAt);
   const session: SessionContext | null = plan.active
     ? { mode: teaching as 'hint' | 'practice', startsNew: plan.startsNew, turns: plan.turns, anchorText } : null;
 
-  const preferences = await getPreferences(userId).catch(() => DEFAULT_PREFERENCES);
-  const allTitles = (await rows(
-    `SELECT c.title FROM user_courses uc JOIN courses c ON c.id = uc.course_id
-      WHERE uc.user_id = $1 AND c.is_active ORDER BY uc.added_at DESC LIMIT 20`, [userId],
-  ).catch(() => [])).map(r => r.title);
+  const allTitles = courseRows.map(r => r.title);
   const previousQuestion = [...history].reverse().find(m => m.role === 'user')?.content ?? '';
   const courses = selectCourseTitles(allTitles, question, previousQuestion);
 
-  const args: TurnArgs = { question, history, wantTitle, courseTitles: courses.titles, coursesMatched: courses.matched, mode: teaching, preferences, summary: loaded.summary, session };
+  const args: TurnArgs = { question, history, wantTitle: false, courseTitles: courses.titles, coursesMatched: courses.matched, mode: teaching, preferences, summary: loaded.summary, session };
   // Whole-prompt budget is enforced here (throws a 400 for an oversized message BEFORE any quota or money is reserved).
+  stageStartedAt = performance.now();
   const inputTokens = buildPrompt(args, config.ai).inputTokens;
+  mark('prompt_build_ms', stageStartedAt);
+  stageStartedAt = performance.now();
   const reservation = await reserve(userId, costMicros(inputTokens, config.ai.maxOutputTokens));
+  mark('quota_reservation_ms', stageStartedAt);
 
-  const stripper = wantTitle ? createTitleStripper(t => onDelta?.(t)) : null;
   let streamed = '';
   let usage: Usage | undefined;
 
   const save = (answer: string) => tx(async t => {
-    const title = wantTitle ? (stripper?.title ?? fallbackTitle(question)) : undefined;
+    const title = wantTitle ? fallbackTitle(question) : undefined;
     let convId = conversationId;
     if (convId !== undefined) {
       if (!(await t.one('SELECT id FROM ai_conversations WHERE id = $1 AND user_id = $2 FOR UPDATE', [convId, userId]))) notFound('Conversation');
@@ -112,8 +127,7 @@ export async function runChatTurn({ userId, question, conversationId, teachingMo
   });
 
   const keepPartial = async () => {
-    stripper?.end();
-    const partial = (stripper ? stripper.body : streamed).trim();
+    const partial = streamed.trim();
     if (!partial) return false;
     await save(`${closeOpenCodeFence(partial)}${STOPPED_NOTICE}`);
     await safeSettle(reservation.id, { state: 'completed', costMicros: costMicros(inputTokens, estimateTokens(streamed)), refundQuota: false });
@@ -123,25 +137,30 @@ export async function runChatTurn({ userId, question, conversationId, teachingMo
   try {
     let answer: string, truncated: boolean;
     if (mode === 'stream') {
-      const reply = await streamAssistant(args, chunk => { streamed += chunk; stripper ? stripper.push(chunk) : onDelta?.(chunk); }, signal);
-      stripper?.end();
-      const body = (stripper ? stripper.body : reply.answer).trim();
+      const reply = await streamAssistant(args, chunk => {
+        streamed += chunk;
+        if (perf && perf.stages.visible_ttft_ms === undefined) {
+          recordAiPerf(perf, 'visible_ttft_ms', performance.now() - perf.startedAt);
+        }
+        onDelta?.(chunk);
+      }, signal, { onTiming: (stage, durationMs) => recordAiPerf(perf, stage, durationMs) });
+      const body = reply.answer.trim();
       truncated = reply.truncated; usage = reply.usage;
       answer = truncated ? withTruncationNotice(body) : body;
     } else {
       const reply = await askAssistant(args);
       truncated = reply.truncated; usage = reply.usage;
-      if (stripper) { stripper.push(reply.answer); stripper.end(); }
-      answer = (stripper ? stripper.body : reply.answer).trim();
+      answer = reply.answer.trim();
       streamed = answer;
     }
     if (!answer) throw new HttpError(503, 'Assistant unavailable, please try again', 'PROVIDER_DOWN');
 
     const outTokens = usage?.completionTokens ?? estimateTokens(streamed);
     const actualCost = costMicros(usage?.promptTokens ?? inputTokens, outTokens);
+    stageStartedAt = performance.now();
     const saved = await save(answer);
-
     await safeSettle(reservation.id, { state: 'completed', costMicros: actualCost, inputTokens: usage?.promptTokens ?? inputTokens, outputTokens: outTokens, refundQuota: false });
+    mark('save_and_settle_ms', stageStartedAt);
     scheduleSummary(saved.convId, userId); // background, never awaited: the student's answer is already complete
     return {
       answer, truncated, teaching_mode: teaching,

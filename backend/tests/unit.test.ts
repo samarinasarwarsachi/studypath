@@ -2,11 +2,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
+import express from 'express';
 
 import { scoreRequest, tierProgress } from '../src/services/membership.js';
 import { inspectUpload } from '../src/services/files.js';
 import * as v from '../src/middleware/validate.js';
 import { byIpAndEmail } from '../src/middleware/limits.js';
+import authRoutes from '../src/routes/auth.js';
+import { errorHandler } from '../src/middleware/errors.js';
+import { authService } from '../src/services/auth.js';
 import {
   decryptChatContent,
   encryptChatContent,
@@ -105,7 +109,8 @@ test('validators', () => {
 
   assert.throws(() => v.password('short1'));
   assert.throws(() => v.password('allletters'));
-  assert.equal(v.password('abcdefg1'), 'abcdefg1');
+  assert.throws(() => v.password('abcdefg1'));
+  assert.equal(v.password('abcdefg1!'), 'abcdefg1!');
 
   assert.throws(() => v.username('a b'));
   assert.throws(() => v.id('0'));
@@ -118,6 +123,41 @@ test('validators', () => {
   assert.equal(v.code('123456'), '123456');
   assert.throws(() => v.code('1234567'));
   assert.throws(() => v.code('12ab56'));
+});
+
+test('registration rejects an existing e-mail without starting verification', async t => {
+  const app = express();
+  app.use(express.json());
+  app.use(authRoutes({
+    auth: {
+      ...authService,
+      async signUp() {
+        return { userId: null, existing: true };
+      },
+    },
+  }));
+  app.use(errorHandler);
+
+  const server = app.listen(0);
+  await new Promise<void>(resolve => server.once('listening', resolve));
+  t.after(() => new Promise<void>((resolve, reject) => {
+    server.close(error => error ? reject(error) : resolve());
+  }));
+
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  const response = await fetch(`http://127.0.0.1:${address.port}/auth/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      full_name: 'Existing Student',
+      email: 'existing@example.com',
+      password: 'strongpass1!',
+    }),
+  });
+
+  assert.equal(response.status, 409);
+  assert.match((await response.json()).error, /already registered/i);
 });
 
 test('email rate-limit key normalizes casing and surrounding whitespace', () => {

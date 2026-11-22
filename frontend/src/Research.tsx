@@ -218,7 +218,7 @@ export function Research(_props: { me?: any }) {
 
   return (
     <div>
-      <h1>🔬 Research Hub</h1>
+      <h1> Research Hub</h1>
       <p className="rh-sub">Organise your papers in folders, cite in one click and read your saved files.</p>
       <SharingStatus />
       <Err e={msg} />

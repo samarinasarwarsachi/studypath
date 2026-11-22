@@ -41,6 +41,10 @@ test('every teaching mode adds its own instructions to the system prompt', () =>
     for (const other of TEACHING_MODES) if (other !== mode) assert.ok(!p.includes(marks[other]), `${mode} must not contain ${other}`);
   }
 });
+test('a new conversation does not ask the model to generate a hidden title before the answer', () => {
+  const prompt = buildPrompt({ question: 'Explain Bayes theorem', wantTitle: false });
+  assert.doesNotMatch(prompt.messages[0].content, /TITLE:/);
+});
 test('hint mode never reveals the answer unasked and numbers the next hint from the stored session', () => {
   const p = buildSystemPrompt({ mode: 'hint', session: { mode: 'hint', startsNew: false, turns: 2, anchorText: 'Find the median of 3,1,2' } });
   assert.match(p, /Do NOT reveal the full solution/);
