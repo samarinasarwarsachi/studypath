@@ -161,3 +161,47 @@
 .rate--done{display:block;margin-top:8px;font-weight:600}
 .rate--done.right{color:#1f7a3d}
 .rate--done.wrong{color:#b3261e}
+/* ---- message requests, banners, note picker, content search (new DM flow) ---- */
+.chip.s-declined{background:#f3e3e3;color:#9a2f2f;border-color:#e3bcbc}
+[data-theme=dark] .chip.s-declined{background:#4a2020;color:#f1b0b0;border-color:#6d3030}
+
+.dmbanner{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 16px;border-bottom:1px solid var(--line);background:var(--mbox)}
+.dmbanner b{display:block}
+.dmbanner small{display:block;opacity:.8;font-size:12.5px;line-height:1.4;margin-top:2px;max-width:560px}
+.dmbanner__acts{display:flex;gap:6px;flex-wrap:wrap}
+.dmbanner__acts .pill.sm{margin:0}
+.dmbanner--ask{background:#dcf1ff;border-bottom-color:#a9d8f5;color:#0b3b57}
+.dmbanner--no{background:#f3e3e3;border-bottom-color:#e3bcbc;color:#7a2424}
+[data-theme=dark] .dmbanner--ask{background:#12394f;color:#cfeeff;border-bottom-color:#1d5878}
+[data-theme=dark] .dmbanner--no{background:#4a2020;color:#f6c9c9;border-bottom-color:#6d3030}
+
+.composer--locked{text-align:center;font-size:13.5px;font-weight:600;opacity:.85;padding:16px}
+.composer__count{display:block;margin:6px 4px 0;font-size:12px;opacity:.7}
+
+/* search results: who has the book / paper */
+.kindchips{display:flex;flex-wrap:wrap;gap:6px;margin:10px 2px 0}
+.kindchips button{border:1px solid var(--line);background:none;border-radius:999px;padding:5px 13px;font:inherit;font-size:12.5px;font-weight:700;color:var(--ink);cursor:pointer}
+.kindchips button.on{background:var(--ink);color:var(--bg1)}
+.hold__who{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.hold__who b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hold__who span{display:flex;align-items:center;gap:4px;flex-wrap:wrap;font-size:12px}
+.hold__top>.pill{flex:none;margin:0}
+.hold__what{flex:1;min-width:0;display:flex;flex-direction:column}
+.hold__what span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.hold__what small{opacity:.7;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* shared personal note card */
+.share__preview{white-space:pre-wrap;font-size:13.5px;line-height:1.5;margin-top:6px;max-height:6.2em;overflow:hidden}
+.share__preview.open{max-height:none}
+.share__more{border:0;background:none;color:inherit;text-decoration:underline;font:inherit;font-size:12.5px;font-weight:700;cursor:pointer;padding:2px 0;margin-top:2px}
+
+/* "One of my notes" picker */
+.pick{max-height:340px;overflow-y:auto;margin:8px 0 4px;display:flex;flex-direction:column;gap:8px}
+.pick__row{display:flex;align-items:center;gap:10px;background:var(--soft);border:1px solid var(--line);border-radius:14px;padding:9px 12px}
+.pick__main{flex:1;min-width:0;display:flex;flex-direction:column}
+.pick__main b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pick__main small{opacity:.7;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pick__row .pill{margin:0;flex:none}
+
+/* navbar message icon */
+.topbar__nav svg{display:block;width:26px;height:26px}

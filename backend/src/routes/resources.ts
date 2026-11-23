@@ -224,7 +224,17 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
   }));
 
   r.delete('/items/:id', wrap(async (req, res) => {
-    await query('delete from user_resources where user_id = $1 and resource_id = $2', [req.user.id, v.id(req.params.id)]);
+    const resourceId = v.id(req.params.id);
+    await tx(async t => {
+      const resource = await t.one('select id from resources where id = $1 for update', [resourceId]);
+      if (!resource) return;
+      const removed = await t.query('delete from user_resources where user_id = $1 and resource_id = $2', [req.user.id, resourceId]);
+      if (removed.rowCount) {
+        await t.query(
+          'delete from resources r where r.id = $1 and not exists (select 1 from user_resources ur where ur.resource_id = r.id)',
+          [resourceId]);
+      }
+    });
     res.json({ ok: true });
   }));
 
@@ -278,7 +288,8 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
     if (q.length >= 2) {
       params.push(v.like(q));
       where += ` and (r.title ilike $${params.length} or r.author ilike $${params.length} or r.publication_name ilike $${params.length}
-                      or r.doi ilike $${params.length} or f.name ilike $${params.length})`;
+                      or r.doi ilike $${params.length} or f.name ilike $${params.length}
+                      or array_to_string(ur.tags, ' ') ilike $${params.length})`;
     }
     if (field) { params.push(field); where += ` and lower(f.name) = lower($${params.length})`; }
     const order = {
@@ -331,8 +342,10 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
         reqRow = await t.one('insert into resource_requests(requester_id, owner_id, resource_id) values ($1,$2,$3) returning id, status, created_at',
           [req.user.id, ownerId, resourceId]);
       } catch (err) { if (err.code === '23505') bad('You already have an open request for this item', 409); throw err; }
-      await notify(t, { userId: ownerId, actorId: req.user.id, type: 'resource_request', requestId: reqRow.id,
-        message: `${req.user.username} has sent you a ${holder.type === 'book' ? 'book' : 'research paper'} request!` });
+      await notify(t, {
+        userId: ownerId, actorId: req.user.id, type: 'resource_request', requestId: reqRow.id,
+        message: `${req.user.username} has sent you a ${holder.type === 'book' ? 'book' : 'research paper'} request!`
+      });
       return reqRow;
     });
     res.status(201).json(out);
@@ -425,8 +438,10 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
           [conv.id, rr.owner_id, `Here is the file you requested: ${rr.title}`, fileRow.id]);
         await t.query('update conversations set last_message_at = now() where id = $1', [conv.id]);
         await t.query(`update resource_requests set status = 'sent', sent_at = now(), delivered_message_id = $2 where id = $1`, [id, msg.id]);
-        await notify(t, { userId: rr.requester_id, actorId: rr.owner_id, type: 'resource_received', requestId: id, messageId: msg.id,
-          message: `${req.user.username} sent you a resource file!` });
+        await notify(t, {
+          userId: rr.requester_id, actorId: rr.owner_id, type: 'resource_received', requestId: id, messageId: msg.id,
+          message: `${req.user.username} sent you a resource file!`
+        });
       });
     } catch (err) {
       if (fileIsNew) await discardFile({ db, storage, fileRow });

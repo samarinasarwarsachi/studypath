@@ -1,15 +1,23 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { api, useLoad } from './api';
-import { Err, L, REQ_LABEL, TierBadge, extOfName, mimeFor, msgOf, useRequestStatus, viewFile } from './shared';
+import { Err, L, Modal, REQ_LABEL, Reliability, TierBadge, extOfName, mimeFor, msgOf, useRequestStatus, viewFile } from './shared';
 import './messages.css';
 
 /* =====================================================================================
    Messages  (two panes: conversations / requests on the left, the open chat on the right)
    Routes: /messages  and  /messages/:uid
+
+   How it works
+   1. Find a member by WHAT THEY HAVE (a book name, a research topic, a paper), not by username.
+      Only members whose profile is open (resource sharing on) are listed.
+   2. Press "Message" to send them a MESSAGE REQUEST (one short message, optionally with a file or one of your notes).
+   3. They see it under Requests > To me and can Accept or Decline. After they accept, both can chat,
+      and share PDFs, files and personal notes.
    ===================================================================================== */
 
 const IMAGE_EXT = ['png', 'jpg', 'jpeg', 'gif', 'webp'];
+const REQUEST_MAX = 500; // characters in a message request (the server enforces the same limit)
 
 const ago = (d: string | number | Date) => {
   const m = Math.max(0, Math.round((Date.now() - new Date(d).getTime()) / 6e4));
@@ -36,14 +44,16 @@ const SHARE_LABEL: Record<ShareKind, string> = { book: '📕 Book · PDF', note:
 const isPdfName = (n?: string) => extOfName(n) === 'pdf';
 const stripPdf = (n?: string) => String(n || '').replace(/\.pdf$/i, '');
 
-/** Card shown inside a bubble for a shared PDF / text note.
+/** Card shown inside a bubble for a shared PDF / note.
  *  Book  -> Read + Save to Books      Notes -> Read + Save to Notes      Research paper -> Read only (nothing else) */
 function ShareBox({ m, mine }: { m: any; mine: boolean }) {
   const nav = useNavigate();
   const kind = m.share_kind as ShareKind, name: string = m.attachment_name || '', hasFile = !!m.attachment_name;
-  const [open, setOpen] = useState(false), [busy, setBusy] = useState(false), [err, setErr] = useState('');
+  const isText = kind === 'note' && !hasFile; // a written note travels as text
+  const firstLine = String(m.body || '').split('\n')[0].slice(0, 150);
+  const [open, setOpen] = useState(false), [busy, setBusy] = useState(false), [err, setErr] = useState(''), [more, setMore] = useState(false);
   const [done, setDone] = useState<null | { to: 'book' | 'note'; collection?: string }>(null);
-  const [title, setTitle] = useState(stripPdf(name)), [author, setAuthor] = useState(''), [collection, setCollection] = useState('Shared Notes');
+  const [title, setTitle] = useState(isText ? firstLine : stripPdf(name)), [author, setAuthor] = useState(''), [collection, setCollection] = useState('Shared Notes');
 
   const read = () => m.attachment && viewFile({ url: m.attachment, name: name || 'File', mime: 'application/pdf' });
   const save = async () => {
@@ -58,7 +68,13 @@ function ShareBox({ m, mine }: { m: any; mine: boolean }) {
 
   return (
     <div className={'share share--' + kind}>
-      <div className="share__top"><b>{SHARE_LABEL[kind]}</b>{hasFile && <span className="share__file">{name}</span>}</div>
+      <div className="share__top"><b>{isText ? '📝 Personal note' : SHARE_LABEL[kind]}</b>{hasFile && <span className="share__file">{name}</span>}</div>
+      {isText && m.body && (
+        <>
+          <div className={'share__preview' + (more ? ' open' : '')}>{m.body}</div>
+          {String(m.body).length > 220 && <button className="share__more" onClick={() => setMore(x => !x)}>{more ? 'Show less' : 'Show the whole note'}</button>}
+        </>
+      )}
       {kind === 'paper' && <small className="share__ro">🔒 Read only. It cannot be saved, downloaded or changed.</small>}
       <div className="share__acts">
         {hasFile && !m.sending && <button className="pill sm" onClick={read} disabled={!m.attachment}>📖 Read</button>}
@@ -112,27 +128,69 @@ function RateBar({ m, onRated, flash }: { m: any; onRated: () => void; flash: (k
   );
 }
 
+/** Pick one of MY OWN notes to share in the chat. */
+function NotePicker({ onClose, onPick }: { onClose: () => void; onPick: (note: any) => Promise<void> }) {
+  const [notes] = useLoad('/notes');
+  const [q, setQ] = useState(''), [busyId, setBusyId] = useState<number | null>(null);
+  const list = L(notes).filter(n => !q.trim() || `${n.title} ${n.collection}`.toLowerCase().includes(q.trim().toLowerCase()));
+  const pick = async (n: any) => { setBusyId(n.id); try { await onPick(n); } finally { setBusyId(null); } };
+  return (
+    <Modal onClose={onClose} label="Share one of your notes">
+      <h3>Share one of your notes</h3>
+      <small className="c fd-hint">A written note is sent as text. An uploaded PDF note is sent as the PDF. Your original note is not changed.</small>
+      <input value={q} placeholder="Search your notes" aria-label="Search your notes" onChange={e => setQ(e.target.value)} />
+      <div className="pick">
+        {notes === null && <p className="c">Loading your notes…</p>}
+        {notes !== null && list.length === 0 && <p className="c">{L(notes).length === 0 ? 'You have no notes yet. Create one in Notes first.' : 'No note matches.'}</p>}
+        {list.map(n => (
+          <div className="pick__row" key={n.id}>
+            <div className="pick__main">
+              <b title={n.title}>{n.has_file ? '📕' : '📝'} {n.title}</b>
+              <small>{n.collection}{n.preview ? ' · ' + n.preview : ''}</small>
+            </div>
+            <button className="pill sm" disabled={busyId !== null} onClick={() => pick(n)}>{busyId === n.id ? 'Sharing…' : 'Share'}</button>
+          </div>
+        ))}
+      </div>
+    </Modal>
+  );
+}
+
 const STATUS_LABEL: Record<string, string> = {
-  pending: 'Pending', accepted: 'Accepted', sent: 'File sent', fulfilled: 'Completed', rejected: 'Declined', cancelled: 'Cancelled', canceled: 'Cancelled', expired: 'Expired',
+  pending: 'Pending', accepted: 'Accepted', sent: 'File sent', fulfilled: 'Completed', rejected: 'Declined', declined: 'Not accepted', cancelled: 'Cancelled', canceled: 'Cancelled', expired: 'Expired',
 };
 const OPEN_STATUS = ['pending', 'accepted', 'sent'];
 const statusLabel = (s: string) => STATUS_LABEL[s] || (s ? s[0].toUpperCase() + s.slice(1) : '');
+
+type ConvState = { status: 'none' | 'pending' | 'accepted' | 'declined'; i_started: boolean; connected: boolean };
 
 /* ------------------------------------------------------------------ chat pane */
 function Thread({ me, uid, name, onBack, onChanged, flash }: {
   me: any; uid: string; name: string; onBack: () => void; onChanged: () => void; flash: (kind: 'ok' | 'err', text: string) => void;
 }) {
   const nav = useNavigate();
-  const [msgs, reload] = useLoad('/messages/' + uid);
+  const [msgs, reload] = useLoad('/messages/' + uid), [convRaw, reloadConv] = useLoad('/conversations/' + uid);
   const [text, setText] = useState(''), [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false), [err, setErr] = useState(''), [pending, setPending] = useState<any[]>([]);
-  const [menu, setMenu] = useState(false), [kind, setKind] = useState<ShareKind | null>(null), [shareMenu, setShareMenu] = useState(false);
+  const [menu, setMenu] = useState(false), [kind, setKind] = useState<ShareKind | null>(null), [shareMenu, setShareMenu] = useState(false), [picking, setPicking] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null), pickKind = useRef<ShareKind | null>(null); // ONE hidden file picker, reused for every share option
   const boxRef = useRef<HTMLDivElement>(null), taRef = useRef<HTMLTextAreaElement>(null), stick = useRef(true);
 
-  useEffect(() => { const i = setInterval(reload, 4000); return () => clearInterval(i); }, [uid]);
+  // convRaw is null while loading and [] if the request failed (then the server still enforces the rules)
+  const cs: ConvState | null = convRaw === null ? null : Array.isArray(convRaw) ? { status: 'accepted', i_started: false, connected: false } : convRaw;
+  const isNew = cs?.status === 'none';                                  // first message = message request
+  const waiting = cs?.status === 'pending' && cs.i_started;             // I sent a request, they have not answered
+  const askedMe = cs?.status === 'pending' && !cs.i_started;            // they sent me a request
+  const iWasDeclined = cs?.status === 'declined' && cs.i_started;
+  const iDeclined = cs?.status === 'declined' && !cs.i_started;
+  const canWrite = !!cs && (cs.status === 'accepted' || cs.status === 'none');
+  const limit = isNew ? REQUEST_MAX : 4000;
+
+  const refreshThread = async () => { await Promise.all([reload(), reloadConv()]); onChanged(); };
+
+  useEffect(() => { const i = setInterval(() => { reload(); reloadConv(); }, 4000); return () => clearInterval(i); }, [uid]);
   useEffect(() => {
-    setText(''); setFile(null); setKind(null); setErr(''); setPending([]); setMenu(false); setShareMenu(false); stick.current = true;
+    setText(''); setFile(null); setKind(null); setErr(''); setPending([]); setMenu(false); setShareMenu(false); setPicking(false); stick.current = true;
     const t = setTimeout(onChanged, 700); // opening a chat marks it as read on the server; refresh the unread dots
     return () => clearTimeout(t);
   }, [uid]);
@@ -148,7 +206,7 @@ function Thread({ me, uid, name, onBack, onChanged, flash }: {
 
   const send = async () => {
     const body = text.trim(), f = file, k = kind;
-    if ((!body && !f) || busy) return;
+    if ((!body && !f) || busy || !canWrite) return;
     if (k && f && !isPdfName(f.name)) { setErr('Books, notes and research papers must be shared as a PDF.'); return; }
     if ((k === 'book' || k === 'paper') && !f) { setErr('Choose a PDF to share.'); return; }
     setBusy(true); setErr('');
@@ -158,13 +216,35 @@ function Thread({ me, uid, name, onBack, onChanged, flash }: {
     try {
       if (f) { const form = new FormData(); form.append('file', f); if (body) form.append('body', body); if (k) form.append('share_kind', k); await api('/messages/' + uid, { method: 'POST', form }); }
       else await api('/messages/' + uid, { method: 'POST', body: k ? { body, share_kind: k } : { body } });
-      await reload();
+      await refreshThread();
       setPending(p => p.filter(x => x.id !== tmp.id));
-      onChanged();
+      if (isNew) flash('ok', `Message request sent to ${name}. You can chat once they accept.`);
     } catch (e) {
       setPending(p => p.filter(x => x.id !== tmp.id)); setText(body); setFile(f); setKind(k); setErr(msgOf(e));
     }
     setBusy(false);
+  };
+
+  // share one of my own notes (the text in the box becomes the caption)
+  const shareNote = async (n: any) => {
+    setErr('');
+    try {
+      await api(`/messages/${uid}/share-note`, { method: 'POST', body: { note_id: n.id, body: text.trim() } });
+      setText(''); setPicking(false); stick.current = true; requestAnimationFrame(grow);
+      await refreshThread();
+      if (isNew) flash('ok', `Message request sent to ${name}. You can chat once they accept.`);
+    } catch (e) { setPicking(false); setErr(msgOf(e)); }
+  };
+
+  const answer = async (action: 'accept' | 'decline' | 'cancel') => {
+    if (action === 'decline' && !window.confirm(`Decline the message request from ${name}? They will not be able to message you again unless you write to them.`)) return;
+    if (action === 'cancel' && !window.confirm('Cancel your message request? The message will be deleted.')) return;
+    try {
+      await api('/message-requests/' + uid, { method: 'PATCH', body: { action } });
+      flash('ok', action === 'accept' ? `You accepted ${name}. You can reply now.` : action === 'decline' ? 'Request declined' : 'Request cancelled');
+      if (action === 'cancel') { onChanged(); nav('/messages'); return; }
+      await refreshThread();
+    } catch (e) { flash('err', msgOf(e)); }
   };
 
   // k = 'book' | 'note' | 'paper' -> PDF only;  k = null -> any image / file
@@ -210,27 +290,56 @@ function Thread({ me, uid, name, onBack, onChanged, flash }: {
       <header className="thread__head">
         <button className="thread__back ci" aria-label="Back to conversations" onClick={onBack}>‹</button>
         <Avatar n={name} size={44} />
-        <div className="thread__who"><b>{name}</b><small>Study partner</small></div>
+        <div className="thread__who"><b>{name}</b><small>{waiting ? 'Message request sent' : askedMe ? 'Wants to connect with you' : isNew ? 'New message request' : 'Study partner'}</small></div>
         <div className="thread__menu">
           <button className="pill alt sm" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(m => !m)}>⋯ More</button>
           {menu && <div className="thread__pop" role="menu"><button role="menuitem" onClick={block}>🚫 Block {name}</button></div>}
         </div>
       </header>
 
+      {isNew && (
+        <div className="dmbanner">
+          <div><b>Send {name} a message request</b><small>They will see it under Requests and can accept or decline. Once they accept you can chat and share files and notes. You can attach one file or note to your request.</small></div>
+        </div>
+      )}
+      {waiting && (
+        <div className="dmbanner">
+          <div><b>Request sent</b><small>Waiting for {name} to accept. You can write again once they do.</small></div>
+          <div className="dmbanner__acts"><button className="pill alt sm" onClick={() => answer('cancel')}>Cancel request</button></div>
+        </div>
+      )}
+      {askedMe && (
+        <div className="dmbanner dmbanner--ask">
+          <div><b>{name} wants to connect with you</b><small>Accept to reply, share files and notes. Decline if you do not know them.</small></div>
+          <div className="dmbanner__acts">
+            <button className="pill sm" onClick={() => answer('accept')}>✓ Accept</button>
+            <button className="pill alt sm" onClick={() => answer('decline')}>Decline</button>
+          </div>
+        </div>
+      )}
+      {iWasDeclined && <div className="dmbanner dmbanner--no"><div><b>Not accepted</b><small>{name} did not accept your message request, so you cannot send more messages.</small></div></div>}
+      {iDeclined && (
+        <div className="dmbanner dmbanner--no">
+          <div><b>You declined this request</b><small>Changed your mind? Accept it to start chatting.</small></div>
+          <div className="dmbanner__acts"><button className="pill sm" onClick={() => answer('accept')}>✓ Accept</button></div>
+        </div>
+      )}
+
       <div className="thread__body" ref={boxRef} onScroll={onScroll}>
         {msgs === null && <p className="c thread__hint">Loading messages…</p>}
         {msgs !== null && list.length === 0 && (
-          <div className="thread__empty"><div>👋</div><b>Say hello to {name}</b><p>Ask about a book, share a paper, or arrange a study session.</p></div>
+          <div className="thread__empty"><div>👋</div><b>{isNew ? `Introduce yourself to ${name}` : `Say hello to ${name}`}</b><p>{isNew ? 'Say who you are and what you are looking for, for example the book or research topic you found them through.' : 'Ask about a book, share a paper, or arrange a study session.'}</p></div>
         )}
         {list.map((m, i) => {
           const mine = m.sender_id === me?.id, k = dayKey(m.created_at), showDay = k !== lastDay; lastDay = k;
           const prev = list[i - 1], grouped = !showDay && prev && prev.sender_id === m.sender_id;
+          const textNote = m.share_kind === 'note' && !m.attachment_name; // its text is shown inside the note card
           return (
             <React.Fragment key={m.id}>
               {showDay && <div className="daysep"><span>{dayLabel(m.created_at)}</span></div>}
               <div className={'bub' + (mine ? ' me' : '') + (grouped ? ' grouped' : '') + (m.sending ? ' sending' : '')}>
                 {m.share_kind ? <ShareBox m={m} mine={mine} /> : attachment(m)}
-                {m.body && <div className="bub__text">{m.body}</div>}
+                {m.body && !textNote && <div className="bub__text">{m.body}</div>}
                 {!mine && <RateBar m={m} onRated={() => { reload(); onChanged(); }} flash={flash} />}
                 <small className="bub__time">{timeOf(m.created_at)}{mine && (m.sending ? ' · sending' : ' · ✓')}</small>
               </div>
@@ -239,108 +348,138 @@ function Thread({ me, uid, name, onBack, onChanged, flash }: {
         })}
       </div>
 
-      <footer className="composer">
-        <Err e={err} />
-        {(file || kind) && (
-          <div className={'composer__file' + (kind ? ' share--' + kind : '')}>
-            <span>{kind ? SHARE_LABEL[kind].split(' · ')[0] + ' ' : '📎 '}{file ? file.name : 'Text note (the receiver can save it to Notes)'}</span>
-            {file && <small>{(file.size / 1024 / 1024).toFixed(2)} MB</small>}
-            <button aria-label="Remove attachment" onClick={clearShare}>✕</button>
+      {canWrite ? (
+        <footer className="composer">
+          <Err e={err} />
+          {(file || kind) && (
+            <div className={'composer__file' + (kind ? ' share--' + kind : '')}>
+              <span>{kind ? SHARE_LABEL[kind].split(' · ')[0] + ' ' : '📎 '}{file ? file.name : 'Text note (the receiver can save it to Notes)'}</span>
+              {file && <small>{(file.size / 1024 / 1024).toFixed(2)} MB</small>}
+              <button aria-label="Remove attachment" onClick={clearShare}>✕</button>
+            </div>
+          )}
+          <div className="composer__row">
+            <div className="composer__share">
+              <button className="composer__attach" aria-haspopup="menu" aria-expanded={shareMenu} title="Share a file or one of your notes" onClick={() => setShareMenu(o => !o)}>＋</button>
+              {shareMenu && (
+                <div className="composer__pop" role="menu">
+                  <div className="composer__poph">My notes</div>
+                  <button role="menuitem" onClick={() => { setShareMenu(false); setPicking(true); }}>📒 One of my notes <small>text or PDF from your Notes</small></button>
+                  <div className="composer__poph">Share a PDF</div>
+                  <button role="menuitem" onClick={() => choose('book')}>📕 Book <small>receiver can save to Books</small></button>
+                  <button role="menuitem" onClick={() => choose('note')}>📝 Notes PDF <small>receiver can save to Notes</small></button>
+                  <button role="menuitem" onClick={() => choose('paper')}>🔬 Research paper <small>read only</small></button>
+                  <div className="composer__poph">Share text</div>
+                  <button role="menuitem" onClick={shareText}>✍️ Write a text note <small>receiver can save it to Notes</small></button>
+                  <div className="composer__poph">Other</div>
+                  <button role="menuitem" onClick={() => choose(null)}>🖼️ Image / other file</button>
+                </div>
+              )}
+              <input ref={fileRef} type="file" hidden style={{ display: 'none' }} onChange={onFileChosen} />
+            </div>
+            <textarea ref={taRef} rows={1} value={text} maxLength={limit}
+              placeholder={isNew ? `Write a short message request to ${name}…` : kind === 'note' && !file ? 'Write the text note to share…' : `Message ${name}…  (Enter to send, Shift+Enter for a new line)`}
+              onChange={e => { setText(e.target.value); grow(); }}
+              onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }} />
+            <button className="pill" disabled={busy || (!text.trim() && !file)} onClick={send}>{isNew ? 'Send request ➤' : 'Send ➤'}</button>
           </div>
-        )}
-        <div className="composer__row">
-          <div className="composer__share">
-            <button className="composer__attach" aria-haspopup="menu" aria-expanded={shareMenu} title="Share a PDF, text or file" onClick={() => setShareMenu(o => !o)}>＋</button>
-            {shareMenu && (
-              <div className="composer__pop" role="menu">
-                <div className="composer__poph">Share a PDF</div>
-                <button role="menuitem" onClick={() => choose('book')}>📕 Book <small>receiver can save to Books</small></button>
-                <button role="menuitem" onClick={() => choose('note')}>📝 Notes <small>receiver can save to Notes</small></button>
-                <button role="menuitem" onClick={() => choose('paper')}>🔬 Research paper <small>read only</small></button>
-                <div className="composer__poph">Share text</div>
-                <button role="menuitem" onClick={shareText}>✍️ Text note <small>receiver can save to Notes</small></button>
-                <div className="composer__poph">Other</div>
-                <button role="menuitem" onClick={() => choose(null)}>🖼️ Image / other file</button>
-              </div>
-            )}
-            <input ref={fileRef} type="file" hidden style={{ display: 'none' }} onChange={onFileChosen} />
-          </div>
-          <textarea ref={taRef} rows={1} value={text} maxLength={4000}
-            placeholder={kind === 'note' && !file ? 'Write the text note to share…' : `Message ${name}…  (Enter to send, Shift+Enter for a new line)`}
-            onChange={e => { setText(e.target.value); grow(); }}
-            onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }} />
-          <button className="pill" disabled={busy || (!text.trim() && !file)} onClick={send}>Send ➤</button>
-        </div>
-      </footer>
+          {isNew && <small className="composer__count">{text.length}/{REQUEST_MAX} · only one message until {name} accepts</small>}
+        </footer>
+      ) : (
+        <footer className="composer composer--locked">
+          {cs === null ? 'Loading…'
+            : askedMe ? `Accept ${name}'s request above to reply.`
+              : waiting ? `Waiting for ${name} to accept your request.`
+                : iDeclined ? 'Accept the request above to chat.'
+                  : 'You cannot send messages in this conversation.'}
+        </footer>
+      )}
+
+      {picking && <NotePicker onClose={() => setPicking(false)} onPick={shareNote} />}
     </>
   );
 }
 
 /* ------------------------------------------------------------------ main page */
-type Holder = { resource_id: number; owner_id: string; title: string; author: string; username: string; tier: string; kind: 'book' | 'paper'; field?: string | null };
+type Holder = {
+  resource_id: number; owner_id: string; title: string; author: string; username: string; tier: string; kind: 'book' | 'paper';
+  field?: string | null; publication_name?: string | null; year?: number | null; rated_count?: number; accuracy_pct?: number | null;
+};
 
 export function Messages({ me }: { me: any }) {
   const { uid } = useParams(), nav = useNavigate(), { state } = useLocation() as { state: any };
   const [tab, setTab] = useState<'chats' | 'requests'>('chats'), [dir, setDir] = useState<'to' | 'from'>('to'), [flt, setFlt] = useState<'all' | 'open' | 'done'>('all');
   const [inbox, reloadInbox] = useLoad('/inbox'), [toMe, rt] = useLoad('/requests?dir=to'), [fromMe, rf] = useLoad('/requests?dir=from');
+  const [dmTo, rdt] = useLoad('/message-requests?dir=to'), [dmFrom, rdf] = useLoad('/message-requests?dir=from');
   const [conns] = useLoad('/connections');
   const reqs = useRequestStatus();
-  const [q, setQ] = useState(''), [holders, setHolders] = useState<Holder[]>([]), [searching, setSearching] = useState(false);
+  const [q, setQ] = useState(''), [kindF, setKindF] = useState<'all' | 'book' | 'paper'>('all');
+  const [holders, setHolders] = useState<Holder[]>([]), [searching, setSearching] = useState(false);
   const [note, setNote] = useState<{ k: 'ok' | 'err'; t: string } | null>(null), [busyId, setBusyId] = useState<number | string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null), noteTimer = useRef<any>(null), names = useRef<Record<string, string>>({});
 
   const flash = (k: 'ok' | 'err', t: string) => { setNote({ k, t }); clearTimeout(noteTimer.current); noteTimer.current = setTimeout(() => setNote(null), 4500); };
-  const refreshAll = () => { reloadInbox(); rt(); rf(); };
+  const refreshAll = () => { reloadInbox(); rt(); rf(); rdt(); rdf(); };
   useEffect(() => { const i = setInterval(refreshAll, 8000); return () => { clearInterval(i); clearTimeout(noteTimer.current); }; }, []);
 
-  // Search by BOOK / RESEARCH PAPER topic: finds members who hold a matching book or paper (title, author, journal, DOI or field).
+  // Search by CONTENT, not by username: finds members (profile open / sharing on) who hold a matching book or research paper
+  // (title, author, journal, DOI, field or keyword).
+  const term = q.trim();
   useEffect(() => {
-    const s = q.trim();
-    if (s.length < 2) { setHolders([]); setSearching(false); return; }
+    if (term.length < 2) { setHolders([]); setSearching(false); return; }
     let live = true; setSearching(true);
     const t = setTimeout(async () => {
       try {
-        const look = (kind: 'book' | 'paper'): Promise<any[]> => api('/items/search?' + new URLSearchParams({ kind, q: s }).toString()).then(r => L(r).map(x => ({ ...x, kind }))).catch((): any[] => []);
-        const [b, p] = await Promise.all([look('book'), look('paper')]);
+        const look = (kind: 'book' | 'paper'): Promise<any[]> => api('/items/search?' + new URLSearchParams({ kind, q: term }).toString()).then(r => L(r).map(x => ({ ...x, kind }))).catch((): any[] => []);
+        const [b, p] = await Promise.all([kindF === 'paper' ? Promise.resolve([]) : look('book'), kindF === 'book' ? Promise.resolve([]) : look('paper')]);
         if (live) setHolders([...b, ...p] as Holder[]);
       } finally { if (live) setSearching(false); }
     }, 300);
     return () => { live = false; clearTimeout(t); };
-  }, [q]);
+  }, [term, kindF]);
 
   const chats = L(inbox).map(c => ({ ...c, unread: !!c.unread && c.partner_id !== uid }));
-  // "Connected" = people I already chat with + people I have an accepted / completed request with. Never strangers.
+  // "Connected" = people I already chat with (accepted) + people I have an accepted / completed file request with.
   const contactMap = new Map<string, { id: string; username: string; chat?: any }>();
   chats.forEach(c => contactMap.set(c.partner_id, { id: c.partner_id, username: c.username, chat: c }));
   L(conns).forEach(c => { if (!contactMap.has(c.id)) contactMap.set(c.id, { id: c.id, username: c.username }); });
   const contacts = [...contactMap.values()];
   contacts.forEach(c => { names.current[c.id] = c.username; });
   holders.forEach(h => { names.current[h.owner_id] = h.username; });
+  L(dmTo).concat(L(dmFrom)).forEach(x => { names.current[x.peer_id] = x.username; });
   if (uid && state?.name) names.current[uid] = state.name;
   const activeName = uid ? names.current[uid] || 'Conversation' : '';
 
-  const term = q.trim().toLowerCase();
-  const matchedContacts = contacts.filter(c => String(c.username).toLowerCase().includes(term));
   const chatOnly = contacts.filter(c => !c.chat); // connected, but no message yet
   const unreadCount = chats.filter(c => c.unread).length;
 
   // group the book / paper matches by the member who holds them
   const owners = useMemo(() => {
-    const m = new Map<string, { owner_id: string; username: string; tier: string; items: Holder[] }>();
-    holders.forEach(h => { const e = m.get(h.owner_id) ?? { owner_id: h.owner_id, username: h.username, tier: h.tier, items: [] }; e.items.push(h); m.set(h.owner_id, e); });
+    const m = new Map<string, { owner_id: string; username: string; tier: string; rated: number; pct: number | null; items: Holder[] }>();
+    holders.forEach(h => {
+      const e = m.get(h.owner_id) ?? { owner_id: h.owner_id, username: h.username, tier: h.tier, rated: h.rated_count ?? 0, pct: h.accuracy_pct ?? null, items: [] };
+      e.items.push(h); m.set(h.owner_id, e);
+    });
     return [...m.values()];
   }, [holders]);
 
-  const toList = L(toMe), fromList = L(fromMe);
-  const needsMe = toList.filter(x => x.status === 'pending' || x.status === 'accepted').length + fromList.filter(x => x.status === 'sent').length;
+  const toList = L(toMe), fromList = L(fromMe), dmToList = L(dmTo), dmFromList = L(dmFrom);
+  const needsMe = dmToList.length + toList.filter(x => x.status === 'pending' || x.status === 'accepted').length + fromList.filter(x => x.status === 'sent').length;
   const reqList = (dir === 'to' ? toList : fromList).filter(x => flt === 'all' || (flt === 'open' ? OPEN_STATUS.includes(x.status) : !OPEN_STATUS.includes(x.status)));
+  const dmList = (dir === 'to' ? dmToList : dmFromList).filter(x => flt === 'all' || (flt === 'open' ? x.status === 'pending' : x.status !== 'pending'));
 
   const openChat = (id: string, name: string) => { setQ(''); nav('/messages/' + id, { state: { name } }); };
 
-  /* ---- request actions ---- */
+  /* ---- message request actions ---- */
+  const answerDm = (x: any, action: 'accept' | 'decline' | 'cancel') =>
+    run('dm' + x.peer_id, () => api('/message-requests/' + x.peer_id, { method: 'PATCH', body: { action } }),
+      action === 'accept' ? `You accepted ${x.username}. You can reply now.` : action === 'decline' ? 'Request declined' : 'Request cancelled')
+      .then(() => { if (action === 'accept') openChat(x.peer_id, x.username); });
+
+  /* ---- file request actions ---- */
   const run = async (id: number | string, job: () => Promise<unknown>, ok: string) => {
     setBusyId(id);
-    try { await job(); flash('ok', ok); rt(); rf(); } catch (e) { flash('err', msgOf(e)); }
+    try { await job(); flash('ok', ok); refreshAll(); } catch (e) { flash('err', msgOf(e)); }
     setBusyId(null);
   };
   const act = (id: number | string, action: string, ok: string) => run(id, () => api('/requests/' + id, { method: 'PATCH', body: { action } }), ok);
@@ -353,7 +492,39 @@ export function Messages({ me }: { me: any }) {
   const saveCopy = (id: number | string) => run(id, () => api(`/requests/${id}/save`, { method: 'POST' }), 'Saved to your collection');
   const requestItem = (h: Holder) => run('h' + h.kind + h.resource_id + h.owner_id,
     async () => { await api('/requests', { method: 'POST', body: { resource_id: h.resource_id, owner_id: h.owner_id } }); reqs.mark(h.resource_id, h.owner_id); },
-    `Request sent to ${h.username}. Track it under Requests.`);
+    `File request sent to ${h.username}. Track it under Requests.`);
+
+  const dmPreview = (x: any) => x.share_kind
+    ? (x.share_kind === 'note' && !x.attachment ? '📝 Shared a personal note' : SHARE_LABEL[x.share_kind as ShareKind].split(' · ')[0] + ' Shared a file')
+    : x.attachment ? '📎 Sent an attachment' : x.body;
+
+  const renderDm = (x: any) => {
+    const off = busyId === 'dm' + x.peer_id, mine = dir === 'to';
+    return (
+      <article className="req" key={'dm' + x.peer_id}>
+        <div className="req__top">
+          <Avatar n={x.username} size={40} />
+          <div className="req__main">
+            <div className="req__line"><b>{x.username}</b><small>{ago(x.created_at)}</small></div>
+            <div className="req__title">💬 {dmPreview(x)}</div>
+          </div>
+          <span className={'chip s-' + (x.status === 'declined' ? 'declined' : 'pending')}>{x.status === 'declined' ? 'Not accepted' : mine ? 'Wants to connect' : 'Waiting'}</span>
+        </div>
+        <p className="req__hint">
+          {mine && `${x.username} sent you a message request. Accept to reply and share files or notes.`}
+          {!mine && x.status === 'pending' && `Waiting for ${x.username} to accept your message request.`}
+          {!mine && x.status === 'declined' && `${x.username} did not accept your message request.`}
+        </p>
+        <div className="req__actions">
+          {mine && <>
+            <button className="pill sm" disabled={off} onClick={() => answerDm(x, 'accept')}>Accept</button>
+            <button className="pill alt sm" disabled={off} onClick={() => answerDm(x, 'decline')}>Decline</button></>}
+          {!mine && x.status === 'pending' && <button className="pill alt sm" disabled={off} onClick={() => answerDm(x, 'cancel')}>Cancel request</button>}
+          <button className="pill alt sm" onClick={() => openChat(x.peer_id, x.username)}>👁 {mine ? 'Read message' : 'Open'}</button>
+        </div>
+      </article>
+    );
+  };
 
   const renderReq = (x: any) => {
     const off = busyId === x.id, mine = dir === 'to';
@@ -406,6 +577,8 @@ export function Messages({ me }: { me: any }) {
     </button>
   );
 
+  const itemMeta = (h: Holder) => [h.author, h.field, h.publication_name, h.year].filter(Boolean).join(' · ');
+
   return (
     <div className="msgs-wrap">
       <div className="msgs-head">
@@ -424,9 +597,16 @@ export function Messages({ me }: { me: any }) {
         <aside className="msgs__list">
           <div className="msgs__search">
             <span aria-hidden="true">🔍</span>
-            <input ref={searchRef} value={q} placeholder="Search a connection, or a book / paper topic" onChange={e => { setQ(e.target.value); setTab('chats'); }} aria-label="Search connections, books and research papers" />
+            <input ref={searchRef} value={q} placeholder="Find members by book, paper or research topic" onChange={e => { setQ(e.target.value); setTab('chats'); }} aria-label="Find members by the books and research papers they have" />
             {q && <button aria-label="Clear search" onClick={() => setQ('')}>✕</button>}
           </div>
+          {term && (
+            <div className="kindchips" role="group" aria-label="What to search">
+              {([['all', 'All'], ['book', '📖 Books'], ['paper', '📄 Research papers']] as const).map(([k, l]) => (
+                <button key={k} aria-pressed={kindF === k} className={kindF === k ? 'on' : ''} onClick={() => setKindF(k)}>{l}</button>
+              ))}
+            </div>
+          )}
 
           <div className="msgs__tabs" role="tablist">
             <button role="tab" aria-selected={tab === 'chats'} className={tab === 'chats' ? 'on' : ''} onClick={() => setTab('chats')}>
@@ -439,43 +619,43 @@ export function Messages({ me }: { me: any }) {
 
           <div className="msgs__scroll">
             {tab === 'chats' && <>
-              {term ? <>
-                {/* 1) connected people whose username matches */}
+              {term ? (
                 <div className="grp">
-                  <div className="grp__t">Your connections</div>
-                  {matchedContacts.length === 0 && <p className="grp__e">No connection matches “{q.trim()}”.</p>}
-                  {matchedContacts.map(contactRow)}
-                </div>
-                {/* 2) members who have a book / research paper matching the search */}
-                {term.length >= 2 && (
-                  <div className="grp">
-                    <div className="grp__t">{searching ? 'Searching books & papers…' : `Members who have “${q.trim()}”`}</div>
-                    {!searching && owners.length === 0 && <p className="grp__e">No member with sharing enabled has a matching book or research paper.</p>}
-                    {owners.map(o => (
-                      <div className="hold" key={o.owner_id}>
-                        <div className="hold__top"><Avatar n={o.username} size={38} /><b>{o.username}</b><TierBadge name={o.tier} />
-                          {contactMap.has(o.owner_id) && <button className="pill alt sm" style={{ margin: 0 }} onClick={() => openChat(o.owner_id, o.username)}>💬</button>}
-                        </div>
-                        <div className="hold__items">
-                          {o.items.map(h => {
-                            const st = reqs.statusOf(h.resource_id, h.owner_id), key = 'h' + h.kind + h.resource_id + h.owner_id;
-                            return (
-                              <div className="hold__item" key={key}>
-                                <span title={h.title}>{h.kind === 'book' ? '📖' : '📄'} {h.title}</span>
-                                <button className="pill sm" disabled={!!st || busyId === key} onClick={() => requestItem(h)}>{st ? REQ_LABEL[st] : 'Request'}</button>
-                              </div>
-                            );
-                          })}
-                        </div>
+                  <div className="grp__t">{term.length < 2 ? 'Keep typing…' : searching ? 'Searching books & papers…' : `Members who have “${term}”`}</div>
+                  {term.length >= 2 && !searching && owners.length === 0 && (
+                    <p className="grp__e">No member with an open profile has a matching {kindF === 'book' ? 'book' : kindF === 'paper' ? 'research paper' : 'book or research paper'}. Try another title, author, topic or keyword.</p>
+                  )}
+                  {owners.map(o => (
+                    <div className="hold" key={o.owner_id}>
+                      <div className="hold__top">
+                        <Avatar n={o.username} size={38} />
+                        <div className="hold__who"><b>{o.username}</b><span><TierBadge name={o.tier} /><Reliability pct={o.pct} rated={o.rated} /></span></div>
+                        <button className="pill sm" style={{ margin: 0 }} title={contactMap.has(o.owner_id) ? 'Open chat' : 'Send a message request'} onClick={() => openChat(o.owner_id, o.username)}>
+                          {contactMap.has(o.owner_id) ? '💬 Chat' : '✉️ Message'}
+                        </button>
                       </div>
-                    ))}
-                  </div>
-                )}
-              </> : <>
+                      <div className="hold__items">
+                        {o.items.map(h => {
+                          const st = reqs.statusOf(h.resource_id, h.owner_id), key = 'h' + h.kind + h.resource_id + h.owner_id;
+                          return (
+                            <div className="hold__item" key={key}>
+                              <div className="hold__what" title={h.title}>
+                                <span>{h.kind === 'book' ? '📖' : '📄'} {h.title}</span>
+                                {itemMeta(h) && <small>{itemMeta(h)}</small>}
+                              </div>
+                              <button className="pill alt sm" disabled={!!st || busyId === key} onClick={() => requestItem(h)}>{st ? REQ_LABEL[st] : 'Request file'}</button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : <>
                 {inbox === null && <p className="grp__e">Loading…</p>}
                 {inbox !== null && contacts.length === 0 && (
-                  <div className="empty"><div>💬</div><b>No connections yet</b><p>Search a book or research paper topic to find members who have it, and send a request. Once they accept, you can message each other.</p>
-                    <button className="pill sm" onClick={() => searchRef.current?.focus()}>Search books &amp; papers</button></div>
+                  <div className="empty"><div>💬</div><b>No chats yet</b><p>Search a book, paper or research topic to find members who have it. Send them a message request, and chat once they accept.</p>
+                    <button className="pill sm" onClick={() => searchRef.current?.focus()}>Find members</button></div>
                 )}
                 {chats.map(c => contactRow({ id: c.partner_id, username: c.username, chat: c }))}
                 {chatOnly.length > 0 && <div className="grp"><div className="grp__t">Connected members</div>{chatOnly.map(contactRow)}</div>}
@@ -484,15 +664,24 @@ export function Messages({ me }: { me: any }) {
 
             {tab === 'requests' && <>
               <div className="cap2">
-                <button className={dir === 'to' ? 'on' : ''} onClick={() => setDir('to')}>To me <b>{toList.filter(x => x.status === 'pending' || x.status === 'accepted').length || ''}</b></button>
+                <button className={dir === 'to' ? 'on' : ''} onClick={() => setDir('to')}>To me <b>{(dmToList.length + toList.filter(x => x.status === 'pending' || x.status === 'accepted').length) || ''}</b></button>
                 <button className={dir === 'from' ? 'on' : ''} onClick={() => setDir('from')}>From me <b>{fromList.filter(x => x.status === 'sent').length || ''}</b></button>
               </div>
               <div className="filters">
                 {([['all', 'All'], ['open', 'Open'], ['done', 'Closed']] as const).map(([k, l]) => <button key={k} className={flt === k ? 'on' : ''} onClick={() => setFlt(k)}>{l}</button>)}
               </div>
+
+              <div className="grp__t">Message requests</div>
+              {(dir === 'to' ? dmTo : dmFrom) === null && <p className="grp__e">Loading…</p>}
+              {dmList.length === 0 && (dir === 'to' ? dmTo : dmFrom) !== null && (
+                <p className="grp__e">{dir === 'to' ? 'No one is waiting for you to accept a message.' : 'You have no waiting message requests. Find a member by book or topic to send one.'}</p>
+              )}
+              {dmList.map(renderDm)}
+
+              <div className="grp__t">File requests</div>
               {(dir === 'to' ? toMe : fromMe) === null && <p className="grp__e">Loading…</p>}
               {reqList.length === 0 && (dir === 'to' ? toMe : fromMe) !== null && (
-                <div className="empty"><div>📭</div><b>Nothing here</b><p>{dir === 'to' ? 'When someone asks for a book or paper you hold, it appears here.' : 'Search a book or paper topic above to find members who have it, then send a request.'}</p></div>
+                <p className="grp__e">{dir === 'to' ? 'When someone asks for a book or paper you hold, it appears here.' : 'Search a book or paper above to find members who have it, then request the file.'}</p>
               )}
               {reqList.map(renderReq)}
             </>}
@@ -507,20 +696,21 @@ export function Messages({ me }: { me: any }) {
             <div className="welcome">
               <div className="welcome__art">✈️</div>
               <h2>Your study conversations</h2>
-              <p>Pick a connection on the left, or search a book or research paper topic to find members who have it.</p>
+              <p>Search a book or research topic to find members who have it, then send them a message request.</p>
               <div className="welcome__cards">
                 <div><b>{contacts.length}</b><span>Connections</span></div>
                 <div><b>{unreadCount}</b><span>Unread</span></div>
                 <div><b>{needsMe}</b><span>Requests need you</span></div>
               </div>
               <div className="welcome__btns">
-                <button className="pill" onClick={() => { setTab('chats'); searchRef.current?.focus(); }}>🔍 Search books &amp; papers</button>
+                <button className="pill" onClick={() => { setTab('chats'); searchRef.current?.focus(); }}>🔍 Find members</button>
                 <button className="pill alt" onClick={() => setTab('requests')}>📚 View requests</button>
               </div>
               <ul className="welcome__tips">
-                <li>Search by username to find people you are already connected with.</li>
-                <li>Search a book or paper topic to see which members have it, then send a request.</li>
-                <li>Share PDFs as Book, Notes or Research paper, or send a text note, with the ＋ button.</li>
+                <li>Search by a book name, a paper title or a research topic. Usernames are not searchable.</li>
+                <li>Only members whose profile is open (resource sharing on) can be found.</li>
+                <li>Send a short message request. The other person accepts it, then you can both chat.</li>
+                <li>Use the ＋ button to share files, PDFs and your own notes.</li>
               </ul>
             </div>
           )}
