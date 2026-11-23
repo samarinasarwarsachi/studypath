@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { api, useLoad } from './api';
 import { Err, L, LoadError, Modal, SHARE_CONFIRM, ShareConsent, SharingStatus, msgOf, openMyFile, tagList } from './shared';
-import { Crumbs, FolderSelect, FolderTiles, LocationChip, dragProps, useFolderBrowser, type Browser } from './Folders';
+import { BackButton, Crumbs, FolderHero, FolderSelect, FolderTiles, LocationChip, dragProps, useFolderBrowser, type Browser } from './Folders';
 import './resources.css';
 import './books.css';
 
@@ -176,13 +176,16 @@ export function Books(_props: { me?: any }) {
 
   return (
     <div>
-      <h1>Books</h1>
-      <p className="bk-sub">Keep your books on a shelf, sort them into folders and track what you have read. To find a book other members share, search in Messages.</p>
+      <BackButton br={br} />
+      {br.curId === null || searching ? <>
+        <h1>Books</h1>
+        <p className="bk-sub">Keep your books on a shelf, sort them into folders and track what you have read. To find a book other members share, search in Messages.</p>
+      </> : <FolderHero br={br} />}
       <SharingStatus />
       <Err e={msg} />
 
       <div className="bk-toolbar">
-        <div className="search"><input aria-label="Filter your books" value={lq} placeholder="Filter by title, author or tag" onChange={e => setLq(e.target.value)} /><span aria-hidden="true">🔍</span></div>
+        <div className="search"><input aria-label="Filter your books" value={lq} placeholder="Filter by title" onChange={e => setLq(e.target.value)} /><span aria-hidden="true">🔍</span></div>
         <select value={lsort} aria-label="Sort" onChange={e => setLsort(e.target.value as typeof lsort)}>
           <option value="added">Recently added</option><option value="title">Title A–Z</option><option value="author">Author A–Z</option>
         </select>

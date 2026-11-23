@@ -162,3 +162,20 @@ test('folders: removing a book keeps the folder, deleting the account removes th
   await pool.query(`delete from auth.users where email = 'fdtidy@test.dev'`);
   assert.equal((await pool.query('select count(*)::int as n from library_folders where id = $1', [f])).rows[0].n, 0, 'cascade removes the folder');
 });
+
+test('books: deleting the final shelf association removes its catalogue entry', { skip }, async () => {
+  const a = await signUp('fdcataloguea'), b = await signUp('fdcatalogueb');
+  const first = await call('POST', '/items', { token: a.token, body: { kind: 'book', title: 'Shared Catalogue Cleanup' } });
+  const shared = await call('POST', '/items', { token: b.token, body: { kind: 'book', title: 'Shared Catalogue Cleanup' } });
+  assert.equal(first.status, 201); assert.equal(shared.status, 201);
+  assert.equal(shared.data.id, first.data.id);
+
+  assert.equal((await call('DELETE', `/items/${first.data.id}`, { token: a.token })).status, 200);
+  assert.equal((await call('GET', '/items?kind=book', { token: b.token })).data.some(i => i.id === first.data.id), true,
+    'another holder keeps the shared catalogue entry');
+  assert.equal((await pool.query('select count(*)::int as n from resources where id = $1', [first.data.id])).rows[0].n, 1);
+
+  assert.equal((await call('DELETE', `/items/${first.data.id}`, { token: b.token })).status, 200);
+  assert.equal((await pool.query('select count(*)::int as n from resources where id = $1', [first.data.id])).rows[0].n, 0,
+    'the catalogue entry is removed with its final shelf association');
+});

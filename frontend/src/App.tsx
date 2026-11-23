@@ -1,4 +1,3 @@
-
 import React, { lazy, Suspense, useEffect, useState } from "react";
 import {
   Routes,
@@ -8,6 +7,7 @@ import {
   Link,
   useLocation,
   useNavigate,
+  useParams,
 } from "react-router-dom";
 import { api, logout, SESSION_CLEARED_EVENT } from "./api";
 import { getSupabaseClient, isSupabaseConfigured } from "./authClient";
@@ -24,14 +24,13 @@ const P = {
   Question: lazy(() => import("./Pages.tsx").then(({ Question }) => ({ default: Question }))),
   Notes: lazy(() => import("./Pages.tsx").then(({ Notes }) => ({ default: Notes }))),
   Collection: lazy(() => import("./Pages.tsx").then(({ Collection }) => ({ default: Collection }))),
-  Messages: lazy(() => import("./Pages.tsx").then(({ Messages }) => ({ default: Messages }))),
-  Chat: lazy(() => import("./Pages.tsx").then(({ Chat }) => ({ default: Chat }))),
   Settings: lazy(() => import("./Pages.tsx").then(({ Settings }) => ({ default: Settings }))),
   Admin: lazy(() => import("./Pages.tsx").then(({ Admin }) => ({ default: Admin }))),
 };
 const NoteEditor = lazy(() => import("./NoteEditor.tsx"));
 const Books = lazy(() => import("./Books.tsx").then(({ Books }) => ({ default: Books })));
 const Research = lazy(() => import("./Research.tsx").then(({ Research }) => ({ default: Research })));
+const Messages = lazy(() => import("./Messages.tsx").then(({ Messages }) => ({ default: Messages })));
 const Assistant = lazy(() => import("./Assistant.tsx"));
 const preloadedModules = new Set<string>();
 
@@ -48,6 +47,9 @@ function preloadRoute(path: string) {
   } else if (path === "/research") {
     moduleName = "research";
     loadModule = () => import("./Research.tsx");
+  } else if (path.startsWith("/messages")) {
+    moduleName = "messages";
+    loadModule = () => import("./Messages.tsx");
   } else if (path === "/assistant") {
     moduleName = "assistant";
     loadModule = () => import("./Assistant.tsx");
@@ -91,6 +93,21 @@ function syncUserTheme(profileTheme?: string) {
   applyTheme(themeId);
 }
 
+/* Old /chat/:uid links open the new Messages page. */
+function ChatRedirect() {
+  const { uid } = useParams();
+  const { state } = useLocation();
+  return <Navigate to={"/messages/" + uid} state={state} replace />;
+}
+
+/* The speech-bubble icon is drawn as SVG: the old text glyph did not render on macOS and showed an empty box. */
+const MessageIcon = () => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-3.6-.8L3 21l1.9-5.1A8.4 8.4 0 0 1 3.5 11.5 8.5 8.5 0 0 1 12 3a8.5 8.5 0 0 1 9 8.5Z" />
+    <path d="M8 10.5h8M8 14h5" />
+  </svg>
+);
+
 const PRIMARY_LINKS: [string, string, string][] = [
   ["/", "🏠", "Home"],
   ["/courses", "🎓", "Courses"],
@@ -103,10 +120,12 @@ function Shell({
   me,
   setMe,
   unread,
+  dmCount,
 }: {
   me: any;
   setMe: (m: any) => void;
   unread: number;
+  dmCount: number;
 }) {
   const location = useLocation();
   const isEditor = location.pathname.startsWith("/notes/edit/");
@@ -146,7 +165,10 @@ function Shell({
               title="Messages"
               aria-label="Messages"
             >
-              <span>🗪</span>
+              <MessageIcon />
+              {dmCount > 0 && (
+                <b className="topbar__badge">{dmCount}</b>
+              )}
             </NavLink>
 
             <NavLink
@@ -230,8 +252,9 @@ function Shell({
                 {R("/research", <Research me={me} />)}
 
                 {/* Existing messaging features */}
-                {R("/messages", <P.Messages />)}
-                {R("/chat/:uid", <P.Chat me={me} />)}
+                {R("/messages", <Messages me={me} />)}
+                {R("/messages/:uid", <Messages me={me} />)}
+                {R("/chat/:uid", <ChatRedirect />)}
 
                 {/* New AI Assistant from learning branch */}
                 {R("/assistant", <Assistant me={me} />)}
@@ -272,6 +295,7 @@ export default function App() {
   const [me, setMe] = useState<any>(null);
   const [authed, setAuthed] = useState(!!localStorage.token);
   const [unread, setUnread] = useState(0);
+  const [dmCount, setDmCount] = useState(0);
   const [authReady, setAuthReady] = useState(!!localStorage.token);
   const [authError, setAuthError] = useState("");
   const [profileLoading, setProfileLoading] = useState(!!localStorage.token);
@@ -286,6 +310,7 @@ export default function App() {
       setAuthed(false);
       setMe(null);
       setUnread(0);
+      setDmCount(0);
       setAuthError("");
       setProfileError("");
       setProfileLoading(false);
@@ -409,9 +434,21 @@ export default function App() {
         )
         .catch(() => {});
 
-    poll();
+    // Unread chats + message requests waiting for my answer (the badge on the message icon).
+    const pollDm = () =>
+      Promise.all([api("/inbox"), api("/message-requests?dir=to")])
+        .then(([inbox, requests]: any[]) =>
+          setDmCount(
+            (Array.isArray(inbox) ? inbox.filter((c: any) => c.unread).length : 0) +
+              (Array.isArray(requests) ? requests.length : 0)
+          )
+        )
+        .catch(() => {});
 
-    const i = setInterval(poll, 15000);
+    poll();
+    pollDm();
+
+    const i = setInterval(() => { poll(); pollDm(); }, 15000);
     return () => clearInterval(i);
   }, [authed]);
 
@@ -488,5 +525,5 @@ export default function App() {
     );
   }
 
-  return <Shell me={me} setMe={setMe} unread={unread} />;
+  return <Shell me={me} setMe={setMe} unread={unread} dmCount={dmCount} />;
 }

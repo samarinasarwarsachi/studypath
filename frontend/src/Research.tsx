@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { api, useLoad } from './api';
 import { acceptDoi, apa, bibtex, bibtexAll, cleanDoi, lookupDoi } from './citation';
 import { Err, L, LoadError, Modal, Okay, SHARE_CONFIRM, ShareConsent, SharingStatus, msgOf, openMyFile, tagList } from './shared';
-import { Crumbs, FolderSelect, FolderTiles, LocationChip, dragProps, useFolderBrowser, type Browser } from './Folders';
+import { BackButton, Crumbs, FolderHero, FolderSelect, FolderTiles, LocationChip, dragProps, useFolderBrowser, type Browser } from './Folders';
 import './resources.css';
 import './research.css';
 
@@ -89,7 +89,7 @@ function PaperModal({ p, br, onClose, onChanged }: { p: Paper; br: Browser; onCl
       <label className="lbl">Folder</label>
       <FolderSelect folders={br.folders} value={folderId} onChange={setFolderId} rootLabel={br.rootLabel} label="Folder" />
 
-      <label className="lbl">Tags (comma separated, max 8)</label>
+      <label className="lbl">Keywords (comma separated, max 8)</label>
       <input value={tagsText} placeholder="transformers, survey, thesis" onChange={e => setTagsText(e.target.value)} />
       <label className="lbl">My notes (private)</label>
       <textarea rows={5} value={notes} maxLength={4000} placeholder="Key ideas, questions, page numbers…" onChange={e => setNotes(e.target.value)} />
@@ -164,7 +164,8 @@ function AddPaper({ fields, br, onClose, onDone }: { fields: string[]; br: Brows
       <div className="mrow"><input placeholder="Year" inputMode="numeric" maxLength={4} value={f.year} onChange={set('year')} /><input placeholder="Journal / conference" value={f.publication_name} onChange={set('publication_name')} /></div>
       <input placeholder="Field (AI/ML, Cyber Security…)" list="rh-fields" value={f.field} onChange={set('field')} />
       <datalist id="rh-fields">{fields.map(x => <option key={x} value={x} />)}</datalist>
-      <input placeholder="Tags (comma separated)" value={f.tags} onChange={set('tags')} />
+      <label className="lbl" htmlFor="paper-keywords">Keywords (comma separated, max 8)</label>
+      <input id="paper-keywords" placeholder="transformers, survey, thesis" value={f.tags} onChange={set('tags')} />
       <div className="resource-file-row">
         <span>📎 Attach the paper file (optional):</span>
         <label className="resource-file-picker">Choose file<input type="file" onChange={e => { setFile(e.target.files?.[0] ?? null); setAgreed(false); }} /></label>
@@ -180,7 +181,7 @@ function AddPaper({ fields, br, onClose, onDone }: { fields: string[]; br: Brows
 /* ---------- The page ---------- */
 export function Research(_props: { me?: any }) {
   const [mine, rl, loadErr] = useLoad('/items?kind=paper'), [fieldRows] = useLoad('/research-fields');
-  const [lq, setLq] = useState(''), [lfield, setLfield] = useState(''), [onlyFav, setOnlyFav] = useState(false);
+  const [lq, setLq] = useState(''), [lfield, setLfield] = useState(''), [lyear, setLyear] = useState(''), [ljournal, setLjournal] = useState(''), [onlyFav, setOnlyFav] = useState(false);
   const [lsort, setLsort] = useState<'added' | 'title' | 'newest' | 'oldest'>('added');
   const [adding, setAdding] = useState(false), [open, setOpen] = useState<Paper | null>(null), [msg, setMsg] = useState('');
 
@@ -189,15 +190,19 @@ export function Research(_props: { me?: any }) {
   const loading = mine === null; // useLoad starts at null: show "Loading" instead of flashing an empty library
   const allFields: string[] = useMemo(() => L(fieldRows).map((x: { name: string }) => x.name), [fieldRows]);
   const libFields = [...new Set(papers.map(p => p.field || 'General'))].sort();
+  const years = [...new Set(papers.flatMap(p => p.year === null ? [] : [p.year]))].sort((a, b) => b - a);
+  const journals = [...new Set(papers.flatMap(p => p.publication_name?.trim() ? [p.publication_name.trim()] : []))].sort((a, b) => a.localeCompare(b));
   const favCount = papers.filter(p => p.is_favorite).length;
 
-  const searching = !!(lq.trim() || lfield || onlyFav); // filters look across every folder, like searching in Google Drive
-  const clearFilters = () => { setLq(''); setLfield(''); setOnlyFav(false); };
+  const searching = !!(lq.trim() || lfield || lyear || ljournal || onlyFav); // filters look across every folder, like searching in Google Drive
+  const clearFilters = () => { setLq(''); setLfield(''); setLyear(''); setLjournal(''); setOnlyFav(false); };
   const shown = useMemo(() => {
     const q = lq.trim().toLowerCase();
     const list = papers.filter(p =>
-      (!q || [p.title, p.author, p.publication_name, p.field, p.doi, ...p.tags].filter(Boolean).join(' ').toLowerCase().includes(q))
+      (!q || [p.title, p.author, p.publication_name, p.field, p.doi, p.year?.toString(), ...p.tags].filter(Boolean).join(' ').toLowerCase().includes(q))
       && (!lfield || (p.field || 'General') === lfield)
+      && (!lyear || String(p.year ?? '') === lyear)
+      && (!ljournal || p.publication_name?.trim() === ljournal)
       && (!onlyFav || p.is_favorite));
     const yr = (p: Paper, empty: number) => p.year ?? empty;
     return list.sort((a, b) =>
@@ -205,7 +210,7 @@ export function Research(_props: { me?: any }) {
         : lsort === 'newest' ? yr(b, -1) - yr(a, -1)
           : lsort === 'oldest' ? yr(a, 9999) - yr(b, 9999)
             : new Date(b.added_at).getTime() - new Date(a.added_at).getTime());
-  }, [papers, lq, lfield, onlyFav, lsort]);
+  }, [papers, lq, lfield, lyear, ljournal, onlyFav, lsort]);
   const visible = searching ? shown : shown.filter(p => (p.folder_id ?? null) === br.curId); // otherwise only what is in the open folder
   const tiles = br.visibleFolders(lq, searching);
   const exportList = searching ? shown : shown.filter(p => br.within(p.folder_id)); // this folder and everything below it
@@ -218,14 +223,23 @@ export function Research(_props: { me?: any }) {
 
   return (
     <div>
-      <h1> Research Hub</h1>
-      <p className="rh-sub">Organise your papers in folders, cite in one click and read your saved files.</p>
+      <BackButton br={br} />
+      {br.curId === null || searching ? <>
+        <h1>Research Hub</h1>
+        <p className="rh-sub">Organise your papers in folders, cite in one click and read your saved files.</p>
+      </> : <FolderHero br={br} />}
       <SharingStatus />
       <Err e={msg} />
 
       <div className="toolbar">
-        <div className="search"><input aria-label="Filter your library" value={lq} placeholder="Filter by title, author, tag, journal or DOI" onChange={e => setLq(e.target.value)} /><span aria-hidden="true">🔍</span></div>
-        <select value={lsort} aria-label="Sort" onChange={e => setLsort(e.target.value as typeof lsort)}>
+        <div className="search"><input aria-label="Filter your library" value={lq} placeholder="Search title, author, keywords, journal, year or DOI" onChange={e => setLq(e.target.value)} /><span aria-hidden="true">🔍</span></div>
+        <select className="rh-year" aria-label="Filter by year" value={lyear} onChange={e => setLyear(e.target.value)}>
+          <option value="">Any year</option>{years.map(year => <option key={year} value={year}>{year}</option>)}
+        </select>
+        <select className="rh-journal" aria-label="Filter by journal or conference" value={ljournal} onChange={e => setLjournal(e.target.value)}>
+          <option value="">Any journal / conference</option>{journals.map(journal => <option key={journal} value={journal}>{journal}</option>)}
+        </select>
+        <select className="rh-sort" value={lsort} aria-label="Sort" onChange={e => setLsort(e.target.value as typeof lsort)}>
           <option value="added">Recently added</option><option value="title">Title A–Z</option><option value="newest">Year: newest</option><option value="oldest">Year: oldest</option>
         </select>
         <button className="pill sm" onClick={() => setAdding(true)}>＋ Add paper</button>

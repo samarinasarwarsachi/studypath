@@ -450,13 +450,28 @@ test('messaging: inbox, attachments, unread, search, blocking', { skip }, async 
   assert.equal((await call('GET', `/users/search?q=bob_new@test.dev`, { token: a })).data.length, 1, 'exact e-mail finds the user');
   assert.equal((await call('POST', `/messages/${U.alice.id}`, { token: a, body: { body: 'hi me' } })).status, 400);
   assert.equal((await call('POST', `/messages/${U.bob.id}`, { token: a, body: { body: '' } })).status, 400);
-  assert.equal((await call('POST', `/messages/${U.bob.id}`, { token: a, body: { body: 'Hello, can I have your cse2109 note?' } })).status, 201);
+  // First message to someone I am not connected with = a message request (one message only) that they must accept.
+  const first = await call('POST', `/messages/${U.bob.id}`, { token: a, body: { body: 'Hello, can I have your cse2109 note?' } });
+  assert.equal(first.status, 201);
+  const state = (await call('GET', `/conversations/${U.bob.id}`, { token: a })).data;
+  if (state.status === 'pending') {
+    assert.equal(state.i_started, true);
+    assert.equal((await call('POST', `/messages/${U.bob.id}`, { token: a, body: { body: 'second' } })).status, 409, 'only one message until accepted');
+    assert.equal((await call('GET', '/inbox', { token: b })).data.length, 0, 'a waiting request is not in the inbox');
+    const waiting = (await call('GET', '/message-requests?dir=to', { token: b })).data;
+    assert.equal(waiting.length, 1); assert.equal(waiting[0].username, 'alice_1');
+    assert.equal((await call('GET', '/message-requests?dir=from', { token: a })).data.length, 1);
+    assert.equal((await call('PATCH', `/message-requests/${U.alice.id}`, { token: a, body: { action: 'accept' } })).status, 403, 'the sender cannot accept their own request');
+    assert.equal((await call('PATCH', `/message-requests/${U.alice.id}`, { token: b, body: { action: 'accept' } })).status, 200);
+  }
   assert.equal((await call('POST', `/messages/${U.bob.id}`, { token: a, form: fileForm('note.pdf', PDF, { body: 'here' }) })).status, 201);
   assert.equal((await call('POST', `/messages/${U.bob.id}`, { token: a, form: fileForm('x.exe', Buffer.from('MZ')) })).status, 400);
+  assert.equal((await call('POST', `/messages/${U.alice.id}`, { token: b, body: { body: 'sure, sending it' } })).status, 201, 'the receiver can reply after accepting');
   const inbox = (await call('GET', '/inbox', { token: b })).data;
-  assert.equal(inbox[0].username, 'alice_1'); assert.equal(inbox[0].unread, true); assert.equal(inbox.length, 1, 'one row per conversation');
+  assert.equal(inbox[0].username, 'alice_1'); assert.equal(inbox.length, 1, 'one row per conversation');
   const msgs = (await call('GET', `/messages/${U.alice.id}`, { token: b })).data;
   assert.ok(msgs.length >= 3); assert.ok(msgs.some(m => m.attachment));
+  assert.equal((await call('GET', '/inbox', { token: a })).data[0].unread, true);
   assert.equal((await call('GET', '/inbox', { token: b })).data[0].unread, false, 'reading marks the chat as read');
   assert.equal((await call('GET', `/messages/${U.root.id}`, { token: b })).data.length, 0);
   assert.equal((await call('GET', `/messages/${U.bob.id}`, { token: U.root.token })).data.length, 0, 'third parties never see a conversation');

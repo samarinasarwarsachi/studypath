@@ -2,7 +2,8 @@ import { Router } from 'express';
 import { one, rows, query, tx } from '../db.js';
 import { wrap, bad, notFound } from '../middleware/errors.js';
 import { upload, saveUpload, discardFile, inspectUpload } from '../services/files.js';
-import { notifyNewMessage } from '../services/notify.js';
+import { notify, notifyNewMessage } from '../services/notify.js';
+import { decrypt, encrypt } from '../services/crypto.js';
 import { limit, byUser } from '../middleware/limits.js';
 import * as v from '../middleware/validate.js';
 import type { AppDependencies } from '../types/app.js';
@@ -10,7 +11,66 @@ import type { AppDependencies } from '../types/app.js';
 const isBlocked = (db, a, b) => db.one(
   'select 1 from blocks where (blocker_id = $1 and blocked_id = $2) or (blocker_id = $2 and blocked_id = $1)', [a, b]);
 
-/** 1-to-1 messaging, user search, blocking (FR-32..36, UC-10). */
+const REQUEST_MAX_CHARS = 500;      // the first message to a stranger is a short request
+const NOTE_TEXT_MAX_CHARS = 20000;  // a shared text note
+const REQUESTS_PER_DAY = 20;        // new message requests one student may start per day
+
+/** Plain text from a note's HTML (line breaks kept, tags removed). */
+const htmlToText = (html: string) => String(html || '')
+  .replace(/<\s*br\s*\/?>/gi, '\n')
+  .replace(/<\/(p|div|h[1-6]|li|tr|blockquote|pre)>/gi, '\n')
+  .replace(/<li[^>]*>/gi, '• ')
+  .replace(/<[^>]*>/g, '')
+  .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&')
+  .replace(/\n{3,}/g, '\n\n').trim();
+
+/** Plain text -> simple note HTML (escaped, paragraphs and line breaks kept), so a saved text note keeps its layout. */
+const textToHtml = (text: string) => String(text || '').split(/\n{2,}/)
+  .map(par => '<p>' + par.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').trim().replace(/\n/g, '<br>') + '</p>').join('');
+
+/**
+ * Find (or create) the conversation between me and `other` and decide whether I may write in it.
+ *   no conversation yet, not connected  -> a new PENDING message request (I started it)
+ *   no conversation yet, connected      -> a normal conversation
+ *   pending, I started it               -> I already sent my request: wait for them (409)
+ *   declined, I started it              -> not allowed (403)
+ *   pending / declined, THEY started it -> I am writing back, which accepts the request
+ * Must run inside a transaction (the row is locked).
+ */
+async function openConversation(t, me: string, other: string) {
+  const pair = `user_low_id = least($1::uuid,$2::uuid) and user_high_id = greatest($1::uuid,$2::uuid)`;
+  const connected = !!(await t.one('select 1 from v_connections where user_id = $1 and peer_id = $2 limit 1', [me, other]));
+  let conv = await t.one(`select id, user_low_id, status, initiated_by from conversations where ${pair} for update`, [me, other]);
+
+  if (!conv) {
+    if (!connected) {
+      const { n } = await t.one(
+        `select count(*)::int as n from conversations
+          where initiated_by = $1 and created_at > now() - interval '1 day'`, [me]);
+      if (n >= REQUESTS_PER_DAY) bad('You have started many message requests today. Please wait for replies before sending more.', 429);
+    }
+    conv = await t.one(
+      `insert into conversations(user_low_id, user_high_id, status, initiated_by)
+       values (least($1::uuid,$2::uuid), greatest($1::uuid,$2::uuid), $3, $1)
+       on conflict (user_low_id, user_high_id) do update set user_low_id = excluded.user_low_id
+       returning id, user_low_id, status, initiated_by`, [me, other, connected ? 'accepted' : 'pending']);
+    return { conv, isRequest: conv.status === 'pending' && conv.initiated_by === me, accepted: false };
+  }
+  if (conv.status === 'accepted') return { conv, isRequest: false, accepted: false };
+
+  if (conv.initiated_by === me) {
+    if (connected) { // they became connections through a file request in the meantime
+      await t.query(`update conversations set status = 'accepted' where id = $1`, [conv.id]);
+      return { conv: { ...conv, status: 'accepted' }, isRequest: false, accepted: false };
+    }
+    if (conv.status === 'pending') bad('Your message request is waiting to be accepted. You can write again once they accept it.', 409);
+    bad('This member did not accept your message request.', 403);
+  }
+  await t.query(`update conversations set status = 'accepted' where id = $1`, [conv.id]);
+  return { conv: { ...conv, status: 'accepted' }, isRequest: false, accepted: true };
+}
+
+/** 1-to-1 messaging, message requests, user search, blocking (FR-32..36, UC-10). */
 export default function messageRoutes({ storage }: Pick<AppDependencies, 'storage'>) {
   const r = Router();
 
@@ -23,7 +83,8 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
         order by username limit 20`, [req.user.id, v.like(q), q.toLowerCase()]));
   }));
 
-  // Inbox: one row per conversation, newest first, with unread flag (FR-33).
+  // Inbox: one row per ACCEPTED conversation, newest first, with unread flag (FR-33).
+  // Message requests that are still waiting (or declined) live under /message-requests.
   r.get('/inbox', wrap(async (req, res) => {
     res.json(await rows(
       `select pr.partner_id, u.username, m.body, (m.file_id is not null) as attachment, m.share_kind, m.created_at,
@@ -34,8 +95,69 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
          join users u on u.id = pr.partner_id
          join lateral (select * from messages mm where mm.conversation_id = c.id and not mm.is_removed
                         order by mm.created_at desc, mm.id desc limit 1) m on true
-        where $1 in (c.user_low_id, c.user_high_id)
+        where $1 in (c.user_low_id, c.user_high_id) and c.status = 'accepted'
+          and not exists (select 1 from blocks b where (b.blocker_id = $1 and b.blocked_id = pr.partner_id)
+                                                    or (b.blocker_id = pr.partner_id and b.blocked_id = $1))
         order by m.created_at desc limit 100`, [req.user.id]));
+  }));
+
+  // ---- Message requests -------------------------------------------------------------------
+  // dir=to   : requests other students sent ME that wait for my answer
+  // dir=from : requests I sent that are still waiting, or were declined
+  r.get('/message-requests', wrap(async (req, res) => {
+    const dir = v.oneOf(req.query.dir ?? 'to', ['to', 'from'], 'dir');
+    res.json(await rows(
+      `select pr.peer_id, u.username, t.name as tier, c.status, c.created_at,
+              m.body, (m.file_id is not null) as attachment, m.share_kind, m.created_at as sent_at
+         from conversations c
+         cross join lateral (select case when c.user_low_id = $1 then c.user_high_id else c.user_low_id end as peer_id) pr
+         join users u on u.id = pr.peer_id
+         join user_profiles p on p.user_id = u.id
+         join membership_tiers t on t.id = p.tier_id
+         join lateral (select * from messages mm where mm.conversation_id = c.id and not mm.is_removed
+                        order by mm.created_at asc, mm.id asc limit 1) m on true
+        where $1 in (c.user_low_id, c.user_high_id)
+          and ( ($2 = 'to'   and c.initiated_by = pr.peer_id and c.status = 'pending')
+             or ($2 = 'from' and c.initiated_by = $1         and c.status in ('pending','declined')) )
+          and not exists (select 1 from blocks b where (b.blocker_id = $1 and b.blocked_id = pr.peer_id)
+                                                    or (b.blocker_id = pr.peer_id and b.blocked_id = $1))
+        order by c.created_at desc limit 100`, [req.user.id, dir]));
+  }));
+
+  // State of my conversation with one person, so the chat knows whether it is a request, accepted, or declined.
+  r.get('/conversations/:uid', wrap(async (req, res) => {
+    const other = v.uuid(req.params.uid, 'user id');
+    const conv = await one(
+      `select status, initiated_by from conversations
+        where user_low_id = least($1::uuid,$2::uuid) and user_high_id = greatest($1::uuid,$2::uuid)`, [req.user.id, other]);
+    const connected = !!(await one('select 1 from v_connections where user_id = $1 and peer_id = $2 limit 1', [req.user.id, other]));
+    if (!conv) return res.json({ status: connected ? 'accepted' : 'none', i_started: false, connected });
+    res.json({ status: conv.status, i_started: conv.initiated_by === req.user.id, connected });
+  }));
+
+  // accept / decline (the receiver) or cancel (the sender, while it is still waiting)
+  r.patch('/message-requests/:uid', limit({ max: 120, key: byUser }), wrap(async (req, res) => {
+    const other = v.uuid(req.params.uid, 'user id');
+    const action = v.oneOf(req.body.action, ['accept', 'decline', 'cancel'], 'action');
+    if (await isBlocked({ one }, req.user.id, other)) bad('Not allowed', 403);
+    const conv = await one(
+      `select id, status, initiated_by from conversations
+        where user_low_id = least($1::uuid,$2::uuid) and user_high_id = greatest($1::uuid,$2::uuid)`, [req.user.id, other]);
+    if (!conv || conv.status === 'accepted') notFound('Message request');
+
+    if (action === 'cancel') {
+      if (conv.initiated_by !== req.user.id || conv.status !== 'pending') bad('Only your own waiting request can be cancelled', 403);
+      await query('delete from conversations where id = $1', [conv.id]); // its messages go with it
+      return res.json({ ok: true, status: 'cancelled' });
+    }
+    if (conv.initiated_by !== other) bad('Only the person who received the request can answer it', 403);
+    if (action === 'decline') {
+      await query(`update conversations set status = 'declined' where id = $1`, [conv.id]);
+      return res.json({ ok: true, status: 'declined' });
+    }
+    await query(`update conversations set status = 'accepted' where id = $1`, [conv.id]);
+    await notify({ one, query }, { userId: other, actorId: req.user.id, type: 'new_message', message: `${req.user.username} accepted your message request` });
+    res.json({ ok: true, status: 'accepted' });
   }));
 
   // Messages with one person; attachments become short-lived signed URLs; marks the chat as read (FR-34).
@@ -84,22 +206,68 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
     const fileRow = req.file ? await saveUpload({ db, storage, userId: req.user.id, file: req.file }) : null;
     try {
       const msg = await tx(async t => {
-        const conv = await t.one(
-          `insert into conversations(user_low_id, user_high_id)
-           values (least($1::uuid,$2::uuid), greatest($1::uuid,$2::uuid))
-           on conflict (user_low_id, user_high_id) do update set user_low_id = excluded.user_low_id
-           returning id, user_low_id`, [req.user.id, other]);
+        const { conv, isRequest, accepted } = await openConversation(t, req.user.id, other);
+        if (isRequest && body.length > REQUEST_MAX_CHARS) bad(`Keep your message request under ${REQUEST_MAX_CHARS} characters`);
         const m = await t.one(
           `insert into messages(conversation_id, sender_id, body, file_id, share_kind) values ($1,$2,$3,$4,$5)
            returning id, sender_id, body, share_kind, created_at`, [conv.id, req.user.id, body || null, fileRow?.id ?? null, shareKind]);
         await t.query(
           `update conversations set last_message_at = $2, ${conv.user_low_id === req.user.id ? 'last_read_low_at' : 'last_read_high_at'} = $2 where id = $1`,
           [conv.id, m.created_at]);
-        await notifyNewMessage(t, { userId: other, actorId: req.user.id, messageId: m.id, username: req.user.username });
-        return m;
+        if (isRequest) await notify(t, { userId: other, actorId: req.user.id, type: 'new_message', message: `${req.user.username} sent you a message request`, messageId: m.id });
+        else if (accepted) await notify(t, { userId: other, actorId: req.user.id, type: 'new_message', message: `${req.user.username} accepted your message request and replied`, messageId: m.id });
+        else await notifyNewMessage(t, { userId: other, actorId: req.user.id, messageId: m.id, username: req.user.username });
+        return { ...m, status: conv.status };
       });
       res.status(201).json({ ...msg, attachment: fileRow ? await storage.signedUrl(fileRow.storage_key) : null, attachment_name: fileRow?.original_name ?? null });
     } catch (err) { await discardFile({ db, storage, fileRow }); throw err; }
+  }));
+
+  // ---- Share one of MY OWN notes in a chat (a text note is sent as text, an uploaded PDF note as the PDF itself).
+  r.post('/messages/:uid/share-note', limit({ max: 60, key: byUser }), wrap(async (req, res) => {
+    const other = v.uuid(req.params.uid, 'user id');
+    if (other === req.user.id) bad('You cannot message yourself');
+    const noteId = v.id(req.body.note_id);
+    const caption = v.str(req.body.body ?? '', { name: 'Message', max: REQUEST_MAX_CHARS });
+    if (!(await one(`select 1 from users where id = $1 and status = 'active'`, [other]))) notFound('User');
+    if (await isBlocked({ one }, req.user.id, other)) bad('Not allowed', 403);
+
+    const note = await one(
+      `select n.id, n.title, n.content, n.file_id, f.mime_type
+         from notes n
+         join note_collections c on c.id = n.collection_id
+         left join files f on f.id = n.file_id and f.deleted_at is null
+        where n.id = $1 and c.user_id = $2`, [noteId, req.user.id]);
+    if (!note) notFound('Note');
+
+    let body: string | null = null, fileId: number | null = null, shareKind: string | null = 'note';
+    if (note.file_id && note.mime_type) {           // an uploaded note: share the file itself
+      fileId = note.file_id;
+      body = caption || null;
+      if (note.mime_type !== 'application/pdf') shareKind = null; // images / other files are sent as a normal attachment
+    } else {                                        // a written note: share its text
+      let text = '';
+      try { text = htmlToText(decrypt(note.content, req.user.id)); } catch { text = ''; }
+      if (!text) bad('This note is empty, so there is nothing to share');
+      const title = String(note.title || '').trim();
+      const full = (title ? title + '\n\n' : '') + text;
+      body = full.length > NOTE_TEXT_MAX_CHARS ? full.slice(0, NOTE_TEXT_MAX_CHARS) + '\n\n… (shortened)' : full;
+    }
+
+    const msg = await tx(async t => {
+      const { conv, isRequest, accepted } = await openConversation(t, req.user.id, other);
+      const m = await t.one(
+        `insert into messages(conversation_id, sender_id, body, file_id, share_kind) values ($1,$2,$3,$4,$5)
+         returning id, sender_id, body, share_kind, created_at`, [conv.id, req.user.id, body, fileId, shareKind]);
+      await t.query(
+        `update conversations set last_message_at = $2, ${conv.user_low_id === req.user.id ? 'last_read_low_at' : 'last_read_high_at'} = $2 where id = $1`,
+        [conv.id, m.created_at]);
+      if (isRequest) await notify(t, { userId: other, actorId: req.user.id, type: 'new_message', message: `${req.user.username} sent you a message request`, messageId: m.id });
+      else if (accepted) await notify(t, { userId: other, actorId: req.user.id, type: 'new_message', message: `${req.user.username} accepted your message request and replied`, messageId: m.id });
+      else await notifyNewMessage(t, { userId: other, actorId: req.user.id, messageId: m.id, username: req.user.username });
+      return { ...m, status: conv.status };
+    });
+    res.status(201).json(msg);
   }));
 
   // ---- Save a shared PDF / text note I RECEIVED into my own library.
@@ -155,7 +323,7 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
       return t.one(
         `insert into notes(collection_id, file_id, title, lecture_no, paper, paper_color, content)
          values ($1,$2,$3,$4,'plain'::paper_type,'#FFFFFF',$5) returning id, title`,
-        [col.id, m.file_id, title || `Lecture_${n}`, n, m.file_id ? null : m.body]);
+        [col.id, m.file_id, title || `Lecture_${n}`, n, m.file_id ? null : encrypt(textToHtml(m.body), req.user.id)]);
     });
     res.json({ ok: true, kind: 'note', id: note.id, title: note.title, collection });
   }));

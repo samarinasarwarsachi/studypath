@@ -6,16 +6,35 @@
 .fd-crumb.cur{background:var(--soft);border-color:var(--line);cursor:default}
 .fd-search{margin:12px 0 8px;font-size:14px;font-weight:700;opacity:.85}
 
-.fd-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px;margin:10px 0 16px}
-.fd-tile{display:flex;align-items:center;gap:2px;border:1px solid var(--line);background:var(--soft);border-radius:16px;padding:4px 8px 4px 4px;transition:transform .15s;cursor:grab}
-.fd-tile:hover{transform:translateY(-2px)}
-.fd-open{flex:1;min-width:0;display:flex;align-items:center;gap:10px;border:0;background:none;color:var(--ink);font:inherit;text-align:left;padding:8px;border-radius:12px;cursor:pointer}
-.fd-ico{font-size:30px;line-height:1;flex:none}
-.fd-txt{min-width:0;display:flex;flex-direction:column}
-.fd-txt b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.fd-txt small{opacity:.8}
-.fd-act{flex:none;border:0;background:none;font-size:15px;line-height:1;cursor:pointer;padding:7px;border-radius:10px;opacity:.65}
-.fd-act:hover,.fd-act:focus-visible{opacity:1;background:var(--line)}
+.fd-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:16px;margin:14px 0 18px}
+/* Folder card: same look as a book card (coloured cover with initials, name, buttons) */
+.fd-tile{position:relative;display:flex;flex-direction:column;min-width:0;border-radius:20px;background:var(--soft);border:1px solid var(--line);color:var(--ink);transition:transform .15s,box-shadow .15s;cursor:grab}
+.fd-tile:hover{transform:translateY(-3px);box-shadow:0 8px 20px rgba(24,78,96,.18)}
+.fd-cover{position:relative;display:flex;align-items:center;justify-content:center;width:100%;height:130px;flex:none;border:0;border-radius:19px 19px 0 0;color:#fff;font:inherit;cursor:pointer;overflow:hidden}
+.fd-initials{font-size:34px;font-weight:800;letter-spacing:2px;user-select:none}
+.fd-badge{position:absolute;left:10px;bottom:9px;font-size:11px;font-weight:800;padding:2px 10px;border-radius:999px;background:rgba(255,255,255,.22);backdrop-filter:blur(4px)}
+.fd-body{padding:12px 14px 14px;display:flex;flex-direction:column;gap:6px;flex:1}
+.fd-name{font-size:15.5px;line-height:1.3;display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere}
+.fd-count{font-size:13px;opacity:.85}
+.fd-body .pill{margin:0;width:100%}
+.fd-menu{position:absolute;top:8px;right:8px;z-index:3}
+.fd-menu-trigger{display:grid;place-items:center;width:30px;height:30px;border:1px solid rgba(255,255,255,.48);border-radius:50%;background:rgba(255,255,255,.78);color:#164d63;font:inherit;font-size:21px;font-weight:800;line-height:1;cursor:pointer}
+.fd-menu-trigger:hover,.fd-menu-trigger:focus-visible{background:#fff;outline:2px solid rgba(255,255,255,.75);outline-offset:2px}
+.fd-menu-pop{position:absolute;top:calc(100% + 6px);right:0;min-width:132px;padding:5px;background:var(--card,#fff);color:var(--ink);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.18);display:flex;flex-direction:column}
+.fd-menu-pop button{border:0;background:transparent;color:inherit;text-align:left;font:inherit;font-size:13px;font-weight:650;padding:9px 11px;border-radius:8px;cursor:pointer}
+.fd-menu-pop button:hover,.fd-menu-pop button:focus-visible{background:var(--soft)}
+.fd-menu-pop button.danger{color:#c63838;border-top:1px solid var(--line);border-radius:0 0 8px 8px}
+
+/* Back button (same round button as the Notes pages) and the header card inside a folder */
+.fd-backbtn{margin:0 0 14px}
+/* Folder header: full width (lines up with the search/filter row below), but short in height */
+.page-hero.fd-hero{max-width:none;width:100%;box-sizing:border-box;margin:0 0 14px;padding:14px 22px;gap:12px;align-items:center}
+.page-hero.fd-hero .page-hero__info h1{margin:0 0 2px;font-size:clamp(22px,2.4vw,28px);line-height:1.2}
+.page-hero.fd-hero .page-hero__info p{font-size:14px;line-height:1.3}
+.page-hero.fd-hero>.pill{flex:none;margin:0}
+@media(max-width:600px){.page-hero.fd-hero{padding:12px 14px;flex-direction:row;flex-wrap:wrap}}
+
+@media(max-width:420px){.fd-grid{gap:10px;grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}.fd-cover{height:112px}.fd-body{padding:11px 12px 12px}}
 
 /* something is being dragged over a folder or a name in the path bar */
 .fd-crumb.over,.fd-tile.over{outline:3px dashed var(--pill);outline-offset:2px;background:var(--soft)}

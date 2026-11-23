@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { api, useLoad } from './api';
 import { Err, L, Modal, msgOf } from './shared';
 import './folders.css';
@@ -45,6 +46,12 @@ export const flattenFolders = (folders: Folder[]): { id: number; depth: number; 
   walk(null, 0);
   return out;
 };
+
+/* ---------- Folder look: same coloured cover + initials as a book card ---------- */
+const COVERS: [string, string][] = [['#3b8aa5', '#2b5f86'], ['#8e5ea2', '#5b3a78'], ['#d1693b', '#a14a22'], ['#2e9d5b', '#1f6f40'], ['#c2547a', '#8d3355'], ['#4f6bd8', '#33479a']];
+const hashOf = (s: string) => { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0; return h; };
+export const coverStyle = (name: string): React.CSSProperties => { const [a, b] = COVERS[hashOf(name) % COVERS.length]; return { background: `linear-gradient(135deg, ${a}, ${b})` }; };
+export const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map(w => Array.from(w)[0]).join('').toUpperCase() || '📁';
 
 /* ---------- Drag and drop ---------- */
 
@@ -172,17 +179,78 @@ export function Crumbs({ br }: { br: Browser }) {
 
 function FolderTile({ br, f }: { br: Browser; f: Folder }) {
   const dt = useDropTarget(br.drop(f.id));
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!menuOpen) return;
+    const closeOutside = (event: Event) => {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) setMenuOpen(false);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') setMenuOpen(false); };
+    document.addEventListener('mousedown', closeOutside);
+    document.addEventListener('touchstart', closeOutside);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('mousedown', closeOutside);
+      document.removeEventListener('touchstart', closeOutside);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [menuOpen]);
+
   const c = br.counts.get(f.id) ?? { items: 0, folders: 0 };
-  const noun = br.kind === 'book' ? ['book', 'books'] : ['paper', 'papers'];
-  const meta = `${c.items} ${c.items === 1 ? noun[0] : noun[1]}${c.folders ? ` · ${c.folders} ${c.folders === 1 ? 'folder' : 'folders'}` : ''}`;
+  const noun = br.kind === 'book' ? 'book' : 'paper';
+  const summary = [
+    `${c.items} ${noun}${c.items === 1 ? '' : 's'}`,
+    c.folders > 0 ? `${c.folders} folder${c.folders === 1 ? '' : 's'}` : '',
+  ].filter(Boolean).join(' · ');
+
   return (
     <div className={'fd-tile' + (dt.over ? ' over' : '')} {...dragProps({ t: 'folder', id: f.id })} {...dt.props}>
-      <button className="fd-open" onClick={() => br.open(f.id)} aria-label={`Open folder ${f.name}, ${meta}`}>
-        <span className="fd-ico" aria-hidden="true">📁</span>
-        <span className="fd-txt"><b title={f.name}>{f.name}</b><small>{meta}</small></span>
+      <button className="fd-cover" style={coverStyle(f.name)} onClick={() => br.open(f.id)} aria-label={`Open folder ${f.name}`}>
+        <span className="fd-initials" aria-hidden="true">{initials(f.name)}</span>
+        <span className="fd-badge" aria-hidden="true">📁 Folder</span>
       </button>
-      <button className="fd-act" onClick={() => br.openEdit(f)} aria-label={`Rename or move folder ${f.name}`} title="Rename or move">✏️</button>
-      <button className="fd-act" onClick={() => br.removeFolder(f)} aria-label={`Delete folder ${f.name}`} title="Delete folder">🗑️</button>
+      <div className="fd-menu" ref={menuRef} onClick={e => { e.preventDefault(); e.stopPropagation(); }}>
+        <button type="button" className="fd-menu-trigger" aria-label={`More options for ${f.name}`} aria-haspopup="menu" aria-expanded={menuOpen}
+          onClick={() => setMenuOpen(open => !open)}>⋯</button>
+        {menuOpen && <div className="fd-menu-pop" role="menu">
+          <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); br.openEdit(f); }}>Edit</button>
+          <button type="button" role="menuitem" className="danger" onClick={() => { setMenuOpen(false); br.removeFolder(f); }}>Delete</button>
+        </div>}
+      </div>
+      <div className="fd-body">
+        <b className="fd-name" title={f.name}>{f.name}</b>
+        <span className="fd-count">{summary}</span>
+        <button className="pill sm" onClick={() => br.open(f.id)} aria-label={`Open folder ${f.name}`}>📂 Open folder</button>
+        <button className="pill alt sm" onClick={() => br.openEdit(f)}>Details</button>
+      </div>
+    </div>
+  );
+}
+
+/** Round "‹" button at the top of the page, like the Notes folder page.
+ *  Inside a folder it goes up one level; at the top level it goes back to the previous page. */
+export function BackButton({ br }: { br: Browser }) {
+  const nav = useNavigate();
+  const parent = br.trail.length > 1 ? br.trail[br.trail.length - 2].id : null;
+  const inFolder = br.curId !== null;
+  const label = inFolder ? 'Back to the folder above' : 'Go back';
+  return <button type="button" className="ci fd-backbtn" aria-label={label} title={label} onClick={() => (inFolder ? br.open(parent) : nav(-1))}>‹</button>;
+}
+
+/** Header card shown inside a folder (same idea as the Notes collection page). */
+export function FolderHero({ br }: { br: Browser }) {
+  const f = br.curId === null ? undefined : br.map.get(br.curId);
+  if (!f) return null;
+  const c = br.counts.get(f.id) ?? { items: 0, folders: 0 };
+  const noun = br.kind === 'book' ? 'book' : 'paper';
+  return (
+    <div className="page-hero fd-hero">
+      <div className="page-hero__info">
+        <h1><span>📁</span> {f.name}</h1>
+        <p>{c.items} {noun}{c.items === 1 ? '' : 's'} in this folder{c.folders > 0 ? ` · ${c.folders} subfolder${c.folders === 1 ? '' : 's'}` : ''}</p>
+      </div>
+      <button type="button" className="pill sm alt" onClick={() => br.openEdit(f)}><span>✏️</span> Edit folder</button>
     </div>
   );
 }
