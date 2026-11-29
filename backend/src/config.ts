@@ -3,9 +3,18 @@ import 'dotenv/config';
 import { parseChatEncryptionConfig } from './services/chat-crypto.js';
 
 const env = process.env;
+const EMAIL_ADDRESS_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const DEFAULT_DEV_OTP_EXPIRY_SECONDS = 120;
 const num = (v, d) => (v === undefined || v === '' || Number.isNaN(Number(v)) ? d : Number(v));
 const bool = (v, d) => (v === undefined || v === '' ? d : ['1', 'true', 'yes', 'on'].includes(String(v).toLowerCase()));
 const list = (v, d) => (v ? String(v).split(',').map(s => s.trim()).filter(Boolean) : d);
+
+export function resolveOtpExpirySeconds(value: string | undefined, nodeEnv: string | undefined) {
+  return num(
+    value,
+    nodeEnv === 'production' ? 0 : DEFAULT_DEV_OTP_EXPIRY_SECONDS,
+  );
+}
 
 export const config = Object.freeze({
   env: env.NODE_ENV || 'development',
@@ -27,6 +36,13 @@ export const config = Object.freeze({
     anonKey: env.SUPABASE_ANON_KEY || '',
     serviceRoleKey: env.SUPABASE_SERVICE_ROLE_KEY || '',
     bucket: env.STORAGE_BUCKET || 'studypath-files',
+    otpExpirySeconds: resolveOtpExpirySeconds(env.SUPABASE_OTP_EXPIRY_SECONDS, env.NODE_ENV),
+  }),
+  email: Object.freeze({
+    brevoApiKey: env.BREVO_API_KEY || '',
+    fromAddress: env.STUDYPATH_EMAIL_FROM || '',
+    fromName: env.STUDYPATH_EMAIL_FROM_NAME || 'StudyPath Team',
+    appUrl: (env.STUDYPATH_APP_URL || '').replace(/\/+$/, ''),
   }),
 
   // AI study assistant. Primary provider: Google Gemini through its OpenAI-compatible endpoint.
@@ -127,6 +143,18 @@ export function assertConfig() {
     missing.push('AI_PRICE_OUTPUT_PER_MTOK_USD');
   }
 
+  if (config.isProd) {
+    if (!config.email.brevoApiKey) missing.push('BREVO_API_KEY');
+    if (!config.email.fromAddress) missing.push('STUDYPATH_EMAIL_FROM');
+    if (!config.email.appUrl) missing.push('STUDYPATH_APP_URL');
+    if (!Number.isInteger(config.supabase.otpExpirySeconds) || config.supabase.otpExpirySeconds <= 0) {
+      missing.push('SUPABASE_OTP_EXPIRY_SECONDS');
+    }
+    if (config.email.fromAddress && !EMAIL_ADDRESS_RE.test(config.email.fromAddress)) {
+      throw new Error('STUDYPATH_EMAIL_FROM must be a valid email address.');
+    }
+  }
+
   if (missing.length) {
     throw new Error(
       `Missing required environment variables: ${missing.join(', ')}. Copy backend/.env.example to backend/.env and fill them in.`
@@ -158,5 +186,20 @@ export function assertConfig() {
     throw new Error(
       'DATABASE_URL still contains placeholder text. Paste the real Supabase connection string.'
     );
+  }
+
+  if (config.email.appUrl) {
+    let appUrl: URL;
+    try {
+      appUrl = new URL(config.email.appUrl);
+    } catch {
+      throw new Error('STUDYPATH_APP_URL must be an absolute URL.');
+    }
+    if (appUrl.username || appUrl.password || appUrl.search || appUrl.hash) {
+      throw new Error('STUDYPATH_APP_URL must not include credentials, a query, or a fragment.');
+    }
+    if (appUrl.protocol !== 'https:' && !(appUrl.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(appUrl.hostname))) {
+      throw new Error('STUDYPATH_APP_URL must use HTTPS outside local development.');
+    }
   }
 }

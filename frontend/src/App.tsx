@@ -1,5 +1,5 @@
 
-import React, { lazy, Suspense, useEffect, useState } from "react";
+import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import {
   Routes,
   Route,
@@ -13,6 +13,15 @@ import { api, logout, SESSION_CLEARED_EVENT } from "./api";
 import { getSupabaseClient, isSupabaseConfigured } from "./authClient";
 import { applyTheme, getSavedThemeId } from "./themes";
 import { FileViewerHost } from "./shared";
+import {
+  cleanRecoveryUrl as stripRecoveryUrl,
+  createRecoveryMarker,
+  getRecoveryUrlState,
+  isRecoveryMarkerValid,
+  LEGACY_RECOVERY_KEY,
+  RECOVERY_SESSION_KEY,
+} from "./authRecovery";
+import { SIGNUP_OTP_SESSION_KEY } from "./authOtp";
 
 const P = {
   Auth: lazy(() => import("./Pages.tsx").then(({ Auth }) => ({ default: Auth }))),
@@ -34,6 +43,9 @@ const Books = lazy(() => import("./Books.tsx").then(({ Books }) => ({ default: B
 const Research = lazy(() => import("./Research.tsx").then(({ Research }) => ({ default: Research })));
 const Assistant = lazy(() => import("./Assistant.tsx"));
 const preloadedModules = new Set<string>();
+
+const PASSWORD_RECOVERY_ERROR =
+  'This password reset link is invalid or expired. Request a new reset email.';
 
 function preloadRoute(path: string) {
   let moduleName = "pages";
@@ -269,39 +281,156 @@ function Shell({
 
 export default function App() {
   const navigate = useNavigate();
+  const initialRecoveryUrl = getRecoveryUrlState(
+    window.location.search,
+    window.location.hash,
+  );
+  const hasRecoveryMarker = !!sessionStorage.getItem(RECOVERY_SESSION_KEY);
+  const waitingForAuthCallback =
+    initialRecoveryUrl.hasCallback || initialRecoveryUrl.hasError || hasRecoveryMarker;
   const [me, setMe] = useState<any>(null);
-  const [authed, setAuthed] = useState(!!localStorage.token);
+  const [authed, setAuthed] = useState(!waitingForAuthCallback && !!localStorage.token);
   const [unread, setUnread] = useState(0);
-  const [authReady, setAuthReady] = useState(!!localStorage.token);
-  const [authError, setAuthError] = useState("");
+  const [authReady, setAuthReady] = useState(!waitingForAuthCallback && !!localStorage.token);
+  const [authError, setAuthError] = useState('');
   const [profileLoading, setProfileLoading] = useState(!!localStorage.token);
   const [profileError, setProfileError] = useState("");
+  const [recoveryPending, setRecoveryPending] = useState(false);
+  const [recoveryError, setRecoveryError] = useState('');
+  const recoveryCancelled = useRef(false);
+  const recoveryEventUserId = useRef('');
+
+  useEffect(() => {
+    let savedTheme: string | null = null;
+    try {
+      savedTheme = localStorage.getItem('studypath_theme');
+    } catch {
+      return;
+    }
+
+    if (savedTheme) applyTheme(getSavedThemeId());
+  }, []);
+
+  const cleanRecoveryUrl = useCallback(() => {
+    const clean = stripRecoveryUrl(new URL(window.location.href));
+    if (`${window.location.pathname}${window.location.search}${window.location.hash}` !== clean) {
+      navigate(clean, { replace: true });
+    }
+  }, [navigate]);
+
+  const clearRecoveryState = useCallback((redirect = false) => {
+    recoveryCancelled.current = true;
+    recoveryEventUserId.current = '';
+    sessionStorage.removeItem(RECOVERY_SESSION_KEY);
+    localStorage.removeItem(LEGACY_RECOVERY_KEY);
+    if (redirect) sessionStorage.removeItem(SIGNUP_OTP_SESSION_KEY);
+    setRecoveryPending(false);
+    setRecoveryError('');
+    setAuthError('');
+    if (redirect) navigate('/', { replace: true });
+    else cleanRecoveryUrl();
+  }, [cleanRecoveryUrl, navigate]);
 
   useEffect(() => {
     if (authed) preloadRoute("/");
   }, [authed]);
 
   useEffect(() => {
+    if (
+      initialRecoveryUrl.isRecovery
+      && !initialRecoveryUrl.hasCallback
+      && !initialRecoveryUrl.hasError
+      && !hasRecoveryMarker
+    ) {
+      cleanRecoveryUrl();
+    }
+  }, []);
+
+  useEffect(() => {
     const handleSessionCleared = () => {
+      clearRecoveryState(true);
       setAuthed(false);
       setMe(null);
       setUnread(0);
-      setAuthError("");
       setProfileError("");
       setProfileLoading(false);
       setAuthReady(true);
-      navigate("/", { replace: true });
     };
 
     window.addEventListener(SESSION_CLEARED_EVENT, handleSessionCleared);
-    return () => window.removeEventListener(SESSION_CLEARED_EVENT, handleSessionCleared);
-  }, [navigate]);
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === 'token' && event.newValue === null) {
+        handleSessionCleared();
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+    let authChannel: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      authChannel = new BroadcastChannel('studypath-auth');
+      authChannel.onmessage = (event) => {
+        if (event.data?.type === 'logout') handleSessionCleared();
+      };
+    }
+    return () => {
+      window.removeEventListener(SESSION_CLEARED_EVENT, handleSessionCleared);
+      window.removeEventListener('storage', handleStorage);
+      authChannel?.close();
+    };
+  }, [clearRecoveryState]);
 
-  // Restore Google/OAuth session when no saved token exists.
+  useEffect(() => {
+    if (!isSupabaseConfigured) return;
+    const { data: { subscription } } = getSupabaseClient().auth.onAuthStateChange((event, session) => {
+      if (event === 'SIGNED_OUT') {
+        clearRecoveryState(true);
+        setAuthed(false);
+        setMe(null);
+        setUnread(0);
+        setProfileLoading(false);
+        setAuthReady(true);
+        return;
+      }
+      if (event !== 'PASSWORD_RECOVERY' || !session || recoveryCancelled.current) return;
+
+      recoveryEventUserId.current = session.user.id;
+      const sessionExpiresAt = (session.expires_at || Math.floor(Date.now() / 1000) + 900) * 1000;
+      sessionStorage.setItem(
+        RECOVERY_SESSION_KEY,
+        createRecoveryMarker(session.user.id, sessionExpiresAt),
+      );
+      localStorage.removeItem('token');
+      localStorage.removeItem('refresh');
+      setAuthError('');
+      setRecoveryError('');
+      setAuthed(false);
+      setMe(null);
+      setRecoveryPending(true);
+      setAuthReady(true);
+      cleanRecoveryUrl();
+    });
+    return () => subscription.unsubscribe();
+  }, [clearRecoveryState, cleanRecoveryUrl]);
+
+  // Restore a verified recovery session or a normal OAuth session.
   useEffect(() => {
     if (authReady) return;
 
     let active = true;
+    const urlState = getRecoveryUrlState(window.location.search, window.location.hash);
+    if (urlState.hasCallback) recoveryCancelled.current = false;
+    localStorage.removeItem(LEGACY_RECOVERY_KEY);
+
+    if (urlState.hasError) {
+      recoveryCancelled.current = true;
+      sessionStorage.removeItem(RECOVERY_SESSION_KEY);
+      setAuthed(false);
+      setMe(null);
+      setRecoveryPending(true);
+      setRecoveryError(PASSWORD_RECOVERY_ERROR);
+      cleanRecoveryUrl();
+      setAuthReady(true);
+      return () => { active = false; };
+    }
 
     const restoreOAuthSession = async () => {
       try {
@@ -311,10 +440,50 @@ export default function App() {
           await getSupabaseClient().auth.getSession();
 
         if (error) throw error;
-        if (!data.session) return;
+        const session = data.session;
+        const markerIsValid = !!session && isRecoveryMarkerValid(
+          sessionStorage.getItem(RECOVERY_SESSION_KEY),
+          session.user.id,
+        );
+        const recoveryCallbackWasConfirmed = !!session
+          && urlState.hasCallback
+          && recoveryEventUserId.current === session.user.id;
 
-        localStorage.token = data.session.access_token;
-        localStorage.refresh = data.session.refresh_token;
+        if (session && (markerIsValid || recoveryCallbackWasConfirmed) && !recoveryCancelled.current) {
+          const expiresAt = (session.expires_at || Math.floor(Date.now() / 1000) + 900) * 1000;
+          sessionStorage.setItem(
+            RECOVERY_SESSION_KEY,
+            createRecoveryMarker(session.user.id, expiresAt),
+          );
+          localStorage.removeItem('token');
+          localStorage.removeItem('refresh');
+          if (active) {
+            setAuthed(false);
+            setMe(null);
+            setRecoveryError('');
+            setRecoveryPending(true);
+            cleanRecoveryUrl();
+          }
+          return;
+        }
+        sessionStorage.removeItem(RECOVERY_SESSION_KEY);
+        if (urlState.hasCallback) {
+          if (active) {
+            setAuthed(false);
+            setMe(null);
+            setRecoveryPending(true);
+            setRecoveryError(PASSWORD_RECOVERY_ERROR);
+            cleanRecoveryUrl();
+          }
+          return;
+        }
+        if (!session) {
+          if (active && urlState.isRecovery) cleanRecoveryUrl();
+          return;
+        }
+
+        localStorage.token = session.access_token;
+        localStorage.refresh = session.refresh_token;
 
         const profile = await api("/me");
 
@@ -323,7 +492,19 @@ export default function App() {
         setMe(profile);
         syncUserTheme(profile.theme);
         setAuthed(true);
-      } catch (error: any) {
+      } catch (error) {
+        if (urlState.hasCallback) {
+          if (active) {
+            setRecoveryPending(true);
+            setRecoveryError(PASSWORD_RECOVERY_ERROR);
+            cleanRecoveryUrl();
+          }
+          return;
+        }
+        if (urlState.isRecovery) {
+          if (active) cleanRecoveryUrl();
+          return;
+        }
         localStorage.removeItem("token");
         localStorage.removeItem("refresh");
 
@@ -337,21 +518,19 @@ export default function App() {
             if (signOutError) {
               console.error(
                 "[auth] Could not clear failed Google session",
-                signOutError
+                signOutError.name
               );
             }
           } catch (signOutError) {
             console.error(
               "[auth] Could not clear failed Google session",
-              signOutError
+              signOutError instanceof Error ? signOutError.name : 'UnknownError'
             );
           }
         }
 
         if (active) {
-          setAuthError(
-            error?.message || "Could not complete Google sign-in."
-          );
+          setAuthError('Could not complete Google sign-in.');
         }
       } finally {
         if (active) setAuthReady(true);
@@ -363,7 +542,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [authReady, cleanRecoveryUrl]);
 
   // Load profile after sign-in.
   useEffect(() => {
@@ -447,7 +626,13 @@ export default function App() {
       <div className="authpage">
         <div className="authin">
           <Suspense fallback={<PageLoading />}>
-            <P.Auth authError={authError} onLogin={() => setAuthed(true)} />
+            <P.Auth
+              authError={authError}
+              recoveryError={recoveryError}
+              onLogin={() => setAuthed(true)}
+              onRecoveryEnd={() => clearRecoveryState()}
+              initialAuthMode={recoveryPending ? 'reset-link' : undefined}
+            />
           </Suspense>
         </div>
       </div>

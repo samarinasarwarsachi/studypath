@@ -11,6 +11,7 @@ import { byIpAndEmail } from '../src/middleware/limits.js';
 import authRoutes from '../src/routes/auth.js';
 import { errorHandler } from '../src/middleware/errors.js';
 import { authService } from '../src/services/auth.js';
+import { resolveOtpExpirySeconds } from '../src/config.js';
 import {
   decryptChatContent,
   encryptChatContent,
@@ -25,6 +26,12 @@ const M = {
   slowBonus: 2,
   slowSeconds: 86400,
 };
+
+test('OTP expiry defaults to 120 seconds outside production but stays explicit in production', () => {
+  assert.equal(resolveOtpExpirySeconds(undefined, 'development'), 120);
+  assert.equal(resolveOtpExpirySeconds(undefined, 'production'), 0);
+  assert.equal(resolveOtpExpirySeconds('300', 'production'), 300);
+});
 
 test('membership scoring follows proposal section 4.8', () => {
   assert.deepEqual(scoreRequest('right', 60, M), {
@@ -110,7 +117,9 @@ test('validators', () => {
   assert.throws(() => v.password('short1'));
   assert.throws(() => v.password('allletters'));
   assert.throws(() => v.password('abcdefg1'));
-  assert.equal(v.password('abcdefg1!'), 'abcdefg1!');
+  assert.throws(() => v.password('lowercase1!'));
+  assert.throws(() => v.password('UPPERCASE1!'));
+  assert.equal(v.password('Abcdefg1!'), 'Abcdefg1!');
 
   assert.throws(() => v.username('a b'));
   assert.throws(() => v.id('0'));
@@ -125,14 +134,30 @@ test('validators', () => {
   assert.throws(() => v.code('12ab56'));
 });
 
-test('registration rejects an existing e-mail without starting verification', async t => {
+test('registration shows the same response for an existing e-mail', async t => {
   const app = express();
   app.use(express.json());
+  let recoveryRequests = 0;
+  let securityNotifications = 0;
+  let failNotificationDelivery = false;
+  let failNotificationLimitCheck = false;
   app.use(authRoutes({
     auth: {
       ...authService,
       async signUp() {
         return { userId: null, existing: true };
+      },
+      async startSignupCooldown() {},
+      async forgotPassword() {
+        recoveryRequests++;
+      },
+      async claimExistingSignupNotification() {
+        if (failNotificationLimitCheck) throw new Error('test database failure');
+        return true;
+      },
+      async notifyExistingSignupAttempt() {
+        securityNotifications++;
+        if (failNotificationDelivery) throw new Error('test mail failure');
       },
     },
   }));
@@ -146,18 +171,37 @@ test('registration rejects an existing e-mail without starting verification', as
 
   const address = server.address();
   assert.ok(address && typeof address !== 'string');
-  const response = await fetch(`http://127.0.0.1:${address.port}/auth/register`, {
+  const register = () => fetch(`http://127.0.0.1:${address.port}/auth/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       full_name: 'Existing Student',
       email: 'existing@example.com',
-      password: 'strongpass1!',
+      password: 'Strongpass1!',
     }),
   });
+  const response = await register();
 
-  assert.equal(response.status, 409);
-  assert.match((await response.json()).error, /already registered/i);
+  assert.equal(response.status, 201);
+  const body = await response.json();
+  assert.equal(body.message, 'If this e-mail can be used, check your inbox for the next steps.');
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(recoveryRequests, 0, 'an existing-email signup attempt must not trigger a reset email');
+  assert.equal(securityNotifications, 1, 'an existing-email signup attempt sends a separate security notice');
+
+  failNotificationDelivery = true;
+  const deliveryFailureResponse = await register();
+  assert.equal(deliveryFailureResponse.status, 201);
+  assert.deepEqual(await deliveryFailureResponse.json(), body);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(securityNotifications, 2);
+
+  failNotificationLimitCheck = true;
+  const limitFailureResponse = await register();
+  assert.equal(limitFailureResponse.status, 201);
+  assert.deepEqual(await limitFailureResponse.json(), body);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(securityNotifications, 2, 'notifications are not sent when the limit check fails');
 });
 
 test('email rate-limit key normalizes casing and surrounding whitespace', () => {

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Router } from 'express';
 import { one, query, tx } from '../db.js';
 import { wrap, bad } from '../middleware/errors.js';
@@ -113,6 +114,7 @@ export default function meRoutes({ auth, storage }: Pick<AppDependencies, 'auth'
     if (req.body.password !== req.body.confirm) bad('Passwords must match');
     const currentPassword = v.str(req.body.current_password, { name: 'Current password', min: 1, max: 72 });
     await auth.setPassword({ userId: req.user.id, email: req.user.email, currentPassword, password: v.password(req.body.password) });
+    console.log(`[security] password_changed user_hash=${createHash('sha256').update(req.user.id).digest('hex').slice(0, 12)}`);
     res.json({ ok: true });
   }));
 
@@ -132,9 +134,15 @@ export default function meRoutes({ auth, storage }: Pick<AppDependencies, 'auth'
   }));
 
   r.post('/auth/logout', wrap(async (req, res) => {
-    await auth.logout({ token: req.token });
-    clearAuthCache();
-    res.json({ ok: true });
+    try {
+      await auth.logout({ token: req.token });
+      console.log(`[security] logout_succeeded user_hash=${createHash('sha256').update(req.user.id).digest('hex').slice(0, 12)}`);
+      clearAuthCache();
+      res.json({ ok: true });
+    } catch (err) {
+      console.error(`[security] logout_failed user_hash=${createHash('sha256').update(req.user.id).digest('hex').slice(0, 12)} reason=${err?.name || 'Error'}`);
+      throw err;
+    }
   }));
 
   return r;

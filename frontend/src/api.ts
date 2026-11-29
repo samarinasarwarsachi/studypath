@@ -1,6 +1,8 @@
 
 import React from 'react';
 import { getSupabaseClient, isSupabaseConfigured } from './authClient';
+import { LEGACY_RECOVERY_KEY, RECOVERY_SESSION_KEY } from './authRecovery';
+import { SIGNUP_OTP_SESSION_KEY } from './authOtp';
 
 /* ---- Last-known data per page request (stale-while-revalidate) ----
    useLoad() starts from the cached copy, so switching pages shows the previous data instantly and refreshes it quietly in
@@ -28,6 +30,17 @@ const clearSession = async () => {
   clearCache();
   localStorage.removeItem('token');
   localStorage.removeItem('refresh');
+  localStorage.removeItem(LEGACY_RECOVERY_KEY);
+  if (typeof window !== 'undefined' && 'sessionStorage' in window) {
+    window.sessionStorage.removeItem(RECOVERY_SESSION_KEY);
+    window.sessionStorage.removeItem(SIGNUP_OTP_SESSION_KEY);
+  }
+
+  if (typeof BroadcastChannel !== 'undefined') {
+    const channel = new BroadcastChannel('studypath-auth');
+    channel.postMessage({ type: 'logout' });
+    channel.close();
+  }
 
   if (isSupabaseConfigured) {
     try {
@@ -48,7 +61,7 @@ let refreshing: Promise<boolean> | null = null;
 const inFlightGets = new Map<string, Promise<unknown>>();
 
 // One refresh at a time, even if several requests get a 401 together.
-const refresh = () => (refreshing ??= (async () => {
+const refreshOnce = async (): Promise<boolean> => {
   if (isSupabaseConfigured) {
     const client = getSupabaseClient();
     const { data, error } = await client.auth.getSession();
@@ -85,6 +98,15 @@ const refresh = () => (refreshing ??= (async () => {
   localStorage.refresh = d.refresh_token;
 
   return true;
+};
+
+const refresh = () => (refreshing ??= (async () => {
+  const locks = (navigator as Navigator & {
+    locks?: {
+      request: (name: string, options: { mode: 'exclusive' }, callback: () => Promise<boolean>) => Promise<boolean>;
+    };
+  }).locks;
+  return locks ? locks.request('studypath-session-refresh', { mode: 'exclusive' }, refreshOnce) : refreshOnce();
 })()
   .catch(error => {
     console.warn('[auth] Session refresh failed', error);
@@ -154,7 +176,13 @@ const requestApi = async <T>(
     void endSession();
   }
 
-  if (!res.ok) throw new Error(d.error || 'Request failed');
+  if (!res.ok) {
+    const error = new Error(d.error || 'Request failed') as Error & Record<string, unknown>;
+    Object.entries(d).forEach(([key, value]) => {
+      if (key !== 'error') error[key] = value;
+    });
+    throw error;
+  }
 
   return d;
 };
@@ -164,16 +192,22 @@ export const logout = () => {
   endSession();
 
   if (token) {
-    void fetch('/api/auth/logout', {
-      method: 'POST',
-      headers: { Authorization: 'Bearer ' + token },
-    })
-      .then(res => {
-        if (!res.ok && res.status !== 401) {
-          throw new Error(`Logout request failed with status ${res.status}`);
+    const revoke = async (attempt: number): Promise<void> => {
+      try {
+        const res = await fetch('/api/auth/logout', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer ' + token },
+        });
+        if (!res.ok && res.status !== 401) throw new Error(`Logout request failed with status ${res.status}`);
+      } catch (error) {
+        if (attempt < 2) {
+          await revoke(attempt + 1);
+        } else {
+          console.error('[auth] Could not revoke server session', error);
         }
-      })
-      .catch(error => console.error('[auth] Could not revoke server session', error));
+      }
+    };
+    void revoke(1);
   }
 
 };

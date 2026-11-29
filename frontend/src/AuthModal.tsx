@@ -3,43 +3,136 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from './api';
 import { getSupabaseClient } from './authClient';
+import {
+  clearRecoveryMarker as clearRecoverySessionMarker,
+  LEGACY_RECOVERY_KEY,
+} from './authRecovery';
+import {
+  clearSignupOtpDraft,
+  formatCountdown,
+  normalizeOtp,
+  OTP_RESEND_COOLDOWN_SECONDS,
+  readSignupOtpDraft,
+  secondsRemaining,
+  writeSignupOtpDraft,
+} from './authOtp';
 import { getPasswordChecks } from './authValidation';
 import { TEXT } from './content.ts';
 
-type AuthMode = 'in' | 'up' | 'verify' | 'forgot' | 'reset' | null;
+type AuthMode = 'in' | 'up' | 'verify' | 'forgot' | 'reset' | 'reset-link' | 'recovery-sent' | null;
 
 type AuthModalProps = {
   mode: AuthMode;
   setMode: (mode: AuthMode) => void;
   onLogin: () => void;
   authError: string;
+  recoveryError: string;
+  onRecoveryEnd: () => void;
 };
+
+const PASSWORD_POLICY_MESSAGE =
+  'Password must be at least 8 characters and contain an uppercase letter, a lowercase letter, a number, and a special character.';
+const AUTH_MODES = ['in', 'up', 'verify', 'forgot', 'reset', 'reset-link', 'recovery-sent'] as const;
+type AuthScreen = typeof AUTH_MODES[number];
 
 export default function AuthModal({
   mode,
   setMode,
   onLogin,
   authError,
+  recoveryError,
+  onRecoveryEnd,
 }: AuthModalProps) {
-  const [f, setF] = useState<Record<string, string>>({});
-  const [er, setEr] = useState('');
-  const [info, setInfo] = useState('');
+  const savedOtpDraft = readSignupOtpDraft();
+  const [f, setF] = useState<Record<string, string>>(() => ({
+    ...(savedOtpDraft ? { email: savedOtpDraft.email, code: '' } : {}),
+  }));
+  const [otpDigits, setOtpDigits] = useState<string[]>(() => Array(6).fill(''));
+  const [errors, setErrors] = useState<Partial<Record<AuthScreen, string>>>({});
+  const [infos, setInfos] = useState<Partial<Record<AuthScreen, string>>>({});
   const [busy, setBusy] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
-  const [seconds, setSeconds] = useState(0);
-  const [expiresAt, setExpiresAt] = useState(0);
-  const [resendSeconds, setResendSeconds] = useState(0);
+  const [seconds, setSeconds] = useState<number | null>(
+    savedOtpDraft?.expiresAt ? secondsRemaining(savedOtpDraft.expiresAt) : null,
+  );
+  const [expiresAt, setExpiresAt] = useState<number | null>(savedOtpDraft?.expiresAt ?? null);
+  const [resendSeconds, setResendSeconds] = useState(
+    savedOtpDraft ? secondsRemaining(savedOtpDraft.resendUntil) : 0,
+  );
+  const [resendUntil, setResendUntil] = useState(savedOtpDraft?.resendUntil ?? 0);
+  const [lockUntil, setLockUntil] = useState(0);
+  const [lockSeconds, setLockSeconds] = useState(0);
 
   const firstField = useRef<HTMLInputElement | null>(null);
+  const otpInputs = useRef<Array<HTMLInputElement | null>>([]);
   const submissionInProgress = useRef(false);
+  const initialAuthErrorApplied = useRef(false);
   const isOpen = !!mode;
+  const er = mode ? errors[mode] || '' : '';
+  const info = mode ? infos[mode] || '' : '';
+  const setEr = (message: string) => {
+    if (mode) setErrors(previous => ({ ...previous, [mode]: message }));
+  };
+  const setInfo = (message: string) => {
+    if (mode) setInfos(previous => ({ ...previous, [mode]: message }));
+  };
+  const setErrorFor = (target: AuthScreen, message: string) => {
+    setErrors(previous => ({ ...previous, [target]: message }));
+  };
+  const setInfoFor = (target: AuthScreen, message: string) => {
+    setInfos(previous => ({ ...previous, [target]: message }));
+  };
+
+  const cancelPasswordRecovery = async (
+    closeAfter = false,
+    nextMode: AuthMode = 'in',
+  ) => {
+    if (submissionInProgress.current) return;
+    submissionInProgress.current = true;
+    setBusy(true);
+    setEr('');
+    try {
+      const { error } = await getSupabaseClient().auth.signOut({ scope: 'local' });
+      if (error) throw error;
+      clearRecoverySessionMarker();
+      localStorage.removeItem(LEGACY_RECOVERY_KEY);
+      localStorage.removeItem('token');
+      localStorage.removeItem('refresh');
+      onRecoveryEnd();
+      setErrors({});
+      setInfos({});
+      if (closeAfter) {
+        setMode(null);
+      } else {
+        setMode(nextMode);
+        if (nextMode === 'in') {
+          setInfoFor('in', 'Password reset cancelled. You can sign in or request another reset email.');
+        }
+      }
+    } catch {
+      setEr('Could not close the password reset session. Please try again.');
+    } finally {
+      submissionInProgress.current = false;
+      setBusy(false);
+    }
+  };
+
+  const closeModal = () => {
+    if (mode === 'reset-link') {
+      void cancelPasswordRecovery(true);
+      return;
+    }
+    setErrors({});
+    setInfos({});
+    setMode(null);
+  };
 
   // Close with Escape and prevent background scrolling.
   useEffect(() => {
     if (!isOpen) return;
 
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMode(null);
+      if (e.key === 'Escape') closeModal();
     };
 
     document.addEventListener('keydown', onKey);
@@ -51,46 +144,94 @@ export default function AuthModal({
       document.removeEventListener('keydown', onKey);
       document.body.style.overflow = prev;
     };
-  }, [isOpen, setMode]);
+  }, [isOpen, mode]);
 
   // Clear errors and focus the first field when mode changes.
   useEffect(() => {
     if (isOpen) {
-      setEr(authError || '');
-      firstField.current?.focus();
+      if (mode === 'in' && authError && !initialAuthErrorApplied.current) {
+        setErrorFor('in', authError);
+        initialAuthErrorApplied.current = true;
+      }
+      if (mode === 'reset-link' && recoveryError) {
+        setErrorFor('reset-link', recoveryError);
+      }
+      if (mode === 'verify') otpInputs.current[0]?.focus();
+      else firstField.current?.focus();
     }
-  }, [mode, authError, isOpen]);
+  }, [mode, isOpen, authError, recoveryError]);
 
-  // Update verification countdown.
+  // The provider-backed expiry countdown is independent of the resend cooldown.
   useEffect(() => {
-    if (mode === 'verify' && expiresAt) {
-      setSeconds(
-        Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000))
-      );
+    if (mode !== 'verify' || !expiresAt) {
+      setSeconds(null);
+      return;
     }
-  }, [mode, expiresAt]);
+    const update = () => {
+      const remaining = secondsRemaining(expiresAt);
+      setSeconds(remaining);
+      if (remaining === 0) {
+        setErrors(previous => ({ ...previous, verify: '' }));
+      }
+    };
+    update();
+    const timer = window.setInterval(update, 1000);
+    return () => window.clearInterval(timer);
+  }, [expiresAt, mode]);
+
+  // The resend cooldown remains tied to server state and is never reset on failure.
+  useEffect(() => {
+    if (!resendUntil || !['verify', 'reset', 'recovery-sent'].includes(mode || '')) {
+      setResendSeconds(0);
+      return;
+    }
+    const update = () => {
+      const remaining = secondsRemaining(resendUntil);
+      setResendSeconds(remaining);
+      if (remaining === 0 && mode) {
+        setErrors(previous => previous[mode] === 'Please wait before requesting another message.'
+          ? { ...previous, [mode]: '' }
+          : previous);
+      }
+    };
+    update();
+    const timer = window.setInterval(update, 1000);
+    return () => window.clearInterval(timer);
+  }, [resendUntil, mode]);
 
   useEffect(() => {
-    if (mode !== 'verify' || seconds <= 0) return;
-
-    const timer = window.setTimeout(
-      () => setSeconds(seconds - 1),
-      1000
-    );
-
-    return () => window.clearTimeout(timer);
-  }, [mode, seconds]);
+    if (!lockUntil || (mode !== 'verify' && mode !== 'reset')) {
+      setLockSeconds(0);
+      return;
+    }
+    const update = () => setLockSeconds(Math.max(0, Math.ceil((lockUntil - Date.now()) / 1000)));
+    update();
+    const timer = window.setInterval(update, 1000);
+    return () => window.clearInterval(timer);
+  }, [lockUntil, mode]);
 
   useEffect(() => {
-    if (mode !== 'verify' || resendSeconds <= 0) return;
-
-    const timer = window.setTimeout(
-      () => setResendSeconds(previous => Math.max(0, previous - 1)),
-      1000
-    );
-
-    return () => window.clearTimeout(timer);
-  }, [mode, resendSeconds]);
+    if (mode !== 'verify' || !f.email) return;
+    let active = true;
+    api('/auth/verification-status', {
+      method: 'POST',
+      body: { email: f.email, flow: 'signup' },
+    }).then((status: any) => {
+      if (!active) return;
+      if (typeof status.resend_seconds === 'number') {
+        const now = Date.now();
+        setResendUntil(previous => status.resend_seconds > 0
+          ? now + status.resend_seconds * 1000
+          : previous > now ? previous : 0);
+      }
+      if (typeof status.lock_seconds === 'number' && status.lock_seconds > 0) {
+        setLockUntil(Date.now() + status.lock_seconds * 1000);
+      }
+    }).catch(() => {
+      console.warn('[auth] Could not sync verification status');
+    });
+    return () => { active = false; };
+  }, [mode, f.email]);
 
   if (!isOpen) return null;
 
@@ -103,15 +244,53 @@ export default function AuthModal({
     };
 
   const switchTo = (nextMode: AuthMode) => {
-    setEr('');
-    setInfo('');
-    setShowPassword(false);
-
-    if (nextMode === 'verify' && !expiresAt) {
-      setExpiresAt(Date.now() + 10 * 60 * 1000);
+    if (mode === 'reset-link') {
+      void cancelPasswordRecovery(false, nextMode);
+      return;
     }
-
+    setErrors({});
+    setInfos({});
+    setShowPassword(false);
     setMode(nextMode);
+  };
+
+  const setOtpCode = (value: string, focusIndex?: number) => {
+    const code = normalizeOtp(value);
+    setOtpDigits(Array.from({ length: 6 }, (_, index) => code[index] || ''));
+    setF(previous => ({ ...previous, code }));
+    if (focusIndex !== undefined) otpInputs.current[focusIndex]?.focus();
+  };
+
+  const handleOtpChange = (index: number, value: string) => {
+    const digits = normalizeOtp(value);
+    if (digits.length > 1) {
+      setOtpCode(digits, Math.min(digits.length, 5));
+      return;
+    }
+    const next = [...otpDigits];
+    next[index] = digits ? digits[digits.length - 1] : '';
+    setOtpDigits(next);
+    setF(previous => ({ ...previous, code: next.join('') }));
+    if (digits && index < 5) otpInputs.current[index + 1]?.focus();
+  };
+
+  const handleOtpKeyDown = (index: number, event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Backspace' && !otpDigits[index] && index > 0) {
+      otpInputs.current[index - 1]?.focus();
+    } else if (event.key === 'ArrowLeft' && index > 0) {
+      event.preventDefault();
+      otpInputs.current[index - 1]?.focus();
+    } else if (event.key === 'ArrowRight' && index < 5) {
+      event.preventDefault();
+      otpInputs.current[index + 1]?.focus();
+    }
+  };
+
+  const handleOtpPaste = (event: React.ClipboardEvent<HTMLInputElement>) => {
+    const code = normalizeOtp(event.clipboardData.getData('text'));
+    if (!code) return;
+    event.preventDefault();
+    setOtpCode(code, Math.min(code.length, 5));
   };
 
   const signInWithGoogle = async () => {
@@ -163,10 +342,10 @@ export default function AuthModal({
           throw new Error('Passwords must match');
         }
         if (!Object.values(getPasswordChecks(f.password || '')).every(Boolean)) {
-          throw new Error('Password must be 8+ characters and include a letter, a number, and a special character.');
+          throw new Error(PASSWORD_POLICY_MESSAGE);
         }
 
-        await api('/auth/register', {
+        const issued = await api('/auth/register', {
           method: 'POST',
           body: {
             full_name: f.full_name,
@@ -175,10 +354,30 @@ export default function AuthModal({
           },
         });
 
-        setExpiresAt(Date.now() + 10 * 60 * 1000);
-        setResendSeconds(60);
+        const now = Date.now();
+        const expirySeconds = typeof issued.otp_expires_in_seconds === 'number'
+          && issued.otp_expires_in_seconds > 0
+          ? issued.otp_expires_in_seconds
+          : null;
+        const nextExpiresAt = expirySeconds === null ? null : now + expirySeconds * 1000;
+        const cooldownSeconds = typeof issued.resend_seconds === 'number'
+          && issued.resend_seconds > 0
+          ? issued.resend_seconds
+          : OTP_RESEND_COOLDOWN_SECONDS;
+        const nextResendUntil = now + cooldownSeconds * 1000;
+        setF(previous => ({ ...previous, email: f.email, code: '' }));
+        setOtpCode('');
+        setExpiresAt(nextExpiresAt);
+        setResendUntil(nextResendUntil);
+        setErrors({});
+        setInfos({});
+        writeSignupOtpDraft({
+          email: f.email,
+          expiresAt: nextExpiresAt,
+          resendUntil: nextResendUntil,
+        });
+        setLockUntil(0);
         setMode('verify');
-        setInfo('If the address is eligible, a verification code has been sent.');
       } else if (mode === 'verify') {
         await api('/auth/verify', {
           method: 'POST',
@@ -188,26 +387,38 @@ export default function AuthModal({
           },
         });
 
+        clearSignupOtpDraft();
+        setExpiresAt(null);
+        setResendUntil(0);
+        setOtpCode('');
+        setErrors({});
+        setInfos({});
+        setInfoFor('in', 'Verified! Please sign in.');
         setMode('in');
-        setInfo('Verified! Please sign in.');
       } else if (mode === 'forgot') {
-        await api('/auth/forgot', {
+        const issued = await api('/auth/forgot', {
           method: 'POST',
           body: {
             email: f.email,
           },
         });
 
-        setMode('reset');
-        setInfo(
-          'If an account exists for that address, a recovery code has been sent.'
+        setMode('recovery-sent');
+        setResendUntil(Date.now() + (
+          typeof issued.resend_seconds === 'number' && issued.resend_seconds > 0
+            ? issued.resend_seconds
+            : OTP_RESEND_COOLDOWN_SECONDS
+        ) * 1000);
+        setLockUntil(0);
+        setInfoFor('recovery-sent',
+          'If an account exists for that address, check your inbox for a password reset link.'
         );
       } else if (mode === 'reset') {
         if (f.password !== f.confirm) {
           throw new Error('Passwords must match');
         }
         if (!Object.values(getPasswordChecks(f.password || '')).every(Boolean)) {
-          throw new Error('Password must be 8+ characters and include a letter, a number, and a special character.');
+          throw new Error(PASSWORD_POLICY_MESSAGE);
         }
 
         await api('/auth/reset', {
@@ -219,11 +430,51 @@ export default function AuthModal({
           },
         });
 
+        setErrors({});
+        setInfos({});
+        setInfoFor('in', 'Password updated, please sign in.');
         setMode('in');
-        setInfo('Password updated. Please sign in.');
+      } else if (mode === 'reset-link') {
+        if (f.password !== f.confirm) {
+          throw new Error('Passwords must match');
+        }
+        if (!Object.values(getPasswordChecks(f.password || '')).every(Boolean)) {
+          throw new Error(PASSWORD_POLICY_MESSAGE);
+        }
+
+        const { error } = await getSupabaseClient().auth.updateUser({ password: f.password });
+        if (error) {
+          if (/password|weak/i.test(`${error.code || ''} ${error.message || ''}`)) {
+            throw new Error('This password does not meet the configured password requirements.');
+          }
+          throw new Error('Could not update your password. The reset link may be invalid or expired; request a new reset email if needed.');
+        }
+
+        clearRecoverySessionMarker();
+        localStorage.removeItem(LEGACY_RECOVERY_KEY);
+        localStorage.removeItem('token');
+        localStorage.removeItem('refresh');
+        onRecoveryEnd();
+        const { error: signOutError } = await getSupabaseClient().auth.signOut({ scope: 'local' });
+        if (signOutError) {
+          console.error('[auth] Could not close the password recovery session', signOutError.name);
+        }
+        setErrors({});
+        setInfos({});
+        setInfoFor('in', 'Password updated. Please sign in with your new password.');
+        setMode('in');
       }
     } catch (x: any) {
       setEr(x?.message || 'Something went wrong.');
+      if (typeof x?.locked_until === 'string' && x.locked_until) {
+        const until = Date.parse(x.locked_until);
+        if (Number.isFinite(until)) setLockUntil(until);
+        setEr(x?.message || 'Verification temporarily locked');
+      } else if (x?.code === 'INVALID_OTP') {
+        setEr(x?.attempts_remaining === 0
+          ? 'The code is incorrect. Verification is unavailable.'
+          : `The code is invalid or expired. ${x.attempts_remaining} attempt${x.attempts_remaining === 1 ? '' : 's'} remaining.`);
+      }
     } finally {
       submissionInProgress.current = false;
       setBusy(false);
@@ -237,21 +488,55 @@ export default function AuthModal({
     setBusy(true);
 
     try {
-      await api('/auth/resend', {
+      const issued = await api('/auth/resend', {
         method: 'POST',
         body: {
           email: f.email,
+          flow: mode === 'reset' || mode === 'recovery-sent' ? 'recovery' : 'signup',
         },
       });
 
-      setInfo(
-        'If the account can be verified, a new code has been sent.'
-      );
-
-      setExpiresAt(Date.now() + 10 * 60 * 1000);
-      setResendSeconds(60);
+      const now = Date.now();
+      const cooldownSeconds = typeof issued.resend_seconds === 'number' && issued.resend_seconds > 0
+        ? issued.resend_seconds
+        : OTP_RESEND_COOLDOWN_SECONDS;
+      setResendUntil(now + cooldownSeconds * 1000);
+      if (mode === 'verify') {
+        const expirySeconds = typeof issued.otp_expires_in_seconds === 'number'
+          && issued.otp_expires_in_seconds > 0
+          ? issued.otp_expires_in_seconds
+          : null;
+        const nextExpiresAt = expirySeconds === null ? null : now + expirySeconds * 1000;
+        setExpiresAt(nextExpiresAt);
+        setOtpCode('');
+        writeSignupOtpDraft({
+          email: f.email,
+          expiresAt: nextExpiresAt,
+          resendUntil: now + cooldownSeconds * 1000,
+        });
+        setInfo('A new verification code has been sent if this address is eligible.');
+      } else {
+        setInfo('If an account exists for that address, check your inbox for a password reset link.');
+      }
     } catch (x: any) {
-      setEr(x?.message || 'Could not resend the code.');
+      if (x?.code === 'RESEND_COOLDOWN' && typeof x?.resend_seconds === 'number' && x.resend_seconds > 0) {
+        const resendDeadline = Date.now() + x.resend_seconds * 1000;
+        setResendUntil(resendDeadline);
+        if (mode === 'verify') {
+          writeSignupOtpDraft({
+            email: f.email,
+            expiresAt,
+            resendUntil: resendDeadline,
+          });
+        }
+        setEr('Please wait before requesting another message.');
+      } else if (x?.status === 429 || x?.code === 'RESEND_COOLDOWN') {
+        setEr('Please wait before requesting another message.');
+      } else {
+        setEr(mode === 'recovery-sent'
+          ? 'Could not resend the reset link. If the account exists, try again shortly.'
+          : 'Could not resend the code. If this address is eligible, try again shortly.');
+      }
     } finally {
       submissionInProgress.current = false;
       setBusy(false);
@@ -260,14 +545,16 @@ export default function AuthModal({
 
   const submitLabel =
     mode === 'verify'
-      ? 'Verify'
+      ? 'Verify email'
       : mode === 'in'
         ? TEXT.signIn
         : mode === 'up'
           ? TEXT.signUp
           : mode === 'forgot'
-            ? 'Send recovery code'
-            : 'Reset password';
+            ? 'Send recovery link'
+            : mode === 'recovery-sent'
+              ? 'Check your email'
+              : 'Reset password';
 
   const passwordInput = (
     key: 'password' | 'confirm',
@@ -280,7 +567,7 @@ export default function AuthModal({
         placeholder={placeholder}
         aria-label={placeholder}
         aria-describedby={
-          key === 'password' && (mode === 'up' || mode === 'reset')
+          key === 'password' && (mode === 'up' || mode === 'reset' || mode === 'reset-link')
             ? 'password-requirements'
             : undefined
         }
@@ -304,11 +591,13 @@ export default function AuthModal({
         </svg>
       </button>
     </div>
+
   );
   const passwordChecks = getPasswordChecks(f.password || '');
   const passwordRequirements = [
     { label: 'At least 8 characters', met: passwordChecks.length },
-    { label: 'At least one letter', met: passwordChecks.letters },
+    { label: 'At least one uppercase letter', met: passwordChecks.uppercase },
+    { label: 'At least one lowercase letter', met: passwordChecks.lowercase },
     { label: 'At least one number', met: passwordChecks.digits },
     { label: 'At least one special character', met: passwordChecks.specialCharacters },
   ];
@@ -320,22 +609,27 @@ export default function AuthModal({
     <div
       className="am"
       onMouseDown={(e: React.MouseEvent<HTMLDivElement>) => {
-        if (e.target === e.currentTarget) setMode(null);
+        if (e.target === e.currentTarget) closeModal();
       }}
     >
       <div
-        className="am__panel"
+        className={`am__panel${mode === 'verify' ? ' am__panel--verify' : ''}`}
         role="dialog"
         aria-modal="true"
         aria-label={submitLabel}
       >
-        <div className="am__top">
-          {mode === 'verify' || mode === 'forgot' || mode === 'reset' ? (
+        {mode === 'verify' ? (
+          <div className="am__top am__top--verify">
+            <button type="button" className="am__close" onClick={closeModal} aria-label="Close">×</button>
+          </div>
+        ) : (
+          <div className="am__top">
+            {mode === 'forgot' || mode === 'reset' || mode === 'reset-link' || mode === 'recovery-sent' ? (
             <h2 className="am__title">
-              {mode === 'verify'
-                ? 'Verify e-mail'
-                : mode === 'forgot'
-                  ? 'Forgot password'
+              {mode === 'forgot'
+                ? 'Forgot password'
+                : mode === 'recovery-sent'
+                  ? 'Check your email'
                   : 'Reset password'}
             </h2>
           ) : (
@@ -358,15 +652,34 @@ export default function AuthModal({
             </div>
           )}
 
-          <button
-            type="button"
-            className="am__close"
-            onClick={() => setMode(null)}
-            aria-label="Close"
-          >
-            ×
-          </button>
-        </div>
+            <button
+              type="button"
+              className="am__close"
+              onClick={closeModal}
+              aria-label="Close"
+            >
+              ×
+            </button>
+          </div>
+        )}
+
+        {mode === 'verify' && (
+          <>
+            <div className="am__verify-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none">
+                <rect x="3" y="5" width="18" height="14" rx="3" />
+                <path d="m4 7 8 6 8-6" />
+                <path d="m15.5 15.5 1.5 1.5 3-3" />
+              </svg>
+            </div>
+            <h2 className="am__verify-title">Check your email</h2>
+            <p className="am__verify-intro">
+              If eligible, a verification code has been sent to your email. Existing accounts should sign in.
+            </p>
+            <div className="am__verify-divider" />
+            <h3 className="am__verify-section-title">Enter verification code</h3>
+          </>
+        )}
 
         {(mode === 'in' || mode === 'up') && (
           <>
@@ -389,7 +702,14 @@ export default function AuthModal({
           </>
         )}
 
-        <form className="am__form" onSubmit={submit}>
+        {mode === 'recovery-sent' && (
+          <div className="am__otp-description">
+            <p>If an account exists for that address, check your inbox for a password reset link.</p>
+            <p>Use the secure link to choose a new password. If you did not request a reset, you can ignore the email.</p>
+          </div>
+        )}
+
+        {mode !== 'recovery-sent' && <form className="am__form" onSubmit={submit}>
           {mode === 'up' && (
             <input
               ref={firstField}
@@ -403,7 +723,7 @@ export default function AuthModal({
             />
           )}
 
-          {mode !== 'verify' && (
+          {mode !== 'verify' && mode !== 'reset-link' && (
             <input
               ref={mode === 'up' ? null : firstField}
               type="email"
@@ -417,14 +737,14 @@ export default function AuthModal({
             />
           )}
 
-          {(mode === 'in' || mode === 'up' || mode === 'reset') &&
+          {(mode === 'in' || mode === 'up' || mode === 'reset' || mode === 'reset-link') &&
             passwordInput(
               'password',
-              mode === 'in' ? 'Password' : 'Create password',
+              mode === 'in' ? 'Password' : mode === 'reset-link' ? 'New password' : 'Create password',
               mode === 'in' ? 'current-password' : 'new-password'
             )}
 
-          {(mode === 'up' || mode === 'reset') && (
+          {(mode === 'up' || mode === 'reset' || mode === 'reset-link') && (
             <>
               <div
                 id="password-requirements"
@@ -456,52 +776,104 @@ export default function AuthModal({
                 </span>
               </div>
               <p className="am__password-hint">
-                8+ characters <span>·</span> one letter <span>·</span> one number
+                8+ characters <span>·</span> uppercase <span>·</span> lowercase <span>·</span> one number
                 <span>·</span> one special character
               </p>
             </>
           )}
 
-          {(mode === 'up' || mode === 'reset') &&
+          {(mode === 'up' || mode === 'reset' || mode === 'reset-link') &&
             passwordInput(
               'confirm',
               'Confirm password',
               'new-password'
             )}
 
-          {(mode === 'verify' || mode === 'reset') && (
+          {mode === 'verify' ? (
+            <div className="am__otp-inputs" role="group" aria-label="6-digit verification code">
+              {otpDigits.map((digit, index) => (
+                <input
+                  key={index}
+                  ref={element => { otpInputs.current[index] = element; }}
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete={index === 0 ? 'one-time-code' : 'off'}
+                  aria-label={`Digit ${index + 1} of 6`}
+                  value={digit}
+                  onChange={event => handleOtpChange(index, event.target.value)}
+                  onKeyDown={event => handleOtpKeyDown(index, event)}
+                  onPaste={handleOtpPaste}
+                  required
+                  pattern="[0-9]"
+                  maxLength={1}
+                  disabled={busy}
+                />
+              ))}
+            </div>
+          ) : mode === 'reset' ? (
             <input
               placeholder="6-digit code"
               aria-label="6-digit verification or recovery code"
               inputMode="numeric"
               autoComplete="one-time-code"
               value={f.code || ''}
-              onChange={set('code')}
+              onChange={event => setF(previous => ({
+                ...previous,
+                code: normalizeOtp(event.target.value),
+              }))}
+              onPaste={(event) => {
+                const pasted = normalizeOtp(event.clipboardData.getData('text'));
+                if (pasted) {
+                  event.preventDefault();
+                  setF(previous => ({ ...previous, code: pasted }));
+                }
+              }}
               required
               pattern="[0-9]{6}"
               maxLength={6}
             />
-          )}
+          ) : null}
 
           {mode === 'verify' && (
-            <p className="c">
-              Code expires in {Math.floor(seconds / 60)}:
-              {String(seconds % 60).padStart(2, '0')}.
+            <p className="am__verify-helper">Enter the 6-digit code sent to your inbox.</p>
+          )}
+
+          {mode === 'verify' && er && <p className="err am__otp-error" role="alert">{er}</p>}
+
+          {mode === 'verify' && (
+            expiresAt === null
+              ? <p className="am__verify-expiry-hint" role="status">Code expiry is enforced by Supabase when you verify.</p>
+              : seconds === 0
+                ? <p className="am__verify-expired" role="status">Your verification code has expired. Request a new code.</p>
+                : <p className="am__verify-countdown">Code expires in {formatCountdown(seconds ?? 0)}</p>
+          )}
+
+          {lockSeconds > 0 && (
+            <p className="err" role="alert">
+              Verification temporarily locked. Please wait {Math.floor(lockSeconds / 60)}:
+              {String(lockSeconds % 60).padStart(2, '0')}. Receiving a new code does not remove the lock.
             </p>
           )}
 
-          {er && <p className="err">{er}</p>}
-          {info && <p className="c">{info}</p>}
-
+          {mode !== 'verify' && er && <p className="err" role="alert">{er}</p>}
+          {mode !== 'verify' && info && <p className="c" role="status">{info}</p>}
           <button
             type="submit"
             className="pill am__submit"
-            disabled={busy}
+            disabled={
+              busy
+              || (mode === 'verify' && (
+                otpDigits.some(digit => !digit)
+                || (expiresAt !== null && seconds === 0)
+                || lockSeconds > 0
+              ))
+              || (mode === 'reset' && ((f.code || '').length !== 6 || lockSeconds > 0))
+            }
             aria-busy={busy}
           >
-            {busy ? '...' : submitLabel}
+            {busy ? <><span className="am__button-spinner" aria-hidden="true" />Processing…</> : submitLabel}
           </button>
-        </form>
+        </form>}
 
         {mode === 'in' && (
           <p className="c">
@@ -528,17 +900,56 @@ export default function AuthModal({
         )}
 
         {mode === 'verify' && (
-          <button
-            type="button"
-            className="pill alt am__submit"
-            onClick={resend}
-            disabled={busy || resendSeconds > 0}
-          >
-            {resendSeconds > 0 ? `Resend code in ${resendSeconds}s` : 'Resend code'}
-          </button>
+          <section className="am__verify-resend" aria-label="Resend verification code">
+            <p>Didn't receive a code?</p>
+            <button
+              type="button"
+              className="am__link am__resend-link"
+              onClick={resend}
+              disabled={busy || resendSeconds > 0}
+              aria-busy={busy}
+            >
+              {busy
+                ? 'Sending…'
+                : resendSeconds > 0
+                  ? `Resend code in ${formatCountdown(resendSeconds)}`
+                  : 'Resend code'}
+            </button>
+            {info && <p className="am__resend-success" role="status">{info}</p>}
+            <div className="am__verify-bottom">
+              <p>Already have an account?</p>
+              <div>
+                <button type="button" className="am__link" onClick={() => switchTo('in')}>
+                  Sign in
+                </button>
+                <span aria-hidden="true">·</span>
+                <button type="button" className="am__link" onClick={() => switchTo('forgot')}>
+                  Reset password
+                </button>
+              </div>
+            </div>
+          </section>
         )}
 
-        {(mode === 'forgot' || mode === 'reset' || mode === 'verify') && (
+        {(mode === 'reset' || mode === 'recovery-sent') && (
+          <>
+            {mode === 'recovery-sent' && (
+              <p className="c">Didn't receive the reset link?</p>
+            )}
+            <button
+              type="button"
+              className="pill alt am__submit"
+              onClick={resend}
+              disabled={busy || resendSeconds > 0}
+            >
+              {resendSeconds > 0
+                ? `${mode === 'recovery-sent' ? 'Resend reset link' : 'Resend code'} in ${formatCountdown(resendSeconds)}`
+                : mode === 'recovery-sent' ? 'Resend reset link' : 'Resend code'}
+            </button>
+          </>
+        )}
+
+        {(mode === 'forgot' || mode === 'reset' || mode === 'recovery-sent') && (
           <p className="c">
             <button
               type="button"
@@ -548,6 +959,27 @@ export default function AuthModal({
               Back to Sign In
             </button>
           </p>
+        )}
+
+        {mode === 'reset-link' && (
+          <div className="am__recovery-actions">
+            <button
+              type="button"
+              className="am__link"
+              onClick={() => void cancelPasswordRecovery(false, 'forgot')}
+              disabled={busy}
+            >
+              Request a new reset email
+            </button>
+            <button
+              type="button"
+              className="am__link"
+              onClick={() => void cancelPasswordRecovery(false, 'in')}
+              disabled={busy}
+            >
+              Back to Sign In
+            </button>
+          </div>
         )}
       </div>
     </div>,

@@ -5,7 +5,8 @@ CREATE TABLE IF NOT EXISTS public.auth_verification_attempts (
   email_hash        CHAR(64) PRIMARY KEY,
   failed_attempts   SMALLINT NOT NULL DEFAULT 0 CHECK (failed_attempts >= 0),
   window_started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  locked_until      TIMESTAMPTZ
+  locked_until      TIMESTAMPTZ,
+  resend_available_at TIMESTAMPTZ
 );
 ALTER TABLE public.auth_verification_attempts ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.auth_verification_attempts FROM anon, authenticated;

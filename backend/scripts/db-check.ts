@@ -26,6 +26,7 @@ const EXPECTED = [
   'audit_logs',
   'files',
   'auth_verification_attempts',
+  'auth_signup_notification_limits',
   'ai_conversations',
   'ai_messages',
   'ai_usage_daily',
@@ -48,6 +49,17 @@ const EXPECTED_AI_COLUMNS = [
   ['ai_usage_daily', 'user_id'],
   ['ai_usage_daily', 'usage_date'],
   ['ai_usage_daily', 'request_count'],
+];
+
+const EXPECTED_AUTH_COLUMNS = [
+  ['auth_verification_attempts', 'email_hash'],
+  ['auth_verification_attempts', 'failed_attempts'],
+  ['auth_verification_attempts', 'window_started_at'],
+  ['auth_verification_attempts', 'locked_until'],
+  ['auth_verification_attempts', 'resend_available_at'],
+  ['auth_signup_notification_limits', 'email_hash'],
+  ['auth_signup_notification_limits', 'sent_count'],
+  ['auth_signup_notification_limits', 'window_started_at'],
 ];
 
 const ok = (m: string) => console.log(`  \u2713 ${m}`);
@@ -83,6 +95,47 @@ try {
     );
   } else {
     ok(`schema installed (${have.size} tables)`);
+  }
+
+  const { rows: authColumns } = await pool.query(
+    `select table_name, column_name
+       from information_schema.columns
+      where table_schema = 'public'
+        and table_name in ('auth_verification_attempts', 'auth_signup_notification_limits')`,
+  );
+  const haveAuthColumns = new Set(
+    authColumns.map((x) => `${x.table_name}.${x.column_name}`),
+  );
+  const missingAuthColumns = EXPECTED_AUTH_COLUMNS
+    .map(([table, column]) => `${table}.${column}`)
+    .filter((column) => !haveAuthColumns.has(column));
+  missingAuthColumns.length
+    ? fail(`authentication security schema is outdated (missing: ${missingAuthColumns.join(', ')})`)
+    : ok('authentication security table columns installed');
+
+  const { rows: authSecurityTables } = await pool.query(`
+    select c.relname as table_name,
+           c.relrowsecurity as rls_enabled,
+           (has_table_privilege('anon', c.oid, 'SELECT')
+             or has_table_privilege('anon', c.oid, 'INSERT')
+             or has_table_privilege('anon', c.oid, 'UPDATE')
+             or has_table_privilege('anon', c.oid, 'DELETE')) as anon_has_data_access,
+           (has_table_privilege('authenticated', c.oid, 'SELECT')
+             or has_table_privilege('authenticated', c.oid, 'INSERT')
+             or has_table_privilege('authenticated', c.oid, 'UPDATE')
+             or has_table_privilege('authenticated', c.oid, 'DELETE')) as authenticated_has_data_access
+      from pg_class c
+      join pg_namespace n on n.oid = c.relnamespace
+     where n.nspname = 'public'
+       and c.relname in ('auth_verification_attempts', 'auth_signup_notification_limits')
+       and c.relkind = 'r'
+  `);
+  for (const table of authSecurityTables) {
+    if (!table.rls_enabled || table.anon_has_data_access || table.authenticated_has_data_access) {
+      fail(`${table.table_name} must have RLS enabled and no anon/authenticated data privileges`);
+    } else {
+      ok(`${table.table_name} has RLS enabled and no anon/authenticated data privileges`);
+    }
   }
 
   // Check the profile column added by the profile/auth migration.

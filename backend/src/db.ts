@@ -86,7 +86,9 @@ export async function checkProfileAuthSchema() {
           AND column_name = 'full_name'
       ) AS has_full_name,
       to_regclass('public.auth_verification_attempts') IS NOT NULL
-        AS has_verification_attempts
+        AS has_verification_attempts,
+      to_regclass('public.auth_signup_notification_limits') IS NOT NULL
+        AS has_signup_notification_limits
   `);
 
   console.log('[db] schema diagnostic:', result.rows[0]);
@@ -97,6 +99,9 @@ export async function checkProfileAuthSchema() {
   if (!schema.has_full_name) missing.push('users.full_name');
   if (!schema.has_verification_attempts) {
     missing.push('auth_verification_attempts');
+  }
+  if (!schema.has_signup_notification_limits) {
+    missing.push('auth_signup_notification_limits');
   }
 
   if (missing.length) {

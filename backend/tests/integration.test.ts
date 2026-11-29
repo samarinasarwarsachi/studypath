@@ -72,6 +72,7 @@ before(async () => {
   __setPoolForTests(pool);
   // audit_logs / user_sanctions use ON DELETE RESTRICT on purpose (history must outlive admins): clear them first
   await pool.query('delete from audit_logs'); await pool.query('delete from user_sanctions');
+  await pool.query('delete from auth_signup_notification_limits');
   await pool.query(`delete from courses where slug like 'compiler-design%'`);
   await pool.query('delete from auth.users');                       // cascades through the whole app schema
   await pool.query('delete from resources'); await pool.query('delete from files'); // shared tables are not owned by one user
@@ -154,16 +155,41 @@ test('registration -> e-mail code -> login; chosen username replaces the trigger
   assert.equal((await call('POST', '/auth/register', { body: { username: 'ok_name', email: 'bad', password: 'passw0rdX!' } })).status, 400);
   assert.equal((await call('POST', '/auth/register', { body: { username: 'ok_name', email: 'ok@test.dev', password: 'short' } })).status, 400);
   // An existing e-mail is rejected without creating another account.
+  const accountCountBefore = await pool.query('select count(*)::int as count from auth.users where email = $1', [U.alice.email]);
   const existingEmail = await call('POST', '/auth/register', { body: { username: 'other_1', email: U.alice.email, password: 'passw0rdX!' } });
   const newEmail = await call('POST', '/auth/register', { body: { username: 'other_2', email: 'new-address@test.dev', password: 'passw0rdX!' } });
-  assert.equal(existingEmail.status, 409);
-  assert.match(existingEmail.data.error, /already registered/i);
+  assert.equal(existingEmail.status, 201);
+  assert.deepEqual(existingEmail.data, newEmail.data);
   assert.equal(newEmail.status, 201);
+  assert.equal((await pool.query('select count(*)::int as count from auth.users where email = $1', [U.alice.email])).rows[0].count, accountCountBefore.rows[0].count);
+  for (let i = 0; i < 3; i++) {
+    const repeatedAttempt = await call('POST', '/auth/register', {
+      body: { username: `repeat_existing_${i}`, email: U.alice.email, password: 'passw0rdX!' },
+    });
+    assert.deepEqual(repeatedAttempt, existingEmail);
+  }
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(fakes.signupNotices.filter(notice => notice.email === U.alice.email).length, 3, 'per-email throttle limits notices to three per 24 hours');
   assert.equal((await call('POST', '/auth/verify', { body: { email: U.alice.email, code: '000000' } })).status, 400);
   const expiredEmail = 'expired_otp@test.dev';
   assert.equal((await call('POST', '/auth/register', { body: { username: 'expired_otp', email: expiredEmail, password: 'passw0rdX!' } })).status, 201);
   fakes.auth.expireOtp({ email: expiredEmail });
   assert.equal((await call('POST', '/auth/verify', { body: { email: expiredEmail, code: '123456' } })).status, 400);
+  assert.equal((await call('POST', '/auth/verify', { body: { email: expiredEmail, code: '000001' } })).status, 400);
+  assert.equal((await call('POST', '/auth/verify', { body: { email: expiredEmail, code: '000002' } })).status, 400);
+  const thirdWrongSignup = await call('POST', '/auth/verify', { body: { email: expiredEmail, code: '000003' } });
+  assert.equal(thirdWrongSignup.status, 429);
+  assert.equal(thirdWrongSignup.data.code, 'VERIFICATION_LOCKED');
+  assert.equal((await call('POST', '/auth/verify', { body: { email: expiredEmail, code: '123456' } })).status, 429, 'active lock blocks verification');
+  const resendHash = createHash('sha256').update(expiredEmail).digest('hex');
+  const blockedResend = await call('POST', '/auth/resend', { body: { email: expiredEmail } });
+  assert.equal(blockedResend.status, 429, 'initial signup starts the server-side resend cooldown');
+  assert.equal(blockedResend.data.code, 'RESEND_COOLDOWN');
+  await pool.query(
+    'update auth_verification_attempts set resend_available_at = now() where email_hash = $1',
+    [resendHash],
+  );
+  assert.equal((await call('POST', '/auth/resend', { body: { email: expiredEmail } })).status, 200, 'resend is available when the server cooldown expires');
   const knownResend = await call('POST', '/auth/resend', { body: { email: U.alice.email } });
   const unknownResend = await call('POST', '/auth/resend', { body: { email: 'unknown-resend@test.dev' } });
   assert.equal(knownResend.status, 200);
@@ -200,10 +226,30 @@ test('registration -> e-mail code -> login; chosen username replaces the trigger
   assert.equal(knownForgot.status, 200);
   assert.deepEqual(knownForgot, unknownForgot);
   assert.ok(fakes.otpRequests.some(otp => otp.email === U.alice.email && otp.type === 'recovery' && /^\d{6}$/.test(otp.code)));
+  assert.equal((await call('POST', '/auth/reset', {
+    body: { email: U.alice.email, code: '000001', password: 'newpass123!' },
+  })).status, 400);
+  assert.equal((await call('POST', '/auth/reset', {
+    body: { email: U.alice.email, code: '000002', password: 'newpass123!' },
+  })).status, 400);
+  const thirdWrongRecovery = await call('POST', '/auth/reset', {
+    body: { email: U.alice.email, code: '000003', password: 'newpass123!' },
+  });
+  assert.equal(thirdWrongRecovery.status, 429);
+  assert.equal(thirdWrongRecovery.data.code, 'VERIFICATION_LOCKED');
+  const recoveryHash = createHash('sha256').update(`reset:${U.alice.email}`).digest('hex');
+  await pool.query(
+    `update auth_verification_attempts
+        set locked_until = now(), failed_attempts = 0
+      where email_hash = $1`,
+    [recoveryHash],
+  );
   const signupCodeOnRecovery = await call('POST', '/auth/reset', {
     body: { email: U.alice.email, code: '123456', password: 'newpass123!' },
   });
   assert.equal(signupCodeOnRecovery.status, 400, 'a signup OTP must not be accepted as a recovery OTP');
+  const recoveryResendHash = createHash('sha256').update(`reset:${U.alice.email}`).digest('hex');
+  await pool.query('update auth_verification_attempts set resend_available_at = now() where email_hash = $1', [recoveryResendHash]);
   assert.equal((await call('POST', '/auth/forgot', { body: { email: U.alice.email } })).status, 200);
   const recoveryCode = fakes.otpRequests
     .slice()
@@ -217,6 +263,34 @@ test('registration -> e-mail code -> login; chosen username replaces the trigger
   assert.equal((await call('POST', '/auth/reset', {
     body: { email: U.alice.email, code: recoveryCode, password: 'newpass123!' },
   })).status, 400, 'a successful recovery code cannot be reused');
+});
+
+test('reset locks are separate and clear after a valid code', { skip }, async () => {
+  const email = 'reset_lock@test.dev';
+  const attemptKey = createHash('sha256').update(`reset:${email}`).digest('hex');
+  try {
+    await call('POST', '/auth/register', { body: { full_name: 'Reset Lock', email, password: 'passw0rdX!' } });
+    await call('POST', '/auth/forgot', { body: { email } });
+    const statuses = [];
+    for (let i = 0; i < 5; i++) {
+      statuses.push((await call('POST', '/auth/reset', {
+        body: { email, code: '000000', password: 'newpass123!' },
+      })).status);
+    }
+    assert.deepEqual(statuses, [400, 400, 400, 400, 429]);
+    await pool.query('update auth_verification_attempts set locked_until = now() - interval \'1 second\' where email_hash = $1', [attemptKey]);
+    const recoveryCode = fakes.otpRequests
+      .slice()
+      .reverse()
+      .find(otp => otp.email === email && otp.type === 'recovery')?.code;
+    assert.ok(recoveryCode);
+    assert.equal((await call('POST', '/auth/reset', {
+      body: { email, code: recoveryCode, password: 'newpass123!' },
+    })).status, 200);
+    assert.equal((await pool.query('select 1 from auth_verification_attempts where email_hash = $1', [attemptKey])).rowCount, 0);
+  } finally {
+    await pool.query('delete from auth.users where email=$1', [email]);
+  }
 });
 
 test('verification locks after five incorrect codes and clears after a valid code', { skip }, async () => {

@@ -2,7 +2,7 @@ import { THEMES, applyTheme, getSavedThemeId } from './themes';
 import type { ThemeDefinition } from './themes';
 import React, { useState, useEffect, useRef } from 'react';
 import { Link, useParams, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
-import { api, useLoad } from './api';
+import { api, logout, useLoad } from './api';
 import { GOALS } from './content';
 import Landing from './Landing';
 
@@ -1373,11 +1373,18 @@ export function Settings({ setMe }: { setMe: (profile: any) => void }) {
 
   const submit = (path: string) =>
     api(path, { method: 'POST', body: f })
-      .then((d: any) => setMsg(
-        d?.needs_code
-          ? 'A verification code was sent to the new e-mail. Enter it below to confirm.'
-          : 'Updated!'
-      ))
+      .then((d: any) => {
+        if (path === '/me/password') {
+          setMsg('Password updated, please sign in again.');
+          window.setTimeout(() => logout(), 600);
+          return;
+        }
+        setMsg(
+          d?.needs_code
+            ? 'A verification code was sent to the new e-mail. Enter it below to confirm.'
+            : 'Updated!'
+        );
+      })
       .catch((e: any) => setMsg(e.message));
 
   const pickTheme = async (themeDef: ThemeDefinition) => {

@@ -2,13 +2,25 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import AuthModal from './AuthModal.tsx';
 import { TITLE, TAGLINE, TEXT, GOALS, GUEST_COURSES } from './content.ts';
+import { readSignupOtpDraft } from './authOtp';
 
-type AuthMode = 'in' | 'up' | 'verify' | 'forgot' | 'reset' | null;
+type AuthMode =
+  | 'in'
+  | 'up'
+  | 'verify'
+  | 'forgot'
+  | 'reset'
+  | 'reset-link'
+  | 'recovery-sent'
+  | null;
 
 type LandingProps = {
   onLogin: () => void;
   lamp: React.ReactNode;
   authError: string;
+  recoveryError: string;
+  onRecoveryEnd: () => void;
+  initialAuthMode?: AuthMode;
 };
 
 type RevealProps = React.HTMLAttributes<HTMLElement> & {
@@ -95,14 +107,29 @@ export default function Landing({
   onLogin,
   lamp,
   authError,
+  recoveryError,
+  onRecoveryEnd,
+  initialAuthMode,
 }: LandingProps) {
-  const [modal, setModal] = useState<AuthMode>(null);
+  const [modal, setModal] = useState<AuthMode>(
+    () => initialAuthMode || (readSignupOtpDraft() ? 'verify' : null),
+  );
+  const previousInitialAuthMode = useRef(initialAuthMode);
 
   const openSignIn = () => setModal('in');
 
   useEffect(() => {
-    if (authError) setModal('in');
-  }, [authError]);
+    if (authError && !initialAuthMode) setModal('in');
+  }, [authError, initialAuthMode]);
+
+  useEffect(() => {
+    if (initialAuthMode) {
+      setModal(initialAuthMode);
+    } else if (previousInitialAuthMode.current) {
+      setModal(current => current === 'reset-link' ? null : current);
+    }
+    previousInitialAuthMode.current = initialAuthMode;
+  }, [initialAuthMode]);
 
   return (
     <div className="landing">
@@ -187,6 +214,8 @@ export default function Landing({
         setMode={setModal}
         onLogin={onLogin}
         authError={authError}
+        recoveryError={recoveryError}
+        onRecoveryEnd={onRecoveryEnd}
       />
     </div>
   );

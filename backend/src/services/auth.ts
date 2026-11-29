@@ -1,6 +1,10 @@
+import { createHash } from 'node:crypto';
 import { adminClient, anonClient } from './supabase.js';
+import { one } from '../db.js';
 import { config } from '../config.js';
 import { HttpError } from '../middleware/errors.js';
+import { existingSignupAttemptEmail } from './auth-email-templates.js';
+import { createBrevoMailer } from './email.js';
 
 /**
  * Auth service backed by Supabase Auth (passwords, e-mail codes, sessions and resets are handled by Supabase;
@@ -11,6 +15,23 @@ const isNotConfirmed = e => /not confirmed/i.test(e?.message || '') || e?.code =
 const isRateLimited = e => e?.status === 429 || /rate limit|too many/i.test(e?.message || '');
 const throwRate = () => { throw new HttpError(429, 'Too many e-mails requested. Please wait a few minutes and try again.'); };
 const providerUnavailable = () => new HttpError(503, 'Authentication service is temporarily unavailable');
+const logProviderFailure = (operation: string, error: unknown) => {
+  let type = 'Error';
+  let status: number | 'unknown' = 'unknown';
+  if (typeof error === 'object' && error !== null) {
+    const metadata = error as { name?: unknown; status?: unknown };
+    if (typeof metadata.name === 'string' && /^[A-Za-z0-9_.-]{1,50}$/.test(metadata.name)) {
+      type = metadata.name;
+    }
+    if (typeof metadata.status === 'number') status = metadata.status;
+  }
+  console.error(`[auth] Supabase ${operation} failed type=${type} status=${status}`);
+};
+const sendBrevoEmail = createBrevoMailer({
+  apiKey: config.email.brevoApiKey,
+  fromAddress: config.email.fromAddress,
+  fromName: config.email.fromName,
+});
 
 export const authService = {
   /** Returns { userId, existing }. `existing` = the e-mail is already registered (Supabase hides this on purpose). */
@@ -18,11 +39,13 @@ export const authService = {
     let result;
     try {
       result = await anonClient().auth.signUp({ email, password, options: { data: { full_name: fullName, username } } });
-    } catch {
+    } catch (error) {
+      logProviderFailure('sign-up', error);
       throw providerUnavailable();
     }
     const { data, error } = result;
     if (error) {
+      logProviderFailure('sign-up', error);
       if (isRateLimited(error)) throwRate();
       if (/already registered|already been registered/i.test(error.message)) return { userId: null, existing: true };
       if (/password/i.test(error.message)) throw new HttpError(400, 'Password does not meet the authentication provider requirements');
@@ -32,6 +55,20 @@ export const authService = {
     if (!data?.user) throw providerUnavailable();
     const existing = Array.isArray(data.user.identities) && data.user.identities.length === 0;
     return { userId: existing ? null : data.user.id, existing };
+  },
+
+  async startSignupCooldown({ email }) {
+    const emailHash = createHash('sha256').update(email).digest('hex');
+    await one(
+      `insert into auth_verification_attempts(email_hash, resend_available_at)
+       values ($1, now() + interval '60 seconds')
+       on conflict (email_hash) do update
+         set resend_available_at = now() + interval '60 seconds'
+       where auth_verification_attempts.resend_available_at is null
+          or auth_verification_attempts.resend_available_at <= now()
+       returning email_hash`,
+      [emailHash],
+    );
   },
 
   async verifySignup({ email, code }) {
@@ -49,11 +86,13 @@ export const authService = {
     try {
       const { error } = await anonClient().auth.resend({ type: 'signup', email });
       if (error) {
+        logProviderFailure('signup-email-resend', error);
         if (isRateLimited(error)) throwRate();
         throw providerUnavailable();
       }
     } catch (err) {
       if (err instanceof HttpError) throw err;
+      logProviderFailure('signup-email-resend', err);
       throw providerUnavailable();
     }
   },
@@ -104,15 +143,48 @@ export const authService = {
 
   async forgotPassword({ email }) {
     try {
-      const { error } = await anonClient().auth.resetPasswordForEmail(email);
+      const options = config.email.appUrl
+        ? { redirectTo: `${config.email.appUrl}/?flow=recovery` }
+        : undefined;
+      const { error } = await anonClient().auth.resetPasswordForEmail(email, options);
       if (error) {
+        logProviderFailure('password-recovery-email', error);
         if (isRateLimited(error)) throwRate();
         throw providerUnavailable();
       }
     } catch (err) {
       if (err instanceof HttpError) throw err;
+      logProviderFailure('password-recovery-email', err);
       throw providerUnavailable();
     }
+  },
+
+  async notifyExistingSignupAttempt({ email }) {
+    const appUrl = config.email.appUrl;
+    if (!appUrl) throw new HttpError(503, 'Transactional email is not configured');
+    await sendBrevoEmail(email, existingSignupAttemptEmail(appUrl));
+  },
+
+  async claimExistingSignupNotification({ email }) {
+    const emailHash = createHash('sha256').update(`existing-signup-notice:${email}`).digest('hex');
+    const slot = await one(
+      `insert into auth_signup_notification_limits(email_hash, sent_count, window_started_at)
+       values ($1, 1, now())
+       on conflict (email_hash) do update
+         set sent_count = case
+               when auth_signup_notification_limits.window_started_at <= now() - interval '24 hours' then 1
+               else auth_signup_notification_limits.sent_count + 1
+             end,
+             window_started_at = case
+               when auth_signup_notification_limits.window_started_at <= now() - interval '24 hours' then now()
+               else auth_signup_notification_limits.window_started_at
+             end
+       where auth_signup_notification_limits.window_started_at <= now() - interval '24 hours'
+          or auth_signup_notification_limits.sent_count < 3
+       returning email_hash`,
+      [emailHash],
+    );
+    return !!slot;
   },
 
   /** Verifies the recovery code, then sets the new password with the admin API. */
@@ -147,6 +219,14 @@ export const authService = {
     try {
       const { error } = await adminClient().auth.admin.updateUserById(userId, { password });
       if (error) throw new HttpError(400, 'Could not change the password');
+      const accessToken = verification.data.session?.access_token;
+      if (accessToken) {
+        try {
+          await adminClient().auth.admin.signOut(accessToken, 'global');
+        } catch {
+          // The password is already changed; a session revocation failure must not report failure.
+        }
+      }
     } catch (err) {
       if (err instanceof HttpError) throw err;
       throw providerUnavailable();

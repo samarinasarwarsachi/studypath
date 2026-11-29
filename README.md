@@ -50,17 +50,21 @@ React (Vite :5173) ──/api──▶ Express (:4000) ──pg Pool──▶ Su
 
    The migration script applies SQL files in `database/migrations/` and records applied migrations in `schema_migrations`. Review migration files before running them against an existing or production database.
 
-4. In Authentication → Email Templates → Confirm signup, make the email display the verification code, for example:
+4. Keep the existing Supabase Auth email templates and Brevo SMTP setup; they are Dashboard-managed and are not changed by repository code. The intended template variables are `{{ .Token }}` for Confirm Signup and `{{ .ConfirmationURL }}` for Reset Password. The branded source is in `backend/src/services/auth-email-templates.ts`; consult it only if a template needs correction. Do not add a two-minute expiry claim unless Email OTP Expiration is confirmed as 120 seconds in the Dashboard.
 
-   ```text
-   Your StudyPath code: {{ .Token }}
-   ```
+   In Supabase URL Configuration, allow the exact recovery redirect `STUDYPATH_APP_URL/?flow=recovery`. For local development this is `http://localhost:5173/?flow=recovery`. Keep the normal app origin allow-listed for Google OAuth. Disable Brevo click tracking for authentication emails if it rewrites Supabase recovery links; this project cannot inspect that Dashboard setting.
 
-   Configure the Reset password and Change email address templates similarly if the UI uses OTP codes. The UI expects a 6-digit code. Set the email OTP expiry to 600 seconds (10 minutes), if that matches the configured Auth flow.
+   Keep Supabase Auth email delivery on the existing Brevo SMTP configuration in the Supabase Dashboard. Use the SMTP credentials/settings supplied by Brevo there; do not move Auth delivery to an email hook or put SMTP credentials in the StudyPath backend or frontend environment. `BREVO_API_KEY` is a separate credential, used only by the backend Transactional Email API for existing-account security notices.
 
-5. In Authentication → Providers → Email, enable email confirmation. Review the Secure email change setting against the email-change flow implemented by the application.
+5. In the backend deployment secret store, set `BREVO_API_KEY`, `STUDYPATH_EMAIL_FROM`, and `STUDYPATH_APP_URL`; `STUDYPATH_EMAIL_FROM_NAME` is optional and defaults to `StudyPath Team` (see `backend/.env.example`). Use `NODE_ENV=production`; restrict the API key to transactional email and verify the sender address in Brevo. Existing-account notifications are sent through the backend API; signup and password recovery continue through Supabase Auth over SMTP. The signup API response stays generic if notification delivery fails.
 
-6. In Authentication → Providers → Google:
+6. In Supabase Auth settings, verify Email is enabled, email confirmation is on, Secure email change and Secure password change are enabled, and the password minimum and complexity policy match the application (8+ characters, uppercase, lowercase, number, and special character). The app's normal password-change flow asks for the current password. Set Email OTP length to 6 to match the UI. Local development defaults to a 120-second countdown to preserve the previous two-minute behavior; set `SUPABASE_OTP_EXPIRY_SECONDS` to the exact Email OTP Expiration value shown in the Dashboard if it differs. Production startup requires this value explicitly so the UI countdown does not guess; Supabase remains authoritative and rejects expired codes independently. These Dashboard settings have not been verified or changed by this code.
+
+   Signup verification starts a separate 60-second resend cooldown after the initial signup request; the backend also persists and enforces that cooldown, including after a page refresh. The OTP expiry countdown uses the configured mirror above and is independent of the resend cooldown. The pending email and timer deadlines are stored only in `sessionStorage`; OTPs and passwords are never persisted.
+
+   Password recovery uses a separate, short-lived `sessionStorage` marker tied to the active Supabase session. A `flow=recovery` URL by itself does not activate recovery mode. Callback URL parameters and the marker are cleared after recovery ends or logout.
+
+7. In Authentication → Providers → Google:
    - Enable Google.
    - Add your Google OAuth client ID and secret.
    - In Google Cloud, add the Supabase callback URL shown on the provider page as an authorized redirect URI.

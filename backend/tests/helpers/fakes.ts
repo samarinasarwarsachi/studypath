@@ -6,6 +6,8 @@ import { HttpError } from '../../src/middleware/errors.js';
 export function makeFakes(pool) {
   const passwords = new Map(), tokens = new Map(), pendingEmail = new Map();
   const signupOtps = new Map(), recoveryOtps = new Map();
+  const signupNoticeCounts = new Map();
+  const signupNotices = [];
   const otpGenerationCounts = new Map();
   const otpRequests = [], otpVerifications = [];
   const q = (t, p) => pool.query(t, p);
@@ -17,7 +19,7 @@ export function makeFakes(pool) {
     const initialCode = type === 'signup' ? 123456 : 654321;
     const otp = {
       code: String((initialCode + generation) % 1_000_000).padStart(6, '0'),
-      expiresAt: Date.now() + 10 * 60 * 1000,
+      expiresAt: Date.now() + 2 * 60 * 1000,
     };
     map.set(email, otp);
     otpRequests.push({ email, type, code: otp.code });
@@ -37,6 +39,19 @@ export function makeFakes(pool) {
       passwords.set(email, password);
       recordOtp(signupOtps, email, 'signup');
       return { userId: u.id, existing: false };
+    },
+    async startSignupCooldown({ email }) {
+      const emailHash = crypto.createHash('sha256').update(email).digest('hex');
+      await q(
+        `insert into auth_verification_attempts(email_hash, resend_available_at)
+         values ($1, now() + interval '60 seconds')
+         on conflict (email_hash) do update
+           set resend_available_at = now() + interval '60 seconds'
+         where auth_verification_attempts.resend_available_at is null
+            or auth_verification_attempts.resend_available_at <= now()
+         returning email_hash`,
+        [emailHash],
+      );
     },
     async verifySignup({ email, code }) {
       otpVerifications.push({ email, type: 'signup' });
@@ -63,6 +78,15 @@ export function makeFakes(pool) {
     async forgotPassword({ email }) {
       const { rowCount } = await q('select 1 from auth.users where email=$1', [email]);
       if (rowCount) recordOtp(recoveryOtps, email, 'recovery');
+    },
+    async claimExistingSignupNotification({ email }) {
+      const count = signupNoticeCounts.get(email) || 0;
+      if (count >= 3) return false;
+      signupNoticeCounts.set(email, count + 1);
+      return true;
+    },
+    async notifyExistingSignupAttempt({ email }) {
+      signupNotices.push({ email });
     },
     async resetPassword({ email, code, password }) {
       otpVerifications.push({ email, type: 'recovery' });
@@ -97,5 +121,5 @@ export function makeFakes(pool) {
     async signedUrls(keys) { return new Map(keys.filter(k => objects.has(k)).map(k => [k, `https://storage.test/${k}?token=x`])); },
     async remove(keys) { keys.forEach(k => objects.delete(k)); },
   };
-  return { auth, storage, otpRequests, otpVerifications };
+  return { auth, storage, otpRequests, otpVerifications, signupNotices };
 }
