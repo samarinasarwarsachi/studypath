@@ -268,6 +268,15 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
     }));
   }));
 
+    // Edit a task's text (only the owner can).
+  r.put('/todos/:id', wrap(async (req, res) => {
+    const text = v.str(req.body.text, { name: 'Task', min: 1, max: 300 });
+    const row = await one(
+      `update todo_tasks set task_text = $3 where id = $1 and user_id = $2
+       returning id, task_text as text, is_done as done, task_date as day`, [v.id(req.params.id), req.user.id, text]);
+    if (!row) notFound('Task');
+    res.json(row);
+  }));
   r.patch('/todos/:id', wrap(async (req, res) => {
     const row = await one('update todo_tasks set is_done = not is_done where id = $1 and user_id = $2 returning id, is_done as done', [v.id(req.params.id), req.user.id]);
     if (!row) notFound('Task');

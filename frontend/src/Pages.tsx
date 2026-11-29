@@ -404,12 +404,27 @@ export function Notifications() {
     const t = setTimeout(() => api('/notifications/read', { method: 'POST' }), 1500);
     return () => clearTimeout(t);
   }, []);
+
+  // To-do reminders get their own icon and open the Notes page (where the To-do list lives) when clicked.
+  const item = (x: any) => {
+    const todo = x.type === 'todo_reset_reminder';
+    return (
+      <p
+        key={x.id}
+        onClick={todo ? () => n('/notes') : undefined}
+        style={todo ? { cursor: 'pointer' } : undefined}
+      >
+        {todo ? '📝' : '👤'} {x.text}{todo ? ' →' : ''}
+      </p>
+    );
+  };
+
   return (
     <Modal onClose={() => n(-1)}>
       <h3>Notifications</h3>
       <div className="scroll" style={{ maxHeight: 420 }}>
-        <b>New</b>{L(ns).filter(x => !x.read).map(x => <p key={x.id}>👤 {x.text}</p>)}
-        <b>Old</b>{L(ns).filter(x => x.read).map(x => <p key={x.id}>👤 {x.text}</p>)}
+        <b>New</b>{L(ns).filter(x => !x.read).map(item)}
+        <b>Old</b>{L(ns).filter(x => x.read).map(item)}
       </div>
     </Modal>
   );
@@ -525,51 +540,79 @@ function Paper({ onClose, done }: { onClose: () => void; done: () => void }) {
   );
 }
 
+
+
+
 function Todo({ onClose }: { onClose: () => void }) {
   const [t, setT] = useState(''), [td, rl] = useLoad('/todos');
-  const add = async () => {
-    if (t.trim()) {
-      await api('/todos', { method: 'POST', body: { text: t.trim() } });
-      setT('');
-      rl();
-    }
+  const [er, setEr] = useState(''), [busy, setBusy] = useState(false);
+  const [showBulk, setShowBulk] = useState(false), [bulk, setBulk] = useState('');
+  const [editId, setEditId] = useState<number | null>(null), [editVal, setEditVal] = useState('');
+
+  // The list only shows "today", so re-fetch every minute: it empties by itself after 12:00 AM.
+  useEffect(() => { const id = setInterval(rl, 60_000); return () => clearInterval(id); }, []);
+
+  // One place for loading / error handling: every button goes through run().
+  const run = async (fn: () => Promise<unknown>) => {
+    if (busy) return;
+    setBusy(true); setEr('');
+    try { await fn(); await rl(); }
+    catch (e) { setEr(e instanceof Error ? e.message : 'Something went wrong'); }
+    finally { setBusy(false); }
   };
-  const fresh = async () => {
-    await Promise.all(L(td).map(x => api('/todos/' + x.id, { method: 'DELETE' })));
-    rl();
+
+  const add = () => t.trim() && run(async () => {
+    await api('/todos', { method: 'POST', body: { text: t.trim() } });
+    setT('');
+  });
+  const toggle = (id: number) => run(() => api('/todos/' + id, { method: 'PATCH' }));
+  const del = (id: number) => run(() => api('/todos/' + id, { method: 'DELETE' }));
+  const saveEdit = () => {
+    const text = editVal.trim();
+    if (editId === null || !text) return setEditId(null);
+    run(async () => { await api('/todos/' + editId, { method: 'PUT', body: { text } }); setEditId(null); });
   };
+  const fresh = () => window.confirm("Delete all of today's tasks?") &&
+    run(() => api('/todos/schedule', { method: 'POST', body: { tasks: [] } }));
+  const saveSchedule = () => run(async () => {
+    const tasks = bulk.split('\n').map(s => s.trim()).filter(Boolean);
+    await api('/todos/schedule', { method: 'POST', body: { tasks } });
+    setBulk(''); setShowBulk(false);
+  });
+
+  const total = L(td).length, done = L(td).filter(x => x.done).length;
 
   return (
     <Modal onClose={onClose}>
-      <h3>Daily Study To-Do</h3>
+      <h3>Daily Study To-Do{total ? ` (${done}/${total})` : ''}</h3>
       <div className="scroll" style={{ maxHeight: 320 }}>
-        {L(td).length ? (
+        {total ? (
           L(td).map(x => (
             <div key={x.id} className="li">
-              <span
-                style={{
-                  textDecoration: x.done ? 'line-through' : '',
-                  opacity: x.done ? 0.6 : 1,
-                  cursor: 'pointer',
-                  fontWeight: 600,
-                  fontSize: 15,
-                }}
-                onClick={async () => {
-                  await api('/todos/' + x.id, { method: 'PATCH' });
-                  rl();
-                }}
-              >
-                {x.done ? '☑' : '☐'} {x.text}
-              </span>
-              <button
-                className="x"
-                onClick={async () => {
-                  await api('/todos/' + x.id, { method: 'DELETE' });
-                  rl();
-                }}
-              >
-                ✕
-              </button>
+              {editId === x.id ? (
+                <input
+                  autoFocus
+                  value={editVal}
+                  maxLength={300}
+                  onChange={e => setEditVal(e.target.value)}
+                  onKeyDown={e => { if (e.key === 'Enter') saveEdit(); if (e.key === 'Escape') setEditId(null); }}
+                  onBlur={saveEdit}
+                />
+              ) : (
+                <span
+  style={{
+    opacity: x.done ? 0.65 : 1,
+    cursor: 'pointer',
+    fontWeight: 600,
+    fontSize: 15,
+  }}
+  onClick={() => toggle(x.id)}
+>
+  {x.done ? '☑' : '☐'} {x.text}
+</span>
+              )}
+              <button className="x" title="Edit" onClick={() => { setEditId(x.id); setEditVal(x.text); }}>✎</button>
+              <button className="x" title="Delete" onClick={() => del(x.id)}>✕</button>
             </div>
           ))
         ) : (
@@ -579,25 +622,51 @@ function Todo({ onClose }: { onClose: () => void }) {
         )}
       </div>
 
+      <Err e={er} />
+
       <div className="row" style={{ marginTop: 12 }}>
         <input
           placeholder="New task (e.g. Finish Chapter 4 exercises)…"
           value={t}
+          maxLength={300}
           onChange={e => setT(e.target.value)}
           onKeyDown={e => e.key === 'Enter' && add()}
         />
-        <button className="pill sm" onClick={add}>Add</button>
+        <button className="pill sm" onClick={add} disabled={busy}>Add</button>
       </div>
 
-      <button className="pill alt" style={{ width: '100%', marginTop: 14 }} onClick={fresh}>
-        Reset All Daily Tasks
-      </button>
+      {showBulk ? (
+        <>
+          <textarea
+            rows={5}
+            style={{ width: '100%', marginTop: 12 }}
+            value={bulk}
+            placeholder={'One task per line, e.g.\nRead Lecture 2\nFinish OS lab'}
+            onChange={e => setBulk(e.target.value)}
+          />
+          <p className="c" style={{ fontSize: 12, opacity: 0.7 }}>This replaces today's current list.</p>
+          <div className="row" style={{ marginTop: 8 }}>
+            <button className="pill alt" onClick={() => setShowBulk(false)}>Cancel</button>
+            <button className="pill" onClick={saveSchedule} disabled={busy}>Save schedule</button>
+          </div>
+        </>
+      ) : (
+        <div className="row" style={{ marginTop: 14 }}>
+          <button className="pill alt" onClick={() => setShowBulk(true)}>Create New Schedule</button>
+          <button className="pill alt" onClick={fresh} disabled={busy}>Reset All Daily Tasks</button>
+        </div>
+      )}
       <p className="c" style={{ fontSize: 12, opacity: 0.7, marginTop: 8 }}>
         To-do items automatically reset at 12:00 AM
       </p>
     </Modal>
   );
 }
+
+
+
+
+
 
 export function Notes() {
   const [q, setQ] = useState(''), [notes, rl] = useLoad('/notes?q=' + encodeURIComponent(q), [q]), [m, setM] = useState<string | null>(null);
