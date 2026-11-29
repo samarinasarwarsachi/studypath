@@ -19,6 +19,7 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test --test-concurrency=1 tests/unit.test.ts tests/auth-email.test.ts tests/crypto.test.ts tests/folders.test.ts tests/sharing.test.ts tests/ai.test.ts tests/ai.integration.test.ts tests/integration.test.ts",
+    "test:auth": "tsx --test --test-concurrency=1 tests/auth.test.ts",
     "test:ai": "tsx --test --test-concurrency=1 tests/ai.test.ts tests/ai.integration.test.ts"
   },
   "dependencies": {

@@ -8,7 +8,8 @@
     "build": "npm run build --prefix backend && npm run build --prefix frontend",
     "db:migrate": "npm run db:migrate --prefix backend",
     "typecheck": "npm run typecheck --prefix backend && npm run typecheck --prefix frontend",
-    "test": "npm test --prefix backend"
+    "test": "npm test --prefix backend",
+    "test:auth": "npm run test:auth --prefix backend && npm run test:auth --prefix frontend"
   },
   "keywords": [],
   "author": "",
