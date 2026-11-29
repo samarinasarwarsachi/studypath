@@ -44,8 +44,16 @@ export async function pruneAiTables() {
   const b = await query(`DELETE FROM ai_requests WHERE state <> 'reserved' AND created_at < now() - interval '35 days'`);
   return (a.rowCount ?? 0) + (b.rowCount ?? 0);
 }
+
+
+// Old to-do rows are never shown again (the list only shows "today"), so remove anything older than a week.
+export async function cleanupOldTodos() {
+  const r = await query(`delete from todo_tasks where task_date < current_date - 7`);
+  return r.rowCount ?? 0;
+}
 export function startJobs() {
-  every(10 * 60 * 1000, 'todo-reminders', todoReminders);
+  every(10 * 60 * 1000, 'todo-reminders', todoReminders); 
+  every(24 * 60 * 60 * 1000, 'todo-cleanup', cleanupOldTodos);
   every(6 * 60 * 60 * 1000, 'file-cleanup', () => cleanupOrphanFiles());
   every(5 * 60 * 1000, 'ai-reconcile', () => reconcileStaleReservations());
   every(24 * 60 * 60 * 1000, 'ai-prune', pruneAiTables);
