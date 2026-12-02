@@ -116,10 +116,10 @@ export function makeFakes(pool) {
   const storage = {
     objects,
     async ensureBucket() {},
-    async upload(key, buf) { objects.set(key, buf); },
-    async signedUrl(key) { return objects.has(key) ? `https://storage.test/${key}?token=x` : null; },
-    async signedUrls(keys) { return new Map(keys.filter(k => objects.has(k)).map(k => [k, `https://storage.test/${k}?token=x`])); },
-    async remove(keys) { keys.forEach(k => objects.delete(k)); },
+    async upload(key: string, buf: Uint8Array) { objects.set(key, buf); },
+    async signedUrl(key: string): Promise<string | null> { return objects.has(key) ? `https://storage.test/${key}?token=x` : null; },
+    async signedUrls(keys: string[]): Promise<Map<string, string>> { return new Map(keys.filter(k => objects.has(k)).map(k => [k, `https://storage.test/${k}?token=x`])); },
+    async remove(keys: string[]) { keys.forEach(k => objects.delete(k)); },
   };
   return { auth, storage, otpRequests, otpVerifications, signupNotices };
 }
