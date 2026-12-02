@@ -6,7 +6,8 @@ export type StorageErrorCode =
   | 'PROVIDER_FAILURE'
   | 'DELETION_FAILED'
   | 'COMPLETION_FAILED'
-  | 'ABORT_FAILED';
+  | 'ABORT_FAILED'
+  | 'UNSUPPORTED_OPERATION';
 
 export class StorageProviderError extends Error {
   constructor(
