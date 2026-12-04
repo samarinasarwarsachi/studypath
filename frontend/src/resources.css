@@ -54,9 +54,9 @@
 .rs-tip{font-size:13px;opacity:.85}
 .lib-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .resource-file-row{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:8px 0}
-.resource-file-picker{position:relative;display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:0 24px;border:1px solid #8bc4d5;border-radius:999px;background:linear-gradient(180deg,#e6f5f9,#c8e8f0);box-shadow:0 3px 9px rgba(37,115,139,.18),inset 0 1px 2px rgba(255,255,255,.9);color:#287f98;font:inherit;font-weight:700;cursor:pointer;transition:box-shadow .15s,transform .15s}
-.resource-file-picker:hover{box-shadow:0 4px 12px rgba(37,115,139,.25),inset 0 1px 2px rgba(255,255,255,.9);transform:translateY(-1px)}
-.resource-file-picker:focus-within{outline:3px solid rgba(59,138,165,.25);outline-offset:2px}
+.resource-file-picker{position:relative;display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:0 22px;border:1px solid var(--sp-accent-mid);border-radius:999px;background:var(--sp-bubble);box-shadow:0 3px 8px rgba(0,60,90,.08),inset 0 1px 2px rgba(255,255,255,.35);color:var(--ink);font:inherit;font-weight:700;cursor:pointer;transition:background .15s ease,border-color .15s ease,transform .18s cubic-bezier(.22,1,.36,1)}
+.resource-file-picker:hover{background:var(--soft-hover);border-color:var(--sp-accent-strong);transform:translateY(-1px)}
+.resource-file-picker:focus-within{outline:2px solid var(--pill);outline-offset:2px}
 .resource-file-picker input{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap}
 .resource-file-name{font-size:13px;opacity:.8;overflow-wrap:anywhere}
 
@@ -72,15 +72,31 @@
 .trend polyline{fill:none;stroke:var(--pill);stroke-width:3;stroke-linejoin:round;stroke-linecap:round}
 .trend circle{fill:var(--pill)}
 /* Reliability badge beside a sharer (Books / Research search results). Named .rel-badge because styles.css already uses .rel for something else. */
+/* Reliability badge beside a sharer (Books / Research search results). Named .rel-badge because styles.css already uses .rel for something else. */
 .rel-badge { margin-left: 6px; padding: 1px 8px; border-radius: 999px; font-weight: 600; border: 1px solid currentColor; }
-.rel-badge.high { color: #0b6b3a; } .rel-badge.mid { color: #8a5a00; } .rel-badge.low { color: #a12a2a; } .rel-badge.new { color: #55606b; font-weight: 500; }
+
+.rel-badge.high { color: #0b6b3a; } .rel-badge.mid { color: #8a5a00; } .rel-badge.low { color: #a12a2a; } .rel-badge.new { color: var(--ink2); font-weight: 500; }
+
+[data-theme="dark"] .rel-badge.high, [data-theme="lavender"] .rel-badge.high, [data-theme="obsidian"] .rel-badge.high { color: #4ade80; }
+
+[data-theme="dark"] .rel-badge.mid, [data-theme="lavender"] .rel-badge.mid, [data-theme="obsidian"] .rel-badge.mid { color: #facc15; }
+
+[data-theme="dark"] .rel-badge.low, [data-theme="lavender"] .rel-badge.low, [data-theme="obsidian"] .rel-badge.low { color: #f87171; }
 
 /* Dropdowns (sort, reading status) get the same fully rounded pill look as the search bar and buttons */
+
 .bk-toolbar select, .toolbar select, .bk-body select, .rp-side select, .mbox select {
-  appearance: none; -webkit-appearance: none;
-  border: 1.5px solid var(--line); border-radius: 999px; background-color: var(--soft);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%233b8aa5' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-  background-repeat: no-repeat; background-position: right 16px center;
-  padding-left: 18px; padding-right: 40px; font-weight: 600; cursor: pointer;
+
+appearance: none; -webkit-appearance: none;
+
+border: 1.5px solid var(--line); border-radius: 999px; background-color: var(--input-bg);
+
+background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%233b8aa5' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+
+background-repeat: no-repeat; background-position: right 16px center;
+
+padding-left: 18px; padding-right: 40px; font-weight: 600; cursor: pointer;
+
 }
-.bk-toolbar select:focus, .toolbar select:focus, .bk-body select:focus, .rp-side select:focus, .mbox select:focus { border-color: var(--pill); }
+
+.bk-toolbar select:focus, .toolbar select:focus, .bk-body select:focus, .rp-side select:focus, .mbox select:focus { border-color: var(--sp-accent-strong); }

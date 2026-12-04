@@ -17,7 +17,6 @@ const Modal = ({ onClose, children }: { onClose: () => void; children: React.Rea
   <div className="modal"><div className="mbox"><button className="ci" onClick={onClose}>‹</button>{children}</div></div>
 );
 
-// ⋮ dropdown menu. Place inside a position:relative parent.
 type MenuItem = { label: string; icon: string; onClick: () => void; danger?: boolean };
 const KebabMenu = ({ items }: { items: MenuItem[] }) => {
   const [open, setOpen] = useState(false);
@@ -38,13 +37,12 @@ const KebabMenu = ({ items }: { items: MenuItem[] }) => {
   return (
     <div
       ref={ref}
-      style={{ position: 'absolute', top: 8, right: 8, zIndex: 5 }}
+      className="kebab"
       onClick={e => { e.preventDefault(); e.stopPropagation(); }}
     >
       <button
         type="button"
-        className="pill sm alt"
-        style={{ padding: '2px 10px', fontSize: 18, lineHeight: 1 }}
+        className="kebab__trigger"
         aria-label="More options"
         aria-haspopup="menu"
         aria-expanded={open}
@@ -53,29 +51,14 @@ const KebabMenu = ({ items }: { items: MenuItem[] }) => {
         ⋮
       </button>
       {open && (
-        <div
-          role="menu"
-          style={{
-            position: 'absolute', top: '100%', right: 0, marginTop: 6, minWidth: 150,
-            background: 'var(--card, #fff)', color: 'inherit',
-            border: '1px solid rgba(0,0,0,.12)', borderRadius: 12,
-            boxShadow: '0 8px 24px rgba(0,0,0,.18)', padding: 6,
-            display: 'flex', flexDirection: 'column', gap: 2,
-          }}
-        >
+        <div role="menu" className="kebab__menu">
           {items.map(it => (
             <button
               key={it.label}
               type="button"
               role="menuitem"
+              className={`kebab__item${it.danger ? ' is-danger' : ''}`}
               onClick={() => { setOpen(false); it.onClick(); }}
-              style={{
-                display: 'flex', alignItems: 'center', gap: 8, width: '100%',
-                padding: '8px 10px', border: 'none', background: 'transparent',
-                borderRadius: 8, cursor: 'pointer', textAlign: 'left',
-                fontSize: 14, fontWeight: 600, color: it.danger ? '#d33' : 'inherit',
-                borderTop: it.danger ? '1px solid rgba(0,0,0,.1)' : 'none',
-              }}
             >
               <span>{it.icon}</span>{it.label}
             </button>
@@ -91,16 +74,17 @@ const ConfirmModal = ({ title, message, confirmLabel = 'Delete', busy, error, on
 }) => (
   <Modal onClose={() => !busy && onClose()}>
     <h3>{title}</h3>
-    <p style={{ fontSize: 14, opacity: 0.85, marginBottom: 12 }}>{message}</p>
+    <p style={{ fontSize: 14, color: 'var(--ink2)', marginBottom: 12 }}>{message}</p>
     <Err e={error} />
     <div className="row2" style={{ marginTop: 20 }}>
       <button className="pill alt" onClick={onClose} disabled={busy}>Cancel</button>
-      <button className="pill" style={{ background: '#d33', color: '#fff' }} onClick={onConfirm} disabled={busy}>
+      <button className="pill danger" onClick={onConfirm} disabled={busy}>
         {busy ? 'Deleting…' : confirmLabel}
       </button>
     </div>
   </Modal>
 );
+
 const wordCount = (s: string) => s.trim() ? s.trim().split(/\s+/).length : 0;
 const Search = ({ v, set, ph, onEnter }: { v: string; set: (value: string) => void; ph: string; onEnter?: () => void }) => (
   <div className="search">
@@ -140,294 +124,663 @@ const COV = ['linear-gradient(#0e3b5c,#1b6a8f)', 'linear-gradient(#ff6b4a,#4b3f8
 export const Auth = (props: Omit<React.ComponentProps<typeof Landing>, 'lamp'>) => <Landing {...props} lamp={<Lamp />} />;
 
 /* ---------- Home ---------- */
+
 export function Home({ me }: { me: any }) {
-  const n = useNavigate(), [q, setQ] = useState(''), [pop] = useLoad('/courses');
-  return (
-    <div>
-      <div className="hd">
-        <div>
-          <h1 className="big">WELCOME<br />{(me?.username || '').toUpperCase()}</h1>
-          <p>{me?.bio || 'Student Bio accepted under 60 words'}</p>
-        </div>
-        <Lamp />
-      </div>
-      <div className="row2">
-        <Link className="pill" to="/profile">Visit My Profile</Link>
-        <Search v={q} set={setQ} ph="Search" onEnter={() => n('/courses?q=' + encodeURIComponent(q))} />
-      </div>
-      <h2>Popular Courses</h2><Tiles list={pop} to={c => '/courses/' + c.id} />
-      <p className="c b"><Link to="/courses?all=1" style={{ color: 'inherit' }}>See All Courses</Link></p>
-    </div>
-  );
+
+const n = useNavigate(), [q, setQ] = useState(''), [pop] = useLoad('/courses');
+
+const displayName = me?.full_name || me?.username || 'Student';
+
+const quick = [
+
+['Courses', '/courses'],
+
+['Notes', '/notes'],
+
+['Books', '/books'],
+
+['AI Assistant', '/assistant'],
+
+] as const;
+
+return (
+
+<div>
+
+<section className="home-hero">
+
+<div className="home-hero__body">
+
+<span className="home-hero__eyebrow">StudyPath Workspace</span>
+
+<h1>Welcome back, {displayName}</h1>
+
+<p>{me?.bio || 'Pick up where you left off — explore courses, organize notes, or ask your AI Study Assistant.'}</p>
+
+<div className="home-hero__actions">
+
+<Link className="pill" to="/assistant">Ask AI Assistant</Link>
+
+<Link className="pill alt" to="/profile">Visit My Profile</Link>
+
+</div>
+
+</div>
+
+<div className="home-hero__art" aria-hidden="true">
+
+<Lamp />
+
+</div>
+
+</section>
+
+<Search v={q} set={setQ} ph="Search courses by name or topic…" onEnter={() => n('/courses?q=' + encodeURIComponent(q))} />
+
+<div className="home-quick">
+
+{quick.map(([label, to]) => (
+
+<Link key={to} className="home-quick__card" to={to}>
+
+<span>{label}</span>
+
+<span aria-hidden="true">→</span>
+
+</Link>
+
+))}
+
+</div>
+
+<div className="section-head">
+
+<h2>Popular Courses</h2>
+
+<Link className="pill alt sm" to="/courses?all=1">See All Courses →</Link>
+
+</div>
+
+<Tiles list={pop} to={c => '/courses/' + c.id} />
+
+</div>
+
+);
+
 }
 
 /* ---------- Profile ---------- */
+
 export function Profile({ me, setMe }: { me: any; setMe: (profile: any) => void }) {
-  const [ed, setEd] = useState(false);
-  const [f, setF] = useState<{
+
+const [ed, setEd] = useState(false);
+
+const [f, setF] = useState<{
+
     full_name?: string;
+
     username?: string;
+
     bio?: string;
+
     status?: string;
-  }>({});
-  const [er, setEr] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [nt] = useLoad('/notifications');
 
-  if (!me) return null;
+}>({});
 
-  const unread = L(nt).filter(x => !x.read).length;
+const [er, setEr] = useState('');
 
-  const save = async () => {
-    setEr('');
+const [busy, setBusy] = useState(false);
 
-    if (wordCount(f.bio || '') > 60) {
-      setEr('Bio must be 60 words or fewer');
-      return;
-    }
+const [nt] = useLoad('/notifications');
 
-    if (!/^[A-Za-z0-9_.-]{3,30}$/.test(f.username || '')) {
-      setEr('Username must be 3-30 characters and use letters, digits, dot, dash, or underscore');
-      return;
-    }
+if (!me) return null;
 
-    setBusy(true);
-    try {
-      setMe(await api('/me', { method: 'PATCH', body: f }));
-      setEd(false);
-    } catch (x: any) {
-      setEr(x.message);
-    } finally {
-      setBusy(false);
-    }
-  };
+const unread = L(nt).filter(x => !x.read).length;
 
-  const changeSharing = async (sharing: boolean) => {
-    setEr('');
-    try {
-      setMe(await api('/me', { method: 'PATCH', body: { sharing } }));
-    } catch (x: any) {
-      setEr(x.message);
-    }
-  };
+const save = async () => {
 
-  const changeAvatar = async (file?: File) => {
-    if (!file) return;
+setEr('');
 
-    setEr('');
-    setBusy(true);
+if (wordCount(f.bio || '') > 60) {
 
-    const form = new FormData();
+setEr('Bio must be 60 words or fewer');
+
+return;
+
+}
+
+if (!/^[A-Za-z0-9_.-]{3,30}$/.test(f.username || '')) {
+
+setEr('Username must be 3-30 characters and use letters, digits, dot, dash, or underscore');
+
+return;
+
+}
+
+setBusy(true);
+
+try {
+
+setMe(await api('/me', { method: 'PATCH', body: f }));
+
+setEd(false);
+
+} catch (x: any) {
+
+setEr(x.message);
+
+} finally {
+
+setBusy(false);
+
+}
+
+};
+
+const changeSharing = async (sharing: boolean) => {
+
+setEr('');
+
+try {
+
+setMe(await api('/me', { method: 'PATCH', body: { sharing } }));
+
+} catch (x: any) {
+
+setEr(x.message);
+
+}
+
+};
+
+const changeAvatar = async (file?: File) => {
+
+if (!file) return;
+
+setEr('');
+
+setBusy(true);
+
+const form = new FormData();
+
     form.append('file', file);
 
-    try {
-      setMe(await api('/me/avatar', { method: 'POST', form }));
-    } catch (x: any) {
-      setEr(x.message);
-    } finally {
-      setBusy(false);
-    }
-  };
+try {
 
-  const workspace = [
-    ['Courses', '📚', '/courses', 'Browse courses and community Q&A'],
-    ['Notes', '📝', '/notes', 'Organize your study notes and to-dos'],
-    ['Books', '📖', '/books', 'Explore textbooks and sharing resources'],
-    ['Research', '🔬', '/research', 'Explore papers and research collections'],
-  ] as const;
+setMe(await api('/me/avatar', { method: 'POST', form }));
 
-  return (
-    <div>
-      <div className="card profile-hero">
-        <Link to="/notifications" className="bellb profile-bell" aria-label="Notifications">
+} catch (x: any) {
+
+setEr(x.message);
+
+} finally {
+
+setBusy(false);
+
+}
+
+};
+
+const workspace = [
+
+['Courses', '📚', '/courses', 'Browse courses and community Q&A'],
+
+['Notes', '📝', '/notes', 'Organize your study notes and to-dos'],
+
+['Books', '📖', '/books', 'Explore textbooks and sharing resources'],
+
+['Research', '🔬', '/research', 'Explore papers and research collections'],
+
+] as const;
+
+return (
+
+<div>
+
+<div className="card profile-hero">
+
+<Link to="/notifications" className="bellb profile-bell" aria-label="Notifications">
+
           🔔{unread > 0 && <i>{unread}</i>}
-        </Link>
 
-        <div className="avwrap profile-avatar">
-          <div className="avbig">
-            {me.avatar_url ? (
-              <img src={me.avatar_url} alt="Profile" />
-            ) : (
-              <span>{(me.full_name || me.username || '?').slice(0, 1).toUpperCase()}</span>
-            )}
-          </div>
+</Link>
 
-          <label className="pill alt sm avatar-upload">
-            {busy ? 'Uploading...' : 'Change picture'}
-            <input
-              type="file"
-              accept="image/png,image/jpeg,image/gif,image/webp"
-              disabled={busy}
-              onChange={e => {
-                changeAvatar(e.target.files?.[0]);
+<div className="avwrap profile-avatar">
+
+<div className="avbig">
+
+{me.avatar_url ? (
+
+<img src={me.avatar_url} alt="Profile" />
+
+) : (
+
+<span>{(me.full_name || me.username || '?').slice(0, 1).toUpperCase()}</span>
+
+)}
+
+</div>
+
+<label className="pill alt sm avatar-upload">
+
+{busy ? 'Uploading...' : 'Change picture'}
+
+<input
+
+type="file"
+
+accept="image/png,image/jpeg,image/gif,image/webp"
+
+disabled={busy}
+
+onChange={e => {
+
+changeAvatar(e.target.files?.[0]);
+
                 e.currentTarget.value = '';
-              }}
-            />
-          </label>
-        </div>
 
-        <div className="profile-hero-info">
-          <h1>{me.full_name || me.username}</h1>
-          <p className="profile-username">@{me.username}</p>
-          <p className="profile-email">{me.email}</p>
+}}
 
-          <p className="profile-bio">
-            {me.bio || 'No bio added yet. Add a short summary of your study focuses and academic goals.'}
-          </p>
+/>
 
-          <div className="profile-badges">
-            <span className="badge">Status: {me.status || 'Studying'}</span>
-            <span className="badge">Resource Sharing: {me.sharing ? 'Active' : 'Off'}</span>
-          </div>
+</label>
 
-          <button
-            className="pill sm profile-edit-btn"
-            onClick={() => {
-              setEr('');
-              setF({
+</div>
+
+<div className="profile-hero-info">
+
+<h1>{me.full_name || me.username}</h1>
+
+<p className="profile-username">@{me.username}</p>
+
+<p className="profile-email">{me.email}</p>
+
+<p className="profile-bio">
+
+{me.bio || 'No bio added yet. Add a short summary of your study focuses and academic goals.'}
+
+</p>
+
+<div className="profile-badges">
+
+<span className="badge">Status: {me.status || 'Studying'}</span>
+
+<span className="badge">Resource Sharing: {me.sharing ? 'Active' : 'Off'}</span>
+
+</div>
+
+<button
+
+className="pill sm profile-edit-btn"
+
+onClick={() => {
+
+setEr('');
+
+setF({
+
                 full_name: me.full_name || '',
+
                 username: me.username,
+
                 bio: me.bio || '',
+
                 status: me.status || '',
-              });
-              setEd(true);
-            }}
-          >
-            ✏️ Edit Profile
-          </button>
-        </div>
-      </div>
 
-      <div className="card profile-sharing">
-        <div>
-          <b>Resource Sharing</b>
-          <p>Allow students to find resources in your collection.</p>
-        </div>
+});
 
-        <button
-          className={'pill sm' + (me.sharing ? '' : ' alt')}
-          aria-pressed={!!me.sharing}
-          onClick={() => changeSharing(!me.sharing)}
-        >
-          {me.sharing ? 'Sharing on' : 'Sharing off'}
-        </button>
-      </div>
+setEd(true);
 
-      <Err e={er} />
+}}
 
-      <div className="workspace-heading">
-        <h2>Workspace Hub</h2>
-        <p>Quick access to your learning resources.</p>
-      </div>
+>
 
-      <div className="grid grid2 workspace-grid">
-        {workspace.map(([title, icon, to, desc]) => (
-          <Link key={title} className="card workspace-card" to={to}>
-            <span className="workspace-icon">{icon}</span>
-            <div>
-              <b>{title}</b>
-              <small>{desc}</small>
-            </div>
-          </Link>
-        ))}
-      </div>
+            Edit Profile
 
-      {me.role === 'admin' && (
-        <div className="profile-admin">
-          <Link to="/admin" className="pill alt">Open Administrator Panel</Link>
-        </div>
-      )}
+</button>
 
-      {ed && (
-        <Modal onClose={() => setEd(false)}>
-          <h3>Edit Profile</h3>
+</div>
 
-          <label>
+</div>
+
+<div className="card profile-sharing">
+
+<div>
+
+<b>Resource Sharing</b>
+
+<p>Allow students to find resources in your collection.</p>
+
+</div>
+
+<button
+
+className={'pill sm' + (me.sharing ? '' : ' alt')}
+
+aria-pressed={!!me.sharing}
+
+onClick={() => changeSharing(!me.sharing)}
+
+>
+
+{me.sharing ? 'Sharing on' : 'Sharing off'}
+
+</button>
+
+</div>
+
+<Err e={er} />
+
+<div className="workspace-heading">
+
+<h2>Workspace Hub</h2>
+
+<p>Quick access to your learning resources.</p>
+
+</div>
+
+<div className="grid grid2 workspace-grid">
+
+{workspace.map(([title, icon, to, desc]) => (
+
+<Link key={title} className="card workspace-card" to={to}>
+
+<span className="workspace-icon">{icon}</span>
+
+<div>
+
+<b>{title}</b>
+
+<small>{desc}</small>
+
+</div>
+
+</Link>
+
+))}
+
+</div>
+
+{me.role === 'admin' && (
+
+<div className="profile-admin">
+
+<Link to="/admin" className="pill alt">Open Administrator Panel</Link>
+
+</div>
+
+)}
+
+{ed && (
+
+<Modal onClose={() => setEd(false)}>
+
+<h3>Edit Profile</h3>
+
+<label>
+
             Full name
-            <input
-              maxLength={80}
-              value={f.full_name || ''}
-              onChange={e => setF({ ...f, full_name: e.target.value })}
-            />
-          </label>
 
-          <label>
+<input
+
+maxLength={80}
+
+value={f.full_name || ''}
+
+onChange={e => setF({ ...f, full_name: e.target.value })}
+
+/>
+
+</label>
+
+<label>
+
             Username
-            <input
-              maxLength={30}
-              value={f.username || ''}
-              onChange={e => setF({ ...f, username: e.target.value })}
-            />
-          </label>
 
-          <label>
+<input
+
+maxLength={30}
+
+value={f.username || ''}
+
+onChange={e => setF({ ...f, username: e.target.value })}
+
+/>
+
+</label>
+
+<label>
+
             Student Bio
-            <textarea
-              rows={3}
-              maxLength={600}
-              placeholder="Tell other students about yourself"
-              value={f.bio || ''}
-              onChange={e => setF({ ...f, bio: e.target.value })}
-            />
-          </label>
 
-          <p className="c">{wordCount(f.bio || '')}/60 words</p>
+<textarea
 
-          <label>
+rows={3}
+
+maxLength={600}
+
+placeholder="Tell other students about yourself"
+
+value={f.bio || ''}
+
+onChange={e => setF({ ...f, bio: e.target.value })}
+
+/>
+
+</label>
+
+<p className="c">{wordCount(f.bio || '')}/60 words</p>
+
+<label>
+
             Study Status
-            <select
-              value={f.status || 'Studying'}
-              onChange={e => setF({ ...f, status: e.target.value })}
-            >
-              <option>Studying</option>
-              <option>Busy</option>
-              <option>Open For Research</option>
-            </select>
-          </label>
 
-          <Err e={er} />
+<select
 
-          <div className="row">
-            <button className="pill alt" disabled={busy} onClick={() => setEd(false)}>Cancel</button>
-            <button className="pill" disabled={busy} onClick={save}>{busy ? 'Saving...' : 'Save Changes'}</button>
-          </div>
-        </Modal>
-      )}
-    </div>
-  );
+value={f.status || 'Studying'}
+
+onChange={e => setF({ ...f, status: e.target.value })}
+
+>
+
+<option>Studying</option>
+
+<option>Busy</option>
+
+<option>Open For Research</option>
+
+</select>
+
+</label>
+
+<Err e={er} />
+
+<div className="row2" style={{ marginTop: 18 }}>
+
+<button className="pill alt" disabled={busy} onClick={() => setEd(false)}>Cancel</button>
+
+<button className="pill" disabled={busy} onClick={save}>{busy ? 'Saving...' : 'Save Changes'}</button>
+
+</div>
+
+</Modal>
+
+)}
+
+</div>
+
+);
+
 }
 
 /* ---------- Notifications ---------- */
+
 export function Notifications() {
-  const n = useNavigate(), [ns] = useLoad('/notifications');
-  useEffect(() => {
-    const t = setTimeout(() => api('/notifications/read', { method: 'POST' }), 1500);
-    return () => clearTimeout(t);
-  }, []);
 
-  // To-do reminders get their own icon and open the Notes page (where the To-do list lives) when clicked.
-  const item = (x: any) => {
-    const todo = x.type === 'todo_reset_reminder';
-    return (
-      <p
-        key={x.id}
-        onClick={todo ? () => n('/notes') : undefined}
-        style={todo ? { cursor: 'pointer' } : undefined}
-      >
-        {todo ? '📝' : '👤'} {x.text}{todo ? ' →' : ''}
-      </p>
-    );
-  };
+const n = useNavigate(), [ns, rl] = useLoad('/notifications');
 
-  return (
-    <Modal onClose={() => n(-1)}>
-      <h3>Notifications</h3>
-      <div className="scroll" style={{ maxHeight: 420 }}>
-        <b>New</b>{L(ns).filter(x => !x.read).map(item)}
-        <b>Old</b>{L(ns).filter(x => x.read).map(item)}
-      </div>
-    </Modal>
-  );
+const [busy, setBusy] = useState(false);
+
+useEffect(() => {
+
+const t = setTimeout(() => api('/notifications/read', { method: 'POST' }).catch(() => {}), 1500);
+
+return () => clearTimeout(t);
+
+}, []);
+
+const list = L(ns);
+
+const unreadList = list.filter(x => !x.read);
+
+const readList = list.filter(x => x.read);
+
+const markAllRead = async () => {
+
+setBusy(true);
+
+try {
+
+await api('/notifications/read', { method: 'POST' });
+
+rl();
+
+} finally {
+
+setBusy(false);
+
+}
+
+};
+
+const targetOf = (x: any) => {
+
+if (x.type === 'todo_reset_reminder') return '/notes';
+
+if (x.question_id) return '/questions/' + x.question_id;
+
+if (x.request_id || x.message_id) return '/messages';
+
+return null;
+
+};
+
+const renderRow = (x: any, unread: boolean) => {
+
+const target = targetOf(x);
+
+const icon = x.type === 'todo_reset_reminder' ? '📝' : x.question_id ? '💬' : '🔔';
+
+return (
+
+<button
+
+key={x.id}
+
+type="button"
+
+className={`notif-row${unread ? ' is-unread' : ''}${target ? ' is-clickable' : ''}`}
+
+onClick={target ? () => n(target) : undefined}
+
+disabled={!target}
+
+>
+
+{unread && <span className="notif-row__dot" aria-hidden="true" />}
+
+<span className="notif-row__icon" aria-hidden="true">{icon}</span>
+
+<span className="notif-row__body">{x.text}</span>
+
+{x.created_at && <span className="notif-row__time">{ago(x.created_at)}</span>}
+
+</button>
+
+);
+
+};
+
+return (
+
+<div>
+
+<div className="page-hero">
+
+<div className="page-hero__info">
+
+<h1>Notifications</h1>
+
+<p>{unreadList.length ? `${unreadList.length} unread update${unreadList.length === 1 ? '' : 's'}` : 'You are all caught up.'}</p>
+
+</div>
+
+{unreadList.length > 0 && (
+
+<div className="page-hero__actions">
+
+<button className="pill alt sm" disabled={busy} onClick={markAllRead}>
+
+{busy ? 'Marking…' : 'Mark all read'}
+
+</button>
+
+</div>
+
+)}
+
+</div>
+
+{ns === null ? (
+
+<p className="c">Loading notifications…</p>
+
+) : list.length === 0 ? (
+
+<div className="card c" style={{ padding: '34px 18px' }}>
+
+<p className="b" style={{ margin: '0 0 4px' }}>No notifications yet</p>
+
+<p style={{ margin: 0, color: 'var(--ink2)' }}>Updates from study reminders, Q&A, and resource requests will appear here.</p>
+
+</div>
+
+) : (
+
+<>
+
+{unreadList.length > 0 && (
+
+<section className="notif-section">
+
+<h2 className="notif-section__title">New</h2>
+
+{unreadList.map(x => renderRow(x, true))}
+
+</section>
+
+)}
+
+{readList.length > 0 && (
+
+<section className="notif-section">
+
+<h2 className="notif-section__title">Earlier</h2>
+
+{readList.map(x => renderRow(x, false))}
+
+</section>
+
+)}
+
+</>
+
+)}
+
+</div>
+
+);
+
 }
 
 /* ---------- Notes ---------- */
@@ -539,9 +892,6 @@ function Paper({ onClose, done }: { onClose: () => void; done: () => void }) {
     </Modal>
   );
 }
-
-
-
 
 function Todo({ onClose }: { onClose: () => void }) {
   const [t, setT] = useState(''), [td, rl] = useLoad('/todos');
@@ -663,11 +1013,6 @@ function Todo({ onClose }: { onClose: () => void }) {
   );
 }
 
-
-
-
-
-
 export function Notes() {
   const [q, setQ] = useState(''), [notes, rl] = useLoad('/notes?q=' + encodeURIComponent(q), [q]), [m, setM] = useState<string | null>(null);
   const cols = [...new Set(L(notes).map(x => x.collection))] as string[];
@@ -675,7 +1020,6 @@ export function Notes() {
   const [renameVal, setRenameVal] = useState('');
   const [renameErr, setRenameErr] = useState('');
   const [renameBusy, setRenameBusy] = useState(false);
-
   const handleRenameCol = async () => {
     const trimmed = renameVal.trim();
     if (!trimmed) {
@@ -701,11 +1045,9 @@ export function Notes() {
       setRenameBusy(false);
     }
   };
-
   const [delCol, setDelCol] = useState<string | null>(null);
   const [delBusy, setDelBusy] = useState(false);
   const [delErr, setDelErr] = useState('');
-
   const handleDeleteCol = async () => {
     if (!delCol) return;
     setDelBusy(true);
@@ -721,46 +1063,60 @@ export function Notes() {
       setDelBusy(false);
     }
   };
-
   return (
     <div>
-      <h1>My Study Notes</h1>
-      <p>Organize, create, and review class notes and daily schedules</p>
-
-      <Search v={q} set={setQ} ph="Search by note title or keyword..." />
-
+      <div className="page-hero">
+        <div className="page-hero__info">
+          <h1>My Study Notes</h1>
+          <p>Organize, create, and review class notes and daily schedules.</p>
+        </div>
+      </div>
+      <Search v={q} set={setQ} ph="Search by note title or keyword…" />
       {q ? (
-        L(notes).map(x => (
-          <Link
-            key={x.id}
-            className="card"
-            style={{ display: 'block', color: 'inherit', textDecoration: 'none' }}
-            to={'/notes/' + encodeURIComponent(x.collection)}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <b>{x.title}</b>
-              <span className="badge">{x.collection}</span>
-            </div>
-          </Link>
-        ))
+        L(notes).length ? (
+          L(notes).map(x => (
+            <Link
+              key={x.id}
+              className="card"
+              to={'/notes/' + encodeURIComponent(x.collection)}
+            >
+              <div className="row">
+                <b>{x.title}</b>
+                <span className="badge">{x.collection}</span>
+              </div>
+            </Link>
+          ))
+        ) : (
+          <div className="card c"><p style={{ margin: 0, color: 'var(--ink2)' }}>No notes match "{q}".</p></div>
+        )
       ) : (
         <>
-          <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 18, margin: '22px 0' }}>
-            <button className="tile ic" onClick={() => setM('up')} style={{ minHeight: 140, padding: '22px 16px' }}>
-              <span style={{ fontSize: 38, marginBottom: 8 }}>☁️</span>
-              <span style={{ fontSize: 16, fontWeight: 800 }}>Upload A new Note</span>
+          <div className="notes-actions">
+            <button className="notes-action" onClick={() => setM('up')}>
+              <span className="notes-action__icon" aria-hidden="true">☁️</span>
+              <span className="notes-action__text">
+                <strong>Upload a Note</strong>
+                <small>Import PDF, TXT, or DOCX</small>
+              </span>
             </button>
-            <button className="tile ic" onClick={() => setM('paper')} style={{ minHeight: 140, padding: '22px 16px' }}>
-              <span style={{ fontSize: 38, marginBottom: 8 }}>➕</span>
-              <span style={{ fontSize: 16, fontWeight: 800 }}>Create A New Note</span>
+            <button className="notes-action" onClick={() => setM('paper')}>
+              <span className="notes-action__icon" aria-hidden="true">➕</span>
+              <span className="notes-action__text">
+                <strong>Create a Note</strong>
+                <small>Start a blank or grid notebook</small>
+              </span>
             </button>
-            <button className="tile ic" onClick={() => setM('todo')} style={{ minHeight: 140, padding: '22px 16px' }}>
-              <span style={{ fontSize: 38, marginBottom: 8 }}>📅</span>
-              <span style={{ fontSize: 16, fontWeight: 800 }}>To do list</span>
+            <button className="notes-action" onClick={() => setM('todo')}>
+              <span className="notes-action__icon" aria-hidden="true">📅</span>
+              <span className="notes-action__text">
+                <strong>Daily To-Do List</strong>
+                <small>Plan and track today’s tasks</small>
+              </span>
             </button>
           </div>
-
-          <h2 style={{ textAlign: 'center', marginTop: 38, marginBottom: 20, fontSize: 26 }}>My Collection</h2>
+          <div className="section-head">
+            <h2>My Collections</h2>
+          </div>
           {cols.length ? (
             <div className="grid">
               {cols.map(c => (
@@ -779,18 +1135,17 @@ export function Notes() {
               ))}
             </div>
           ) : (
-            <div className="card" style={{ textAlign: 'center', padding: '36px 16px', opacity: 0.85 }}>
-              <p className="b" style={{ fontSize: 16 }}>No note collections yet.</p>
-              <p style={{ fontSize: 14 }}>Click "Create A New Note" or "Upload" above to begin your first notebook.</p>
+            <div className="card c" style={{ padding: '36px 16px' }}>
+              <p className="b" style={{ fontSize: 16, margin: '0 0 4px' }}>No note collections yet.</p>
+              <p style={{ fontSize: 14, color: 'var(--ink2)', margin: 0 }}>Click "Create a Note" or "Upload a Note" above to begin your first notebook.</p>
             </div>
           )}
         </>
       )}
-
       {renameCol && (
         <Modal onClose={() => !renameBusy && setRenameCol(null)}>
           <h3>Rename Folder</h3>
-          <p style={{ fontSize: 13, opacity: 0.8, marginBottom: 12 }}>
+          <p style={{ fontSize: 13, color: 'var(--ink2)', marginBottom: 12 }}>
             Enter a new name for <b>"{renameCol}"</b>:
           </p>
           <input
@@ -808,7 +1163,6 @@ export function Notes() {
           </div>
         </Modal>
       )}
-
       {delCol && (
         <ConfirmModal
           title="Delete Folder"
@@ -819,31 +1173,26 @@ export function Notes() {
           onClose={() => setDelCol(null)}
         />
       )}
-
       {m === 'up' && <Upload onClose={() => setM(null)} done={rl} />}
       {m === 'paper' && <Paper onClose={() => setM(null)} done={rl} />}
       {m === 'todo' && <Todo onClose={() => setM(null)} />}
     </div>
   );
 }
-
 export function Collection() {
   const { name } = useParams();
   const navigate = useNavigate();
   const [ns, rl] = useLoad('/notes?collection=' + encodeURIComponent(name || ''), [name]);
   const [allCols] = useLoad('/notes/collections');
-
   const [renameModal, setRenameModal] = useState(false);
   const [renameVal, setRenameVal] = useState(name || '');
   const [renameErr, setRenameErr] = useState('');
   const [renameBusy, setRenameBusy] = useState(false);
-
   const [moveNote, setMoveNote] = useState<any | null>(null);
   const [moveTarget, setMoveTarget] = useState(name || '');
   const [newFolderName, setNewFolderName] = useState('');
   const [moveErr, setMoveErr] = useState('');
   const [moveBusy, setMoveBusy] = useState(false);
-
   // The API may return plain strings or objects, so handle both shapes.
   const existingFolders: string[] = Array.from(
     new Set([
@@ -853,7 +1202,6 @@ export function Collection() {
         .filter(Boolean),
     ])
   );
-
   const handleRename = async () => {
     const trimmed = renameVal.trim();
     if (!trimmed) {
@@ -879,7 +1227,6 @@ export function Collection() {
       setRenameBusy(false);
     }
   };
-
   const handleMove = async () => {
     const finalFolder = moveTarget === '__NEW__' ? newFolderName.trim() : moveTarget.trim();
     if (!finalFolder) {
@@ -905,11 +1252,9 @@ export function Collection() {
       setMoveBusy(false);
     }
   };
-
   const [delNote, setDelNote] = useState<any | null>(null);
   const [delBusy, setDelBusy] = useState(false);
   const [delErr, setDelErr] = useState('');
-
   const handleDeleteNote = async () => {
     if (!delNote) return;
     setDelBusy(true);
@@ -924,52 +1269,52 @@ export function Collection() {
       setDelBusy(false);
     }
   };
-
   return (
     <div>
-      <Back />
-      <div className="page-hero" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+      <div className="page-hero">
         <div className="page-hero__info">
           <h1><span>📁</span> {name}</h1>
-          <p>{L(ns).length} notes in this collection</p>
+          <p>{L(ns).length} note{L(ns).length === 1 ? '' : 's'} in this collection</p>
         </div>
-        <button
-          type="button"
-          className="pill sm alt"
-          onClick={() => {
-            setRenameVal(name || '');
-            setRenameErr('');
-            setRenameModal(true);
-          }}
-          style={{ display: 'flex', alignItems: 'center', gap: 6 }}
-        >
-          <span>✏️</span> Rename Folder
-        </button>
+        <div className="page-hero__actions">
+          <button
+            type="button"
+            className="pill sm alt"
+            onClick={() => {
+              setRenameVal(name || '');
+              setRenameErr('');
+              setRenameModal(true);
+            }}
+          >
+            Rename Folder
+          </button>
+          <Back />
+        </div>
       </div>
-
-      <div className="grid">
-        {L(ns).map((n: any) => (
-          <div key={n.id} style={{ position: 'relative' }}>
-            <div
-              className="pp"
-              style={{ cursor: 'pointer' }}
-              onClick={() => navigate('/notes/edit/' + n.id)}
-            >
-              <div className="paper" style={paperStyle(n.paper, n.color)} />
-              <span style={{ display: 'block', marginTop: 8, fontWeight: 700 }}>{n.title}</span>
+      {L(ns).length ? (
+        <div className="grid">
+          {L(ns).map((n: any) => (
+            <div key={n.id} className="note-card">
+              <div
+                className="pp"
+                style={{ cursor: 'pointer' }}
+                onClick={() => navigate('/notes/edit/' + n.id)}
+              >
+                <div className="paper" style={paperStyle(n.paper, n.color)} />
+                <span style={{ display: 'block', marginTop: 10, fontWeight: 700 }}>{n.title}</span>
+              </div>
+              <KebabMenu
+                items={[
+                  { label: 'Move', icon: '📁', onClick: () => { setMoveNote(n); setMoveTarget(name || ''); setNewFolderName(''); setMoveErr(''); } },
+                  { label: 'Delete', icon: '🗑️', danger: true, onClick: () => { setDelErr(''); setDelNote(n); } },
+                ]}
+              />
             </div>
-            <KebabMenu
-              items={[
-                { label: 'Move', icon: '📁', onClick: () => { setMoveNote(n); setMoveTarget(name || ''); setNewFolderName(''); setMoveErr(''); } },
-                { label: 'Delete', icon: '🗑️', danger: true, onClick: () => { setDelErr(''); setDelNote(n); } },
-              ]}
-            />
-          </div>
-        ))}
-      </div>
-
-      {L(ns).length === 0 && <p className="c">This folder is empty.</p>}
-
+          ))}
+        </div>
+      ) : (
+        <div className="card c"><p style={{ margin: 0, color: 'var(--ink2)' }}>This folder is empty.</p></div>
+      )}
       {delNote && (
         <ConfirmModal
           title="Delete Note"
@@ -980,11 +1325,10 @@ export function Collection() {
           onClose={() => setDelNote(null)}
         />
       )}
-
       {renameModal && (
         <Modal onClose={() => !renameBusy && setRenameModal(false)}>
           <h3>Rename Folder</h3>
-          <p style={{ fontSize: 13, opacity: 0.8, marginBottom: 12 }}>
+          <p style={{ fontSize: 13, color: 'var(--ink2)', marginBottom: 12 }}>
             Enter a new name for <b>"{name}"</b>:
           </p>
           <input
@@ -1002,14 +1346,12 @@ export function Collection() {
           </div>
         </Modal>
       )}
-
       {moveNote && (
         <Modal onClose={() => !moveBusy && setMoveNote(null)}>
           <h3>Move Note</h3>
-          <p style={{ fontSize: 13, opacity: 0.8, marginBottom: 12 }}>
+          <p style={{ fontSize: 13, color: 'var(--ink2)', marginBottom: 12 }}>
             Move <b>"{moveNote.title}"</b> to another folder:
           </p>
-
           <label style={{ fontSize: 13, fontWeight: 700, display: 'block', marginBottom: 6 }}>
             Destination folder:
           </label>
@@ -1025,7 +1367,6 @@ export function Collection() {
             ))}
             <option value="__NEW__">+ Create a new folder…</option>
           </select>
-
           {moveTarget === '__NEW__' && (
             <input
               placeholder="New folder name (e.g. STAT 3107)"
@@ -1036,7 +1377,6 @@ export function Collection() {
               autoFocus
             />
           )}
-
           <Err e={moveErr} />
           <div className="row2" style={{ marginTop: 20 }}>
             <button className="pill alt" onClick={() => setMoveNote(null)} disabled={moveBusy}>Cancel</button>
@@ -1047,6 +1387,7 @@ export function Collection() {
     </div>
   );
 }
+
 
 /* ---------- Books & research ---------- */
 export function Items({ kind }: { kind: 'book' | 'paper' }) {
@@ -1135,87 +1476,217 @@ export function Courses() {
   const [res] = useLoad('/courses?all=1&q=' + encodeURIComponent(q), [q]), [mine] = useLoad('/my-courses');
   return (
     <div>
-      <h1>My Courses</h1>
-      <Search v={q} set={setQ} ph="Type a course or playlist name" />
-      {showAll && <><h2>All Courses</h2><Tiles list={res} to={c => '/courses/' + c.id} /></>}
-      <h2>My Personal Collection</h2><Tiles list={mine} to={c => '/courses/' + c.id} />
+      <div className="page-hero">
+        <div className="page-hero__info">
+          <h1>Courses</h1>
+          <p>Browse courses, explore video playlists, and save favorites to your collection.</p>
+        </div>
+      </div>
+      <Search v={q} set={setQ} ph="Type a course or playlist name…" />
+      {showAll && (
+        <>
+          <h2>{q ? `Search Results for "${q}"` : 'All Courses'}</h2>
+          {L(res).length ? (
+            <Tiles list={res} to={c => '/courses/' + c.id} />
+          ) : (
+            <div className="card c"><p style={{ margin: 0, color: 'var(--ink2)' }}>No matching courses found.</p></div>
+          )}
+        </>
+      )}
+      <h2>My Personal Collection</h2>
+      {L(mine).length ? (
+        <Tiles list={mine} to={c => '/courses/' + c.id} />
+      ) : (
+        <div className="card c">
+          <p style={{ margin: 0, color: 'var(--ink2)' }}>
+            You haven’t saved any courses yet. Search above or open a course to add it here.
+          </p>
+        </div>
+      )}
     </div>
   );
 }
-
 export function Course() {
   const { id } = useParams(), [d] = useLoad('/courses/' + id), [pl, setPl] = useState<any>(null), [q, setQ] = useState('');
   const [qs, rl] = useLoad(pl ? `/playlists/${pl}/questions?q=${encodeURIComponent(q)}` : '/my-courses', [pl, q]);
   const [t, setT] = useState(''), [b, setB] = useState(''), [er, setEr] = useState(''), [all, setAll] = useState(false);
-  useEffect(() => { if (d?.playlists?.[0] && !pl) setPl(d.playlists[0].id); }, [d]);
+  const [courseMsg, setCourseMsg] = useState(''), [asking, setAsking] = useState(false);
+  useEffect(() => { if (d?.playlists?.[0] && !pl) setPl(d.playlists[0].id); }, [d, pl]);
   const ask = async () => {
+    if (!pl) return;
+    setAsking(true);
+    setEr('');
     try {
       await api(`/playlists/${pl}/questions`, { method: 'POST', body: { title: t, body: b } });
-      setT(''); setB(''); setEr(''); rl();
-    } catch (x: any) { setEr(x.message); }
+      setT(''); setB(''); rl();
+    } catch (x: any) {
+      setEr(x.message);
+    } finally {
+      setAsking(false);
+    }
   };
+  const toggleCourse = (add: boolean) => {
+    setCourseMsg('');
+    api('/my-courses/' + id, { method: add ? 'POST' : 'DELETE' })
+      .then(() => setCourseMsg(add ? 'Added to My Courses.' : 'Removed from My Courses.'))
+      .catch((x: any) => setEr(x.message));
+  };
+  const related = L(d?.related);
+  const questions = L(qs).filter(x => x.snippet !== undefined);
   return (
     <div>
-      <Back /><h1>Search Courses</h1>
-      <div className="row2">
-        <button className="pill sm" onClick={() => api('/my-courses/' + id, { method: 'POST' })}>+ My Courses</button>
-        <button className="pill alt sm" onClick={() => api('/my-courses/' + id, { method: 'DELETE' })}>Remove</button>
+      <div className="page-hero">
+        <div className="page-hero__info">
+          <h1>{d?.course?.title || 'Course'}</h1>
+          <p>{d?.course?.description || 'Select a playlist to explore Q&A and related study topics.'}</p>
+        </div>
+        <div className="page-hero__actions">
+          <button className="pill sm" onClick={() => toggleCourse(true)}>+ My Courses</button>
+          <button className="pill alt sm" onClick={() => toggleCourse(false)}>Remove</button>
+          <Back />
+        </div>
       </div>
-      <div className="grid grid2">
-        {L(d?.playlists).map(p => (
-          <button key={p.id} className={'tile pl' + (p.id === pl ? ' on' : '')} onClick={() => setPl(p.id)}>
-            ▶<small>Playlist by<br />{p.creator || '—'}</small>
-          </button>
-        ))}
+      {courseMsg && <p className="okmsg" role="status">{courseMsg}</p>}
+      <h2>Playlists</h2>
+      {L(d?.playlists).length ? (
+        <div className="playlist-grid">
+          {L(d?.playlists).map(p => (
+            <div
+              key={p.id}
+              role="button"
+              tabIndex={0}
+              className={'playlist-card' + (p.id === pl ? ' on' : '')}
+              onClick={() => setPl(p.id)}
+              onKeyDown={e => (e.key === 'Enter' || e.key === ' ') && setPl(p.id)}
+            >
+              <div className="playlist-card__top">
+                <span>▶ {p.id === pl ? 'Selected' : 'Playlist'}</span>
+                {p.lesson_count ? <span>{p.lesson_count} lessons</span> : null}
+              </div>
+              <b>{p.title || 'Course Playlist'}</b>
+              <small style={{ color: 'var(--ink2)' }}>by {p.creator || 'Instructor'}</small>
+              {p.url && (
+                <a href={p.url} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()}>
+                  Open playlist ↗
+                </a>
+              )}
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="card c"><p style={{ margin: 0, color: 'var(--ink2)' }}>No playlists available yet.</p></div>
+      )}
+      {related.length > 0 && (
+        <>
+          <div className="section-head">
+            <h2>Related Topics</h2>
+            {related.length > 3 && (
+              <button className="pill alt sm" onClick={() => setAll(!all)}>
+                {all ? 'Show less' : `View all (${related.length})`}
+              </button>
+            )}
+          </div>
+          <div className="topic-chips">
+            {related.slice(0, all ? related.length : 3).map(r => (
+              <span key={r.topic} className="topic-chip">{r.topic}</span>
+            ))}
+          </div>
+        </>
+      )}
+      <h2>Q&amp;A</h2>
+      <Search v={q} set={setQ} ph="Search earlier questions…" />
+      {questions.length ? (
+        questions.map(x => (
+          <Link key={x.id} to={'/questions/' + x.id} className="card">
+            <b style={{ fontSize: 16 }}>{x.title}</b>
+            <p style={{ margin: '6px 0 0', color: 'var(--ink2)', fontSize: 14 }}>{x.snippet}</p>
+            <div className="qa-meta">
+              <span>Asked by {x.username}</span>
+              <span className="badge">{x.answers} answer{x.answers === 1 ? '' : 's'}</span>
+            </div>
+          </Link>
+        ))
+      ) : (
+        <div className="card c"><p style={{ margin: 0, color: 'var(--ink2)' }}>No questions yet for this playlist. Ask the first one below!</p></div>
+      )}
+      <div className="card" style={{ marginTop: 18 }}>
+        <h3 style={{ marginTop: 0 }}>Ask a Question</h3>
+        <input placeholder="Question title" value={t} onChange={e => setT(e.target.value)} />
+        <textarea rows={3} placeholder="Describe your doubt…" value={b} onChange={e => setB(e.target.value)} />
+        <Err e={er} />
+        <button className="pill" style={{ width: '100%' }} disabled={asking || !t.trim() || !b.trim()} onClick={ask}>
+          {asking ? 'Posting…' : 'Post Question'}
+        </button>
       </div>
-      <p style={{ textAlign: 'right' }}><u>See more...</u></p>
-      <div className="pill alt" style={{ cursor: 'default' }}>Search related topics</div>
-      {L(d?.related).slice(0, all ? 99 : 3).map(r => <div key={r.topic} className="rel"><i />{r.topic}</div>)}
-      <button className="rel" onClick={() => setAll(!all)}><i />View more....</button>
-      <h2>Q&A</h2><Search v={q} set={setQ} ph="Search earlier questions" />
-      {L(qs).filter(x => x.snippet !== undefined).map(x => (
-        <Link key={x.id} to={'/questions/' + x.id} className="card" style={{ display: 'block', color: 'inherit', textDecoration: 'none' }}>
-          <b>{x.title}</b><br />{x.snippet}<br /><small>{x.answers} answers · {x.username}</small>
-        </Link>
-      ))}
-      <h3>Ask a question</h3>
-      <input placeholder="Title" value={t} onChange={e => setT(e.target.value)} />
-      <textarea rows={3} placeholder="Describe your doubt" value={b} onChange={e => setB(e.target.value)} />
-      <Err e={er} /><button className="pill" style={{ width: '100%' }} onClick={ask}>Ask</button>
     </div>
   );
 }
-
 export function Question() {
   const { id } = useParams(), [d, rl] = useLoad('/questions/' + id), [a, setA] = useState('');
-  const rep = (kind: string, target_id: string | number) =>
-    api('/reports', { method: 'POST', body: { kind, target_id, reason: 'inappropriate' } }).then(() => alert('Reported'));
+  const [er, setEr] = useState(''), [info, setInfo] = useState(''), [busy, setBusy] = useState(false);
+  const rep = (kind: string, target_id: string | number) => {
+    setEr('');
+    setInfo('');
+    api('/reports', { method: 'POST', body: { kind, target_id, reason: 'inappropriate' } })
+      .then(() => setInfo('Thanks — this content was reported for review.'))
+      .catch((e: any) => setEr(e.message));
+  };
+  const postAnswer = async () => {
+    if (!a.trim()) return;
+    setBusy(true);
+    setEr('');
+    try {
+      await api(`/questions/${id}/answers`, { method: 'POST', body: { body: a } });
+      setA('');
+      rl();
+    } catch (e: any) {
+      setEr(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
   if (!d?.question) return null;
   return (
     <div>
-      <Back /><h1>{d.question.title}</h1>
-      <div className="card">
-        {d.question.body}<br /><small>by {d.question.username}</small>{' '}
-        <button className="pill alt sm" onClick={() => rep('question', Number(id))}>Report</button>
-      </div>
-      {L(d.answers).map((x: any) => (
-        <div key={x.id} className="card">
-          {x.body}<br /><small>{x.username}</small>{' '}
-          <button className="pill alt sm" onClick={() => rep('answer', x.id)}>Report</button>
+      <div className="page-hero">
+        <div className="page-hero__info">
+          <h1>{d.question.title}</h1>
+          <p>Asked by {d.question.username}</p>
         </div>
-      ))}
-      <textarea rows={3} placeholder="Your answer" value={a} onChange={e => setA(e.target.value)} />
-      <button
-        className="pill"
-        style={{ width: '100%' }}
-        onClick={async () => {
-          await api(`/questions/${id}/answers`, { method: 'POST', body: { body: a } });
-          setA('');
-          rl();
-        }}
-      >
-        Answer
-      </button>
+        <div className="page-hero__actions">
+          <Back />
+        </div>
+      </div>
+      <Err e={er} />
+      {info && <p className="okmsg" role="status">{info}</p>}
+      <div className="card">
+        <p style={{ margin: 0 }}>{d.question.body}</p>
+        <div className="qa-meta">
+          <span>Question by {d.question.username}</span>
+          <button className="pill alt sm" onClick={() => rep('question', Number(id))}>Report</button>
+        </div>
+      </div>
+      <h2>Answers ({L(d.answers).length})</h2>
+      {L(d.answers).length ? (
+        L(d.answers).map((x: any) => (
+          <div key={x.id} className="card">
+            <p style={{ margin: 0 }}>{x.body}</p>
+            <div className="qa-meta">
+              <span>Answered by {x.username}</span>
+              <button className="pill alt sm" onClick={() => rep('answer', x.id)}>Report</button>
+            </div>
+          </div>
+        ))
+      ) : (
+        <div className="card c"><p style={{ margin: 0, color: 'var(--ink2)' }}>No answers yet. Share yours below!</p></div>
+      )}
+      <div className="card" style={{ marginTop: 18 }}>
+        <h3 style={{ marginTop: 0 }}>Your Answer</h3>
+        <textarea rows={3} placeholder="Write a clear explanation…" value={a} onChange={e => setA(e.target.value)} />
+        <button className="pill" style={{ width: '100%' }} disabled={busy || !a.trim()} onClick={postAnswer}>
+          {busy ? 'Submitting…' : 'Submit Answer'}
+        </button>
+      </div>
     </div>
   );
 }
@@ -1411,270 +1882,649 @@ export function Assistant() {
 }
 
 /* ---------- Settings ---------- */
+
 export function Settings({ setMe }: { setMe: (profile: any) => void }) {
-  const [m, setM] = useState<string | null>(null);
-  const [f, setF] = useState<any>({});
-  const [msg, setMsg] = useState('');
-  const [bl, setBl] = useState<any[] | null>(null);
-  const [cn, setCn] = useState<any[] | null>(null);
-  const [listError, setListError] = useState('');
-  const [listLoading, setListLoading] = useState(false);
-  const [currentTheme, setCurrentTheme] = useState(getSavedThemeId());
 
-  useEffect(() => {
-    if (m !== 'blk' && m !== 'conn') return;
+const [m, setM] = useState<string | null>(null);
 
-    setListLoading(true);
-    setListError('');
+const [f, setF] = useState<any>({});
 
-    api(m === 'blk' ? '/blocks' : '/connections')
-      .then((data: any) => m === 'blk' ? setBl(data) : setCn(data))
-      .catch((e: any) => setListError(e.message))
-      .finally(() => setListLoading(false));
-  }, [m]);
+const [msg, setMsg] = useState('');
 
-  const close = () => {
-    setM(null);
-    setMsg('');
-    setF({});
-    setListError('');
-  };
+const [err, setErr] = useState('');
 
-  const submit = (path: string) =>
-    api(path, { method: 'POST', body: f })
-      .then((d: any) => {
-        if (path === '/me/password') {
-          setMsg('Password updated, please sign in again.');
+const [bl, setBl] = useState<any[] | null>(null);
+
+const [cn, setCn] = useState<any[] | null>(null);
+
+const [listError, setListError] = useState('');
+
+const [listLoading, setListLoading] = useState(false);
+
+const [currentTheme, setCurrentTheme] = useState(getSavedThemeId());
+
+useEffect(() => {
+
+if (m !== 'blk' && m !== 'conn') return;
+
+setListLoading(true);
+
+setListError('');
+
+api(m === 'blk' ? '/blocks' : '/connections')
+
+.then((data: any) => (m === 'blk' ? setBl(data) : setCn(data)))
+
+.catch((e: any) => setListError(e.message))
+
+.finally(() => setListLoading(false));
+
+}, [m]);
+
+const close = () => {
+
+setM(null);
+
+setMsg('');
+
+setErr('');
+
+setF({});
+
+setListError('');
+
+};
+
+const submit = (path: string) => {
+
+setMsg('');
+
+setErr('');
+
+return api(path, { method: 'POST', body: f })
+
+.then((d: any) => {
+
+if (path === '/me/password') {
+
+setMsg('Password updated, please sign in again.');
+
           window.setTimeout(() => logout(), 600);
-          return;
-        }
-        setMsg(
+
+return;
+
+}
+
+setMsg(
+
           d?.needs_code
-            ? 'A verification code was sent to the new e-mail. Enter it below to confirm.'
-            : 'Updated!'
-        );
-      })
-      .catch((e: any) => setMsg(e.message));
 
-  const pickTheme = async (themeDef: ThemeDefinition) => {
-    applyTheme(themeDef.id);
-    setCurrentTheme(themeDef.id);
-    setMsg('');
+? 'A verification code was sent to the new e-mail. Enter it below to confirm.'
 
-    try {
-      const updated = await api('/me', {
+: 'Updated!'
+
+);
+
+})
+
+.catch((e: any) => setErr(e.message));
+
+};
+
+const pickTheme = async (themeDef: ThemeDefinition) => {
+
+applyTheme(themeDef.id);
+
+setCurrentTheme(themeDef.id);
+
+setMsg('');
+
+setErr('');
+
+try {
+
+const updated = await api('/me', {
+
         method: 'PATCH',
-        body: { theme: themeDef.mode }
-      });
-      setMe(updated);
-      setMsg('Theme updated.');
-    } catch (e: any) {
-      setMsg('Theme applied locally. Server preference could not be saved.');
-    }
-  };
 
-  const rows = [
-    ['theme', '🎨', 'Theme & Color Palette', 'Customize StudyPath colors'],
-    ['pw', '🔒', 'Change Password', 'Update your login password securely'],
-    ['mail', '✉️', 'Change Mail Address', 'Change or verify your registered email'],
-    ['conn', '👥', 'My Connections', 'Classmates and study buddies'],
-    ['blk', '🚫', 'Blocked Accounts', 'Manage blocked users'],
-  ];
+        body: { theme: themeDef.mode },
 
-  return (
-    <div>
-      <h1>Settings & Preferences</h1>
-      <p>Manage themes, account credentials, and study network preferences</p>
+});
 
-      <div style={{ marginTop: 20 }}>
-        {rows.map(([k, icon, title, desc]) => (
-          <button key={k} className="set" onClick={() => setM(k)}>
-            <div className="settings-row-content">
-              <span className="settings-row-icon">{icon}</span>
-              <div className="settings-row-info">
-                <b>{title}</b>
-                <span>{desc}</span>
-              </div>
-            </div>
-            <span>›</span>
-          </button>
-        ))}
-      </div>
+setMe(updated);
 
-      {m && (
-        <Modal onClose={close}>
-          {m === 'theme' && (
-            <>
-              <h3>Choose Theme Palette</h3>
-              <p className="theme-description">Select a comfortable color scheme for reading and focus.</p>
+setMsg('Theme updated.');
 
-              <div className="theme-picker-grid">
-                {THEMES.map(th => {
-                  const isActive = currentTheme === th.id;
+} catch {
 
-                  return (
-                    <button
-                      key={th.id}
-                      type="button"
-                      className={`theme-option ${isActive ? 'active' : ''}`}
-                      onClick={() => pickTheme(th)}
-                    >
-                      {isActive && <span className="theme-check">✓ Active</span>}
+setMsg('Theme applied locally. Server preference could not be saved.');
 
-                      <div
-                        className="theme-swatch"
-                        style={{ background: `linear-gradient(135deg, ${th.preview.bg1}, ${th.preview.bg2})` }}
-                      >
-                        <div className="theme-swatch-dot" style={{ background: th.preview.ink }} />
-                        <div className="theme-swatch-dot" style={{ background: th.preview.tile }} />
-                        <div className="theme-swatch-dot" style={{ background: th.preview.pill }} />
-                      </div>
+}
 
-                      <div className="theme-info">
-                        <b>{th.name}</b>
-                        <small>{th.tagline}</small>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </>
-          )}
+};
 
-          {m === 'pw' && (
-            <>
-              <h3>Change Password</h3>
-              <input
-                type="password"
-                autoComplete="current-password"
-                placeholder="Current password"
-                onChange={e => setF({ ...f, current_password: e.target.value })}
-              />
-              <input
-                type="password"
-                autoComplete="new-password"
-                placeholder="New password (8+ characters, letter, number, special character)"
-                onChange={e => setF({ ...f, password: e.target.value })}
-              />
-              <input
-                type="password"
-                autoComplete="new-password"
-                placeholder="Confirm new password"
-                onChange={e => setF({ ...f, confirm: e.target.value })}
-              />
-              <button className="pill" onClick={() => submit('/me/password')}>Change Password</button>
-            </>
-          )}
+const rows = [
 
-          {m === 'mail' && (
-            <>
-              <h3>Change Mail Address</h3>
-              <input
-                placeholder="Enter New Mail ID:"
-                onChange={e => setF({ ...f, email: e.target.value })}
-              />
-              <input
-                placeholder="Confirm Mail ID:"
-                onChange={e => setF({ ...f, confirm: e.target.value })}
-              />
-              <button className="pill" onClick={() => submit('/me/email')}>Send Verification Code</button>
-              <input
-                placeholder="Code from the new e-mail"
-                onChange={e => setF({ ...f, code: e.target.value })}
-              />
-              <button className="pill alt" onClick={() => submit('/me/email/confirm')}>Confirm Email Change</button>
-            </>
-          )}
+['theme', '🎨', 'Theme & Color Palette', 'Customize StudyPath colors'],
 
-          {m === 'conn' && (
-            <>
-              <h3>My Connections</h3>
+['pw', '🔒', 'Change Password', 'Update your login password securely'],
 
-              {listLoading ? (
-                <p className="c">Loading connections...</p>
-              ) : listError ? (
-                <Err e={listError} />
-              ) : L(cn).length ? (
-                L(cn).map(u => (
-                  <div key={u.id} className="card row">
-                    <Av n={u.full_name || u.username} />
-                    <div style={{ flex: 1 }}>
-                      <b>{u.full_name || u.username}</b>
-                      <br />
-                      <small>@{u.username} · {u.status} · {u.tier}</small>
-                    </div>
-                  </div>
-                ))
-              ) : (
-                <p className="c">No connections yet.</p>
-              )}
-            </>
-          )}
+['mail', '✉️', 'Change Mail Address', 'Change or verify your registered email'],
 
-          {m === 'blk' && (
-            <>
-              <h3>Blocked Accounts</h3>
+['conn', '👥', 'My Connections', 'Classmates and study buddies'],
 
-              {listLoading ? (
-                <p className="c">Loading blocked accounts...</p>
-              ) : listError ? (
-                <Err e={listError} />
-              ) : L(bl).length ? (
-                L(bl).map(u => (
-                  <div key={u.id} className="card row">
-                    <div>
-                      <b>{u.full_name || u.username}</b>
-                      <br />
-                      <small>@{u.username} · {u.status}</small>
-                    </div>
-                    <button
+['blk', '🚫', 'Blocked Accounts', 'Manage blocked users'],
+
+];
+
+return (
+
+<div>
+
+<div className="page-hero">
+
+<div className="page-hero__info">
+
+<h1>Settings & Preferences</h1>
+
+<p>Manage themes, account credentials, and study network preferences.</p>
+
+</div>
+
+</div>
+
+<div>
+
+{rows.map(([k, icon, title, desc]) => (
+
+<button key={k} className="set" onClick={() => setM(k)}>
+
+<div className="settings-row-content">
+
+<span className="settings-row-icon">{icon}</span>
+
+<div className="settings-row-info">
+
+<b>{title}</b>
+
+<span>{desc}</span>
+
+</div>
+
+</div>
+
+<span aria-hidden="true">›</span>
+
+</button>
+
+))}
+
+</div>
+
+{m && (
+
+<Modal onClose={close}>
+
+{m === 'theme' && (
+
+<>
+
+<h3>Choose Theme Palette</h3>
+
+<p className="theme-description">Select a comfortable color scheme for reading and focus.</p>
+
+<div className="theme-picker-grid">
+
+{THEMES.map(th => {
+
+const isActive = currentTheme === th.id;
+
+return (
+
+<button
+
+key={th.id}
+
+type="button"
+
+className={`theme-option ${isActive ? 'active' : ''}`}
+
+onClick={() => pickTheme(th)}
+
+>
+
+{isActive && <span className="theme-check">✓ Active</span>}
+
+<div
+
+className="theme-swatch"
+
+style={{ background: `linear-gradient(135deg, ${th.preview.bg1}, ${th.preview.bg2})` }}
+
+>
+
+<div className="theme-swatch-dot" style={{ background: th.preview.ink }} />
+
+<div className="theme-swatch-dot" style={{ background: th.preview.tile }} />
+
+<div className="theme-swatch-dot" style={{ background: th.preview.pill }} />
+
+</div>
+
+<div className="theme-info">
+
+<b>{th.name}</b>
+
+<small>{th.tagline}</small>
+
+</div>
+
+</button>
+
+);
+
+})}
+
+</div>
+
+</>
+
+)}
+
+{m === 'pw' && (
+
+<>
+
+<h3>Change Password</h3>
+
+<input
+
+type="password"
+
+autoComplete="current-password"
+
+placeholder="Current password"
+
+onChange={e => setF({ ...f, current_password: e.target.value })}
+
+/>
+
+<input
+
+type="password"
+
+autoComplete="new-password"
+
+placeholder="New password (8+ characters, letter, number, special character)"
+
+onChange={e => setF({ ...f, password: e.target.value })}
+
+/>
+
+<input
+
+type="password"
+
+autoComplete="new-password"
+
+placeholder="Confirm new password"
+
+onChange={e => setF({ ...f, confirm: e.target.value })}
+
+/>
+
+<button className="pill" style={{ width: '100%' }} onClick={() => submit('/me/password')}>
+
+                Change Password
+
+</button>
+
+</>
+
+)}
+
+{m === 'mail' && (
+
+<>
+
+<h3>Change Mail Address</h3>
+
+<input
+
+placeholder="New email address"
+
+onChange={e => setF({ ...f, email: e.target.value })}
+
+/>
+
+<input
+
+placeholder="Confirm new email address"
+
+onChange={e => setF({ ...f, confirm: e.target.value })}
+
+/>
+
+<button className="pill" style={{ width: '100%' }} onClick={() => submit('/me/email')}>
+
+                Send Verification Code
+
+</button>
+
+<input
+
+placeholder="Verification code from the new email"
+
+onChange={e => setF({ ...f, code: e.target.value })}
+
+/>
+
+<button className="pill alt" style={{ width: '100%' }} onClick={() => submit('/me/email/confirm')}>
+
+                Confirm Email Change
+
+</button>
+
+</>
+
+)}
+
+{m === 'conn' && (
+
+<>
+
+<h3>My Connections</h3>
+
+{listLoading ? (
+
+<p className="c">Loading connections...</p>
+
+) : listError ? (
+
+<Err e={listError} />
+
+) : L(cn).length ? (
+
+L(cn).map(u => (
+
+<div key={u.id} className="card row">
+
+<Av n={u.full_name || u.username} />
+
+<div style={{ flex: 1 }}>
+
+<b>{u.full_name || u.username}</b>
+
+<br />
+
+<small>@{u.username} · {u.status} · {u.tier}</small>
+
+</div>
+
+</div>
+
+))
+
+) : (
+
+<p className="c">No connections yet.</p>
+
+)}
+
+</>
+
+)}
+
+{m === 'blk' && (
+
+<>
+
+<h3>Blocked Accounts</h3>
+
+{listLoading ? (
+
+<p className="c">Loading blocked accounts...</p>
+
+) : listError ? (
+
+<Err e={listError} />
+
+) : L(bl).length ? (
+
+L(bl).map(u => (
+
+<div key={u.id} className="card row">
+
+<div>
+
+<b>{u.full_name || u.username}</b>
+
+<br />
+
+<small>@{u.username} · {u.status}</small>
+
+</div>
+
+<button
+
                       className="pill sm"
-                      onClick={async () => {
-                        try {
-                          await api('/blocks/' + u.id, { method: 'DELETE' });
-                          setBl(L(bl).filter(x => x.id !== u.id));
-                        } catch (e: any) {
-                          setListError(e.message);
-                        }
-                      }}
-                    >
-                      Unblock
-                    </button>
-                  </div>
-                ))
-              ) : (
-                <p className="c">No blocked accounts.</p>
-              )}
-            </>
-          )}
 
-          {msg && <p className="c">{msg}</p>}
-        </Modal>
-      )}
-    </div>
-  );
+                      onClick={async () => {
+
+try {
+
+await api('/blocks/' + u.id, { method: 'DELETE' });
+
+setBl(L(bl).filter(x => x.id !== u.id));
+
+} catch (e: any) {
+
+setListError(e.message);
+
+}
+
+}}
+
+>
+
+                      Unblock
+
+</button>
+
+</div>
+
+))
+
+) : (
+
+<p className="c">No blocked accounts.</p>
+
+)}
+
+</>
+
+)}
+
+<Err e={err} />
+
+{msg && <p className="okmsg" role="status">{msg}</p>}
+
+</Modal>
+
+)}
+
+</div>
+
+);
+
 }
 
 /* ---------- Admin ---------- */
+
 export function Admin() {
-  const [rp, rl] = useLoad('/admin/reports'), [st] = useLoad('/admin/stats'), [c, setC] = useState('');
-  const act = (id: string | number, action: string) =>
-    api('/admin/reports/' + id, { method: 'POST', body: { action } }).then(rl);
-  return (
-    <div>
-      <Back /><h1>Admin</h1>
-      {st?.users !== undefined && <p className="c">{st.users} users · {st.questions} questions · {st.requests} requests</p>}
-      <h2>Moderation queue</h2>
-      {L(rp).map(x => (
-        <div key={x.id} className="card">
-          {x.kind} #{x.target_id}: {x.reason}<br />
-          <button className="pill sm" onClick={() => act(x.id, 'remove')}>Remove</button>
-          <button className="pill alt sm" onClick={() => act(x.id, 'dismiss')}>Dismiss</button>
-        </div>
-      ))}
-      <h2>Add course</h2>
-      <input value={c} placeholder="Course title" onChange={e => setC(e.target.value)} />
-      <button className="pill" onClick={() => api('/admin/courses', { method: 'POST', body: { title: c } }).then(() => setC(''))}>Add</button>
-    </div>
-  );
+
+const [rp, rl] = useLoad('/admin/reports'), [st] = useLoad('/admin/stats');
+
+const [c, setC] = useState(''), [msg, setMsg] = useState(''), [err, setErr] = useState('');
+
+const act = (id: string | number, action: string) => {
+
+setMsg('');
+
+setErr('');
+
+api('/admin/reports/' + id, { method: 'POST', body: { action } })
+
+.then(() => {
+
+setMsg(`Report #${id} ${action === 'remove' ? 'removed' : 'dismissed'}.`);
+
+rl();
+
+})
+
+.catch((e: any) => setErr(e?.message || 'Action failed'));
+
+};
+
+const addCourse = () => {
+
+const title = c.trim();
+
+if (!title) return;
+
+setMsg('');
+
+setErr('');
+
+api('/admin/courses', { method: 'POST', body: { title } })
+
+.then(() => {
+
+setC('');
+
+setMsg(`Added course "${title}".`);
+
+})
+
+.catch((e: any) => setErr(e?.message || 'Could not add course'));
+
+};
+
+return (
+
+<div>
+
+<div className="page-hero">
+
+<div className="page-hero__info">
+
+<h1>Administrator Panel</h1>
+
+<p>Review moderation reports and add courses to StudyPath.</p>
+
+</div>
+
+<Back />
+
+</div>
+
+{st?.users !== undefined && (
+
+<div className="admin-stats">
+
+<div className="card admin-stat">
+
+<b>{st.users}</b>
+
+<span>Users</span>
+
+</div>
+
+<div className="card admin-stat">
+
+<b>{st.questions}</b>
+
+<span>Questions</span>
+
+</div>
+
+<div className="card admin-stat">
+
+<b>{st.requests}</b>
+
+<span>Requests</span>
+
+</div>
+
+</div>
+
+)}
+
+<Err e={err} />
+
+{msg && <p className="okmsg" role="status">{msg}</p>}
+
+<h2>Moderation Queue</h2>
+
+{L(rp).length ? (
+
+L(rp).map(x => (
+
+<div key={x.id} className="card">
+
+<b>{x.kind} #{x.target_id}</b>
+
+<p style={{ margin: '4px 0 0', opacity: 0.85 }}>{x.reason}</p>
+
+<div className="admin-actions">
+
+<button className="pill danger sm" onClick={() => act(x.id, 'remove')}>Remove</button>
+
+<button className="pill alt sm" onClick={() => act(x.id, 'dismiss')}>Dismiss</button>
+
+</div>
+
+</div>
+
+))
+
+) : (
+
+<div className="card c">
+
+<p style={{ margin: 0, opacity: 0.8 }}>No pending reports in the moderation queue.</p>
+
+</div>
+
+)}
+
+<h2>Add Course</h2>
+
+<div className="card">
+
+<div className="row">
+
+<input
+
+value={c}
+
+placeholder="Course title (e.g. Data Structures & Algorithms)"
+
+onChange={e => setC(e.target.value)}
+
+onKeyDown={e => e.key === 'Enter' && addCourse()}
+
+/>
+
+<button className="pill" disabled={!c.trim()} onClick={addCourse}>Add</button>
+
+</div>
+
+</div>
+
+</div>
+
+);
+
 }

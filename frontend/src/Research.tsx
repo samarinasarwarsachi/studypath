@@ -224,10 +224,14 @@ export function Research(_props: { me?: any }) {
   return (
     <div>
       <BackButton br={br} />
-      {br.curId === null || searching ? <>
-        <h1>Research Hub</h1>
-        <p className="rh-sub">Organise your papers in folders, cite in one click and read your saved files.</p>
-      </> : <FolderHero br={br} />}
+            {br.curId === null || searching ? (
+        <div className="page-hero fd-hero">
+          <div className="page-hero__info">
+            <h1>Research Hub</h1>
+            <p>Organise your papers in folders, cite in one click, and read your saved files.</p>
+          </div>
+        </div>
+      ) : <FolderHero br={br} />}
       <SharingStatus />
       <Err e={msg} />
 
