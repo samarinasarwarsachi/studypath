@@ -9,9 +9,7 @@ import React, {
 import {
   Routes,
   Route,
-  NavLink,
   Navigate,
-  Link,
   useLocation,
   useNavigate,
   useParams,
@@ -20,6 +18,7 @@ import { api, logout, SESSION_CLEARED_EVENT } from "./api";
 import { getSupabaseClient, isSupabaseConfigured } from "./authClient";
 import { applyTheme, getSavedThemeId } from "./themes";
 import { FileViewerHost } from "./shared";
+import AppNav from "./AppNav";
 import {
   cleanRecoveryUrl as stripRecoveryUrl,
   createRecoveryMarker,
@@ -153,30 +152,6 @@ function ChatRedirect() {
   return <Navigate to={"/messages/" + uid} state={state} replace />;
 }
 
-/* The speech-bubble icon is drawn as SVG: the old text glyph did not render on macOS and showed an empty box. */
-const MessageIcon = () => (
-  <svg
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="2"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-    aria-hidden="true"
-  >
-    <path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-3.6-.8L3 21l1.9-5.1A8.4 8.4 0 0 1 3.5 11.5 8.5 8.5 0 0 1 12 3a8.5 8.5 0 0 1 9 8.5Z" />
-    <path d="M8 10.5h8M8 14h5" />
-  </svg>
-);
-
-const PRIMARY_LINKS: [string, string, string][] = [
-  ["/", "🏠", "Home"],
-  ["/courses", "🎓", "Courses"],
-  ["/notes", "📝", "Notes"],
-  ["/books", "📖", "Books"],
-  ["/research", "💻", "Research"],
-];
-
 function Shell({
   me,
   setMe,
@@ -190,15 +165,6 @@ function Shell({
 }) {
   const location = useLocation();
   const isEditor = location.pathname.startsWith("/notes/edit/");
-
-  const links =
-    me?.role === "admin"
-      ? [
-          ...PRIMARY_LINKS,
-          ["/admin", "🛡️", "Admin"] as [string, string, string],
-        ]
-      : PRIMARY_LINKS;
-
   const R = (path: string, el: React.ReactNode) => (
     <Route path={path} element={el} />
   );
@@ -210,76 +176,7 @@ function Shell({
       onFocusCapture={preloadRouteFromEvent}
     >
       {!isEditor && (
-        <header className="topbar">
-          <Link to="/profile" className="topbar__user" title="View Profile">
-            <div className="topbar__avatar">
-              {me?.avatar_url ? <img src={me.avatar_url} alt="" /> : "👤"}
-            </div>
-            <span className="topbar__name">{me?.username || "Kitty"}</span>
-          </Link>
-
-          <nav className="topbar__nav" aria-label="Quick utility navigation">
-            <NavLink
-              to="/messages"
-              className={({ isActive }) => (isActive ? "active" : "")}
-              title="Messages"
-              aria-label="Messages"
-            >
-              <MessageIcon />
-              {dmCount > 0 && <b className="topbar__badge">{dmCount}</b>}
-            </NavLink>
-
-            <NavLink
-              to="/assistant"
-              className={({ isActive }) => (isActive ? "active" : "")}
-              title="Assistant"
-              aria-label="Assistant"
-            >
-              <span>🤖</span>
-            </NavLink>
-
-            <NavLink
-              to="/settings"
-              className={({ isActive }) => (isActive ? "active" : "")}
-              title="Settings"
-              aria-label="Settings"
-            >
-              <span>⚙️</span>
-            </NavLink>
-
-            <NavLink
-              to="/notifications"
-              className={({ isActive }) => (isActive ? "active" : "")}
-              title="Notifications"
-              aria-label="Notifications"
-            >
-              <span>🔔</span>
-              {unread > 0 && <b className="topbar__badge">{unread}</b>}
-            </NavLink>
-          </nav>
-
-          <button
-            className="topbar__logout"
-            onClick={logout}
-            title="Sign Out"
-            aria-label="Sign Out"
-          >
-            <svg
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.4"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
-              <polyline points="16 17 21 12 16 7" />
-              <line x1="21" y1="12" x2="9" y2="12" />
-            </svg>
-          </button>
-        </header>
+        <AppNav me={me} unread={unread} dmCount={dmCount} onLogout={logout} />
       )}
 
       <main className={isEditor ? undefined : "main"}>
@@ -323,23 +220,6 @@ function Shell({
           </div>
         )}
       </main>
-
-      {!isEditor && (
-        <nav className="dock" aria-label="Main navigation">
-          {links.map(([to, icon, label]) => (
-            <NavLink
-              key={to}
-              to={to}
-              end={to === "/"}
-              className={({ isActive }) => (isActive ? "active" : "")}
-              title={label}
-              aria-label={label}
-            >
-              <span>{icon}</span>
-            </NavLink>
-          ))}
-        </nav>
-      )}
 
       <FileViewerHost />
     </div>

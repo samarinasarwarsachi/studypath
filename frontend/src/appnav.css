@@ -1,0 +1,382 @@
+/* =====================================================================
+   APP NAVIGATION  (AppNav.tsx)
+   Slim top bar + slide-out left menu. Every colour comes from the theme
+   variables in styles.css, so all 6 themes work automatically.
+   ===================================================================== */
+:root {
+  --topbar-h: 57px;
+}
+
+/* ---------- slim top bar ---------- */
+.appbar {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: var(--topbar-h);
+  padding: 0 clamp(12px, 3vw, 28px);
+  background: color-mix(in srgb, var(--bg1) 82%, transparent);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  border-bottom: 1px solid var(--line);
+}
+.appbar__menu {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border: 1px solid transparent;
+  border-radius: 11px;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.appbar__menu:hover {
+  background: var(--soft);
+  border-color: var(--line);
+}
+.appbar__menu svg {
+  width: 22px;
+  height: 22px;
+}
+.appbar__dot {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #ef4444;
+  border: 2px solid var(--bg1);
+}
+.appbar__brand {
+  margin-right: auto;
+  color: var(--ink);
+  font-size: 18px;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  text-decoration: none;
+}
+.appbar__avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--pill);
+  color: var(--tx);
+  font-size: 14px;
+  font-weight: 800;
+  text-decoration: none;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
+  transition: transform 0.15s;
+}
+.appbar__avatar:hover {
+  transform: scale(1.06);
+}
+.appbar__avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* the old dock is gone, so the page no longer needs space for it */
+.app:not(.assistant-active) .main {
+  padding-bottom: 48px;
+}
+
+/* ---------- backdrop ---------- */
+.appnav__backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(0, 20, 30, 0.42);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.2s ease, visibility 0s linear 0.2s;
+}
+.appnav__backdrop.is-open {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.2s ease;
+}
+
+/* ---------- slide-out menu (same look as the AI page sidebar) ---------- */
+.appnav {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  width: min(292px, 86vw);
+  padding: 15px 11px 12px;
+  background: var(--bg2);
+  color: var(--ink);
+  border-right: 1px solid var(--line);
+  box-shadow: 12px 0 40px rgba(0, 20, 30, 0.22);
+  transform: translateX(-105%);
+  visibility: hidden;
+  transition: transform 0.22s ease, visibility 0s linear 0.22s;
+}
+.appnav.is-open {
+  transform: none;
+  visibility: visible;
+  transition: transform 0.22s ease;
+}
+.appnav__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 40px;
+  margin-bottom: 14px;
+}
+.appnav__brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  color: var(--ink);
+  text-decoration: none;
+}
+.appnav__brand > span:last-child {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+.appnav__brand strong {
+  font-size: 14px;
+  font-weight: 800;
+}
+.appnav__brand small {
+  margin-top: 2px;
+  color: var(--ink2);
+  font-size: 11px;
+}
+.appnav__mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border: 1px solid color-mix(in srgb, var(--pill) 35%, transparent);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--pill) 12%, transparent);
+  color: var(--ink2);
+}
+.appnav__mark svg {
+  width: 18px;
+  height: 18px;
+}
+.appnav__close {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink2);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.appnav__close:hover {
+  background: var(--soft);
+  color: var(--ink);
+}
+.appnav__close svg {
+  width: 19px;
+  height: 19px;
+}
+
+.appnav__scroll {
+  flex: 1;
+  min-height: 0;
+  margin: 0 -4px;
+  padding: 0 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--ink) 28%, transparent) transparent;
+}
+.appnav__group {
+  margin: 16px 0 6px;
+  padding: 0 10px;
+  color: var(--ink2);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+.appnav__group:first-child {
+  margin-top: 4px;
+}
+
+.appnav__item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 42px;
+  margin: 2px 0;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+.appnav__item svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: var(--ink2);
+  transition: color 0.15s ease;
+}
+.appnav__item:hover {
+  background: var(--soft);
+  border-color: var(--line);
+}
+.appnav__item:hover svg {
+  color: var(--ink);
+}
+.appnav__item.active {
+  background: color-mix(in srgb, var(--pill) 14%, transparent);
+  border-color: color-mix(in srgb, var(--pill) 30%, transparent);
+  font-weight: 700;
+}
+.appnav__item.active svg {
+  color: var(--ink);
+}
+.appnav__item.active::before {
+  content: "";
+  position: absolute;
+  top: 9px;
+  bottom: 9px;
+  left: -4px;
+  width: 3px;
+  border-radius: 3px;
+  background: var(--pill);
+}
+.appnav__label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.appnav__badge {
+  min-width: 20px;
+  padding: 2px 6px;
+  border-radius: 10px;
+  background: #ef4444;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.2;
+  text-align: center;
+}
+
+.appnav__footer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.appnav__profile {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  gap: 10px;
+  min-width: 0;
+  padding: 6px;
+  border-radius: 10px;
+  color: var(--ink);
+  text-decoration: none;
+  transition: background 0.12s;
+}
+.appnav__profile:hover {
+  background: var(--soft);
+}
+.appnav__avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--pill);
+  color: var(--tx);
+  font-size: 13px;
+  font-weight: 800;
+}
+.appnav__avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.appnav__who {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.3;
+}
+.appnav__who strong,
+.appnav__who small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.appnav__who strong {
+  font-size: 13px;
+  font-weight: 700;
+}
+.appnav__who small {
+  color: var(--ink2);
+  font-size: 11px;
+}
+.appnav__logout {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink2);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.appnav__logout:hover {
+  background: rgba(239, 68, 68, 0.14);
+  color: #ef4444;
+}
+.appnav__logout svg {
+  width: 19px;
+  height: 19px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .appnav,
+  .appnav__backdrop {
+    transition: none !important;
+  }
+}

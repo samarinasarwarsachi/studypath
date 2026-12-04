@@ -8,22 +8,23 @@
 
 .fd-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:16px;margin:14px 0 18px}
 /* Folder card: same look as a book card (coloured cover with initials, name, buttons) */
-.fd-tile{position:relative;display:flex;flex-direction:column;min-width:0;border-radius:20px;background:var(--soft);border:1px solid var(--line);color:var(--ink);transition:transform .15s,box-shadow .15s;cursor:grab}
-.fd-tile:hover{transform:translateY(-3px);box-shadow:0 8px 20px rgba(24,78,96,.18)}
-.fd-cover{position:relative;display:flex;align-items:center;justify-content:center;width:100%;height:130px;flex:none;border:0;border-radius:19px 19px 0 0;color:#fff;font:inherit;cursor:pointer;overflow:hidden}
+.fd-tile{position:relative;display:flex;flex-direction:column;min-width:0;border-radius:18px;background:var(--soft);border:1px solid var(--line);color:var(--ink);transition:transform .18s cubic-bezier(.22,1,.36,1),border-color .15s ease,background .15s ease,box-shadow .15s ease;cursor:grab}
+.fd-tile:hover{transform:translateY(-2px);border-color:var(--sp-accent-mid);background:var(--soft-hover);box-shadow:var(--sh)}
+.fd-cover{position:relative;display:flex;align-items:center;justify-content:center;width:100%;height:130px;flex:none;border:0;border-radius:17px 17px 0 0;color:#fff;font:inherit;cursor:pointer;overflow:hidden}
 .fd-initials{font-size:34px;font-weight:800;letter-spacing:2px;user-select:none}
 .fd-badge{position:absolute;left:10px;bottom:9px;font-size:11px;font-weight:800;padding:2px 10px;border-radius:999px;background:rgba(255,255,255,.22);backdrop-filter:blur(4px)}
 .fd-body{padding:12px 14px 14px;display:flex;flex-direction:column;gap:6px;flex:1}
 .fd-name{font-size:15.5px;line-height:1.3;display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere}
-.fd-count{font-size:13px;opacity:.85}
+.fd-count{font-size:13px;color:var(--ink2)}
 .fd-body .pill{margin:0;width:100%}
 .fd-menu{position:absolute;top:8px;right:8px;z-index:3}
-.fd-menu-trigger{display:grid;place-items:center;width:30px;height:30px;border:1px solid rgba(255,255,255,.48);border-radius:50%;background:rgba(255,255,255,.78);color:#164d63;font:inherit;font-size:21px;font-weight:800;line-height:1;cursor:pointer}
-.fd-menu-trigger:hover,.fd-menu-trigger:focus-visible{background:#fff;outline:2px solid rgba(255,255,255,.75);outline-offset:2px}
-.fd-menu-pop{position:absolute;top:calc(100% + 6px);right:0;min-width:132px;padding:5px;background:var(--card,#fff);color:var(--ink);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.18);display:flex;flex-direction:column}
-.fd-menu-pop button{border:0;background:transparent;color:inherit;text-align:left;font:inherit;font-size:13px;font-weight:650;padding:9px 11px;border-radius:8px;cursor:pointer}
+.fd-menu-trigger{display:grid;place-items:center;width:30px;height:30px;border:1px solid rgba(255,255,255,.48);border-radius:50%;background:rgba(255,255,255,.78);color:#164d63;font:inherit;font-size:21px;font-weight:800;line-height:1;cursor:pointer;transition:background .15s ease,transform .15s ease}
+.fd-menu-trigger:hover,.fd-menu-trigger:focus-visible{background:#fff;transform:scale(1.05);outline:2px solid rgba(255,255,255,.75);outline-offset:2px}
+.fd-menu-pop{position:absolute;top:calc(100% + 6px);right:0;min-width:138px;padding:5px;background:var(--mbox);color:var(--ink);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 32px var(--sh);display:flex;flex-direction:column;gap:2px}
+.fd-menu-pop button{border:0;background:transparent;color:inherit;text-align:left;font:inherit;font-size:13px;font-weight:600;padding:8px 10px;border-radius:8px;cursor:pointer;transition:background .12s ease}
 .fd-menu-pop button:hover,.fd-menu-pop button:focus-visible{background:var(--soft)}
-.fd-menu-pop button.danger{color:#c63838;border-top:1px solid var(--line);border-radius:0 0 8px 8px}
+.fd-menu-pop button.danger{color:var(--sp-danger);border-top:1px solid var(--line);border-radius:0 0 8px 8px;margin-top:2px;padding-top:9px}
+.fd-menu-pop button.danger:hover{background:var(--sp-danger-soft)}
 
 /* Back button (same round button as the Notes pages) and the header card inside a folder */
 .fd-backbtn{margin:0 0 14px}

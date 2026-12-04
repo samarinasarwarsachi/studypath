@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { api, logout, useLoad } from './api';
 import './viewer.css';
-import './pagebar.css';
 
 const PdfReader = React.lazy(() => import('./PdfReader').then(({ PdfReader }) => ({ default: PdfReader })));
 
