@@ -11,6 +11,8 @@ import type {
   DownloadUrl,
   DownloadUrlInput,
   ObjectMetadata,
+  StoredMultipartPart,
+  ListMultipartPartsInput,
   PartUploadUrl,
   PartUploadUrlInput,
   SingleUploadInput,
@@ -268,6 +270,14 @@ export class SupabaseStorageAdapter implements StorageProvider {
 
   async completeMultipartUpload(_input: CompleteMultipartUploadInput): Promise<UploadCompletionResult> {
     throw this.unsupported('complete multipart upload');
+  }
+
+  async listMultipartParts(_input: ListMultipartPartsInput): Promise<StoredMultipartPart[]> {
+    throw this.unsupported('list multipart upload parts');
+  }
+
+  async getObjectStream(_objectKey: string): Promise<AsyncIterable<Uint8Array>> {
+    throw this.unsupported('stream an object');
   }
 
   async abortMultipartUpload(_input: AbortMultipartUploadInput): Promise<void> {

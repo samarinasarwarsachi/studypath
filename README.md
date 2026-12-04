@@ -139,6 +139,31 @@ npm run dev
 
 The Vite development server runs on port 5173 and proxies `/api` requests to the backend. If the repository-root development script is configured, `npm run dev` from the root can start the backend and frontend together.
 
+### Production release prerequisites
+
+These settings require owner verification; local tests do not establish that
+external production services are configured correctly:
+
+- Apply the reviewed schema, seeds, and ordered migrations to a staging database
+  first. Production PostgreSQL must use verified TLS (`DATABASE_SSL=true`).
+- Configure Supabase Auth email/OTP policy, recovery and OAuth redirect
+  allowlists, Google OAuth credentials, and Brevo SMTP/API settings in their
+  respective dashboards and secret stores. Set
+  `SUPABASE_OTP_EXPIRY_SECONDS` to the actual Auth dashboard value.
+- Configure the private production B2 bucket, least-privilege backend key,
+  Cloudflare Worker HTTPS origin, matching HMAC secret, separate read-only
+  Worker key, exact browser-origin allowlists, and B2 CORS. The base Worker
+  bindings are placeholders; never deploy the `storage-test` environment.
+- Keep `ENABLE_JOBS=1` for storage cleanup, deletion, quota reconciliation,
+  and the remaining lifecycle workers. New uploads use server-side MIME and
+  magic-byte validation plus size/checksum verification, then become available
+  immediately. Legacy quarantined records remain unavailable and are never
+  exposed or deleted by the new validation flow.
+- Set server-side AI provider credentials and verified token prices/cost caps;
+  configure the frontend's public Supabase URL/key and route `/api` to the
+  production backend. Keep service-role, B2, Worker-signing, email, and
+  encryption secrets out of frontend variables and source control.
+
 ## 4. Creating an Admin User
 
 After registering an account, an authorized project administrator can promote it using SQL:
@@ -200,10 +225,17 @@ Unit tests do not require a database unless a particular test is configured othe
 
 ### Backend Integration Tests
 
-If integration tests are configured to use a separate PostgreSQL database, set `TEST_DATABASE_URL` to a disposable test database:
+Database tests require a loopback PostgreSQL URL whose database name contains
+`test` or `disposable`, plus an explicit confirmation matching that database
+name. They refuse remote hosts and query-string overrides before connecting;
+the destructive suite reset also verifies the connected database identity.
 
-```bash
-TEST_DATABASE_URL=postgresql://user:pass@127.0.0.1:5432/studypath_test npm test
+```powershell
+$env:TEST_DATABASE_URL = 'postgresql://postgres@127.0.0.1:15440/studypath_release_test'
+$env:STUDYPATH_TEST_DB_CONFIRM = 'studypath_release_test'
+npm test
+Remove-Item Env:TEST_DATABASE_URL
+Remove-Item Env:STUDYPATH_TEST_DB_CONFIRM
 ```
 
 The integration tests may require:
@@ -212,7 +244,10 @@ The integration tests may require:
 - An `auth.users` table.
 - A separate disposable test database.
 
-Never point destructive integration tests at production or a database containing important user data. Check the test setup and database requirements before running them.
+Never use an existing development database, production, or a database containing
+important user data. The test suite resets its confirmed disposable database;
+create a fresh one specifically for the test run and use the exact database name
+for `STUDYPATH_TEST_DB_CONFIRM`.
 
 ### Frontend Tests
 

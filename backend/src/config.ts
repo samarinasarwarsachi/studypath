@@ -1,6 +1,8 @@
 
 import 'dotenv/config';
 import { parseChatEncryptionConfig } from './services/chat-crypto.js';
+import { DEFAULT_MAX_FILE_BYTES } from './storage/validation.js';
+import { resolveDatabaseSslCa } from './config/database-ssl-ca.js';
 
 const env = process.env;
 const EMAIL_ADDRESS_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -27,6 +29,7 @@ export const config = Object.freeze({
   db: Object.freeze({
     url: env.DATABASE_URL || '',
     ssl: bool(env.DATABASE_SSL, true),
+    sslCa: resolveDatabaseSslCa(env.DATABASE_SSL_CA),
     poolMax: num(env.DB_POOL_MAX, 10),
     statementTimeoutMs: num(env.DB_STATEMENT_TIMEOUT_MS, 15000),
   }),
@@ -37,6 +40,28 @@ export const config = Object.freeze({
     serviceRoleKey: env.SUPABASE_SERVICE_ROLE_KEY || '',
     bucket: env.STORAGE_BUCKET || 'studypath-files',
     otpExpirySeconds: resolveOtpExpirySeconds(env.SUPABASE_OTP_EXPIRY_SECONDS, env.NODE_ENV),
+  }),
+  storage: Object.freeze({
+    provider: env.STORAGE_PROVIDER || 'b2',
+  }),
+  r2: Object.freeze({
+    accountId: env.R2_ACCOUNT_ID || '',
+    endpoint: env.R2_ENDPOINT || '',
+    accessKeyId: env.R2_ACCESS_KEY_ID || '',
+    secretAccessKey: env.R2_SECRET_ACCESS_KEY || '',
+    bucket: env.R2_BUCKET || '',
+    region: env.R2_REGION || 'auto',
+  }),
+  cloudflare: Object.freeze({
+    fileDomain: (env.CLOUDFLARE_FILE_DOMAIN || '').replace(/\/+$/, ''),
+    fileSigningSecret: env.CLOUDFLARE_FILE_SIGNING_SECRET || '',
+  }),
+  b2: Object.freeze({
+    applicationKeyId: env.B2_APPLICATION_KEY_ID || '',
+    applicationKey: env.B2_APPLICATION_KEY || '',
+    bucket: env.B2_BUCKET || '',
+    region: env.B2_REGION || 'eu-central-003',
+    endpoint: env.B2_ENDPOINT || `https://s3.${env.B2_REGION || 'eu-central-003'}.backblazeb2.com`,
   }),
   email: Object.freeze({
     brevoApiKey: env.BREVO_API_KEY || '',
@@ -90,8 +115,12 @@ export const config = Object.freeze({
 
   // NFR-M7: thresholds are configuration, not hard-coded in business logic.
   limits: Object.freeze({
-    maxFileBytes: num(env.MAX_FILE_BYTES, 20 * 1024 * 1024),
-    signedUrlSeconds: num(env.SIGNED_URL_SECONDS, 3600),
+    maxFileBytes: DEFAULT_MAX_FILE_BYTES,
+    maxBufferedFileBytes: 20 * 1024 * 1024,
+    signedUrlSeconds: num(env.SIGNED_URL_SECONDS, 900),
+    multipartPartBytes: 10 * 1024 * 1024,
+    multipartConcurrency: 3,
+    multipartRetries: 3,
     bioWords: 60,
   }),
 
@@ -120,11 +149,38 @@ export const config = Object.freeze({
 /** Fail fast with ONE readable message listing everything that is missing. */
 export function assertConfig() {
   const missing = [];
+  if (config.isProd && !config.db.ssl) {
+    throw new Error('DATABASE_SSL must be enabled in production.');
+  }
+  if (env.MAX_FILE_BYTES !== undefined && env.MAX_FILE_BYTES !== '') {
+    const configuredMax = Number(env.MAX_FILE_BYTES);
+    if (!Number.isSafeInteger(configuredMax) || configuredMax !== DEFAULT_MAX_FILE_BYTES) {
+      throw new Error(`MAX_FILE_BYTES must be exactly ${DEFAULT_MAX_FILE_BYTES} (500 MiB).`);
+    }
+  }
 
+  if (!['b2', 'r2', 'supabase'].includes(config.storage.provider)) {
+    throw new Error('STORAGE_PROVIDER must be b2, r2, or supabase.');
+  }
+  if (config.storage.provider === 'b2') {
+    if (!config.b2.bucket) missing.push('B2_BUCKET');
+    if (!config.b2.applicationKeyId) missing.push('B2_APPLICATION_KEY_ID');
+    if (!config.b2.applicationKey) missing.push('B2_APPLICATION_KEY');
+    if (!config.b2.region) missing.push('B2_REGION');
+  }
   if (!config.db.url) missing.push('DATABASE_URL');
   if (!config.supabase.url) missing.push('SUPABASE_URL');
   if (!config.supabase.anonKey) missing.push('SUPABASE_ANON_KEY');
   if (!config.supabase.serviceRoleKey) missing.push('SUPABASE_SERVICE_ROLE_KEY');
+  if (config.storage.provider === 'r2') {
+    if (!config.r2.bucket) missing.push('R2_BUCKET');
+    if (!config.r2.accessKeyId) missing.push('R2_ACCESS_KEY_ID');
+    if (!config.r2.secretAccessKey) missing.push('R2_SECRET_ACCESS_KEY');
+    if (!config.r2.endpoint && !config.r2.accountId) missing.push('R2_ENDPOINT or R2_ACCOUNT_ID');
+  }
+  if (env.CLOUDFLARE_FILE_DOMAIN && !config.cloudflare.fileSigningSecret) {
+    missing.push('CLOUDFLARE_FILE_SIGNING_SECRET');
+  }
 
   if (!config.notesEncryptionKey) {
     missing.push('NOTES_ENCRYPTION_KEY');

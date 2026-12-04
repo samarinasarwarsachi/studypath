@@ -3,11 +3,15 @@ import assert from 'node:assert/strict';
 
 import {
   DEFAULT_MAX_FILE_BYTES,
+  MAX_FILE_BYTES_BY_CATEGORY,
   StorageProviderError,
   canTransitionUploadState,
   transitionUploadSession,
+  multipartPartsMatchProvider,
   validateMultipartPart,
   validateUploadMetadata,
+  validateCategorySize,
+  BackblazeB2StorageAdapter,
   type UploadSession,
   type UploadMetadata,
   type ObjectMetadata,
@@ -27,7 +31,45 @@ import {
   type SupabaseStorageError,
 } from '../src/storage/index.js';
 import { createStorageService } from '../src/services/storage.js';
+import { createFileDeliveryUrl } from '../src/services/storage-delivery.js';
 import { saveUpload } from '../src/services/files.js';
+import { validStorageContentSignature } from '../src/services/files.js';
+import { config } from '../src/config.js';
+import { logAwsStorageFailure } from '../src/storage/aws-storage-diagnostics.js';
+
+test('AWS storage diagnostics include operation metadata without leaking signed values', () => {
+  const originalError = console.error;
+  const messages: unknown[][] = [];
+  console.error = (...args: unknown[]) => messages.push(args);
+  try {
+    logAwsStorageFailure('Backblaze B2', 'CompleteMultipartUpload', {
+      name: 'AccessDenied',
+      Code: 'AccessDenied',
+      message: 'Denied at https://example.test/object?X-Amz-Signature=signature-secret token=token-secret',
+      $metadata: {
+        httpStatusCode: 403,
+        requestId: 'request-id',
+        extendedRequestId: 'extended-request-id',
+        attempts: 2,
+        totalRetryDelay: 100,
+      },
+    });
+  } finally {
+    console.error = originalError;
+  }
+
+  assert.equal(messages.length, 1);
+  const diagnostic = JSON.parse(String(messages[0][1]));
+  assert.equal(diagnostic.operation, 'CompleteMultipartUpload');
+  assert.equal(diagnostic.errorName, 'AccessDenied');
+  assert.equal(diagnostic.providerCode, 'AccessDenied');
+  assert.equal(diagnostic.httpStatusCode, 403);
+  assert.equal(diagnostic.requestId, 'request-id');
+  assert.equal(diagnostic.extendedRequestId, 'extended-request-id');
+  assert.equal(diagnostic.attempts, 2);
+  assert.equal(diagnostic.totalRetryDelayMs, 100);
+  assert.doesNotMatch(JSON.stringify(diagnostic), /signature-secret|token-secret|https?:\/\//);
+});
 
 const metadata: UploadMetadata = {
   ownerId: '11111111-1111-4111-8111-111111111111',
@@ -49,9 +91,62 @@ const session: UploadSession = {
   updatedAt: new Date('2026-01-01T00:00:00.000Z'),
 };
 
-test('valid upload metadata is accepted and the existing 20 MB limit remains the default', () => {
+test('valid upload metadata is accepted at the 500 MiB global limit', () => {
   assert.doesNotThrow(() => validateUploadMetadata(metadata));
-  assert.equal(DEFAULT_MAX_FILE_BYTES, 20 * 1024 * 1024);
+  assert.equal(DEFAULT_MAX_FILE_BYTES, 500 * 1024 * 1024);
+});
+
+test('upload metadata accepts exactly 500 MiB and rejects one byte above', () => {
+  assert.doesNotThrow(() => validateUploadMetadata({
+    ...metadata,
+    sizeBytes: DEFAULT_MAX_FILE_BYTES,
+  }));
+  assert.throws(
+    () => validateUploadMetadata({
+      ...metadata,
+      sizeBytes: DEFAULT_MAX_FILE_BYTES + 1,
+    }),
+    (error: unknown) =>
+      error instanceof StorageProviderError &&
+      error.code === 'INVALID_UPLOAD_METADATA',
+  );
+});
+
+test('category limits accept their exact boundary and reject one byte above', () => {
+  for (const [category, maxBytes] of Object.entries(MAX_FILE_BYTES_BY_CATEGORY)) {
+    assert.doesNotThrow(() => validateCategorySize(category as keyof typeof MAX_FILE_BYTES_BY_CATEGORY, maxBytes));
+    assert.throws(
+      () => validateCategorySize(category as keyof typeof MAX_FILE_BYTES_BY_CATEGORY, maxBytes + 1),
+      (error: unknown) => error instanceof StorageProviderError && error.code === 'INVALID_UPLOAD_METADATA',
+    );
+  }
+});
+
+test('server-side file signature validation rejects mismatched content', () => {
+  assert.equal(validStorageContentSignature('application/pdf', Buffer.from('%PDF-1.7')), true);
+  assert.equal(validStorageContentSignature('application/pdf', Buffer.from('not a PDF')), false);
+  assert.equal(validStorageContentSignature('image/png', Buffer.from('not a PNG')), false);
+});
+
+test('Backblaze adapter accepts only an HTTPS S3-compatible B2 endpoint', () => {
+  const adapter = new BackblazeB2StorageAdapter({
+    bucketName: 'studypath-resources',
+    endpoint: 'https://s3.eu-central-003.backblazeb2.com',
+    applicationKeyId: 'test-key-id',
+    applicationKey: 'test-application-key',
+    region: 'eu-central-003',
+  });
+  assert.equal(adapter.provider, 'b2');
+  assert.throws(
+    () => new BackblazeB2StorageAdapter({
+      bucketName: 'studypath-resources',
+      endpoint: 'https://example.com',
+      applicationKeyId: 'test-key-id',
+      applicationKey: 'test-application-key',
+      region: 'eu-central-003',
+    }),
+    /HTTPS S3 endpoint/,
+  );
 });
 
 test('invalid file size is rejected', () => {
@@ -79,6 +174,54 @@ test('multipart part validation accepts valid parts and rejects invalid parts', 
     () => validateMultipartPart({ partNumber: 1, sizeBytes: 0 }),
     /size/,
   );
+});
+
+test('multipart completion reconciles PostgreSQL bigint strings against exact provider parts', () => {
+  const providerParts = [
+    { partNumber: 1, sizeBytes: 10, etag: '"first"' },
+    { partNumber: 2, sizeBytes: 3, etag: '"last"' },
+  ];
+  const recordedParts = [
+    { part_number: 1, size_bytes: '10', etag: '"first"' },
+    { part_number: 2, size_bytes: '3', etag: '"last"' },
+  ];
+  assert.equal(multipartPartsMatchProvider(providerParts, recordedParts, '13', 10), true);
+  assert.equal(multipartPartsMatchProvider(providerParts, recordedParts.slice(0, 1), '13', 10), false);
+  assert.equal(
+    multipartPartsMatchProvider(providerParts, [{ ...recordedParts[0], size_bytes: '9' }, recordedParts[1]], '13', 10),
+    false,
+  );
+  assert.equal(multipartPartsMatchProvider(providerParts, recordedParts, '12', 10), false);
+});
+
+test('B2 download fails closed instead of returning a direct-origin URL without Cloudflare', async () => {
+  let signedUrlCalled = false;
+  const delivery = createFileDeliveryUrl(
+    {
+      id: 123,
+      storage_key: `${metadata.ownerId}/private.pdf`,
+      storage_provider: 'b2',
+      original_name: 'private.pdf',
+      mime_type: 'application/pdf',
+    },
+    metadata.ownerId,
+    {
+      provider: 'b2',
+      async signedUrl() {
+        signedUrlCalled = true;
+        return 'https://b2.example.test/direct';
+      },
+    },
+  );
+  if (config.cloudflare.fileDomain && config.cloudflare.fileSigningSecret) {
+    const url = await delivery;
+    assert.ok(url?.startsWith(config.cloudflare.fileDomain));
+  } else {
+    await assert.rejects(delivery, error => error instanceof Error
+      && 'status' in error
+      && error.status === 503);
+  }
+  assert.equal(signedUrlCalled, false);
 });
 
 test('multipart completion behavior returns the completed object metadata', async () => {
@@ -225,6 +368,42 @@ test('Supabase adapter rejects content size mismatches before upload', async () 
   );
   assert.equal(runtime.objects.has(metadata.objectKey), false);
   assert.equal(runtime.uploadCalls, 0);
+});
+
+test('Supabase adapter accepts exactly 20 MiB and rejects one byte above', async () => {
+  const runtime = createSupabaseFake();
+  const adapter = new SupabaseStorageAdapter({
+    client: runtime.client,
+    bucketName: 'studypath-files',
+    maxFileBytes: DEFAULT_MAX_FILE_BYTES,
+  });
+
+  await adapter.upload({
+    metadata: {
+      ...metadata,
+      objectKey: 'boundary/exact.pdf',
+      sizeBytes: DEFAULT_MAX_FILE_BYTES,
+    },
+    content: new Uint8Array(DEFAULT_MAX_FILE_BYTES),
+    contentType: metadata.mimeType,
+  });
+  assert.equal(runtime.objects.has('boundary/exact.pdf'), true);
+
+  await assert.rejects(
+    () => adapter.upload({
+      metadata: {
+        ...metadata,
+        objectKey: 'boundary/above.pdf',
+        sizeBytes: DEFAULT_MAX_FILE_BYTES + 1,
+      },
+      content: new Uint8Array(1),
+      contentType: metadata.mimeType,
+    }),
+    (error: unknown) =>
+      error instanceof StorageProviderError &&
+      error.code === 'INVALID_UPLOAD_METADATA',
+  );
+  assert.equal(runtime.objects.has('boundary/above.pdf'), false);
 });
 
 test('Supabase ensureBucket returns for existing bucket and creates only confirmed missing buckets', async () => {
@@ -460,34 +639,81 @@ test('existing storageService extracts owner ID from the first object-key segmen
   assert.equal(adapter.uploadInputs[0].metadata.objectKey, `${ownerId}/owner-check.pdf`);
 });
 
-test('saveUpload preserves the existing userId/randomUUID/extension key format', async () => {
+test('saveUpload uses a stable owner-scoped key for idempotent retries', async () => {
+  const userId = '11111111-1111-4111-8111-111111111111';
   const uploadedKeys: string[] = [];
+  let reservedKey = '';
+  let reservationCount = 0;
   const db = {
     async one(_sql: string, params: unknown[]) {
-      return {
-        id: 42,
-        storage_key: params[2],
-        original_name: params[1],
-        mime_type: params[3],
-        size_bytes: params[4],
-      };
+      if (_sql.includes('reserve_storage_upload')) {
+        reservedKey = String(params[3]);
+        reservationCount += 1;
+        return {
+          id: params[0],
+          storage_key: params[3],
+          original_name: params[4],
+          mime_type: params[5],
+          expected_size_bytes: params[6],
+          status: reservationCount > 1 ? 'finalized' : 'pending',
+          file_id: reservationCount > 1 ? 42 : null,
+          lifecycle_generation: 1,
+          lease_owner: 'test-worker',
+          lifecycle_token: '11111111-1111-4111-8111-111111111111',
+        };
+      }
+      if (_sql.includes('select * from public.files')) {
+        return {
+          id: 42,
+          storage_key: reservedKey,
+          owner_id: userId,
+          original_name: 'report.pdf',
+          mime_type: 'application/pdf',
+          size_bytes: 12,
+        };
+      }
+      if (_sql.includes('finalize_storage_upload')) {
+        return {
+          id: 42,
+          storage_key: reservedKey,
+          original_name: 'report.pdf',
+          mime_type: 'application/pdf',
+          size_bytes: 12,
+          upload_session_id: '11111111-1111-4111-8111-111111111111',
+        };
+      }
+      return null;
     },
     async query() {
       return { rowCount: 0 };
     },
   };
   const storage = {
+    provider: 'supabase',
     async upload(key: string) {
       uploadedKeys.push(key);
     },
+    async getObjectMetadata() {
+      return { sizeBytes: 12 };
+    },
     async remove() {},
   };
-  const userId = '11111111-1111-4111-8111-111111111111';
-
-  const row = await saveUpload({
+  const first = await saveUpload({
     db,
     storage,
     userId,
+    idempotencyKey: 'same-request',
+    file: {
+      originalname: 'report.pdf',
+      buffer: Buffer.from('%PDF-1.4 test'),
+      size: 12,
+    },
+  });
+  const replay = await saveUpload({
+    db,
+    storage,
+    userId,
+    idempotencyKey: 'same-request',
     file: {
       originalname: 'report.pdf',
       buffer: Buffer.from('%PDF-1.4 test'),
@@ -496,14 +722,15 @@ test('saveUpload preserves the existing userId/randomUUID/extension key format',
   });
 
   assert.equal(uploadedKeys.length, 1);
+  assert.equal(first.storage_key, replay.storage_key);
   assert.match(
     uploadedKeys[0],
-    new RegExp(`^${userId}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.pdf$`, 'i'),
+    new RegExp(`^${userId}/[0-9a-f]{64}\\.pdf$`, 'i'),
   );
-  assert.equal(row.storage_key, uploadedKeys[0]);
+  assert.equal(first.storage_key, uploadedKeys[0]);
 });
 
-test('storageService signedUrl returns null when the adapter fails', async () => {
+test('storageService signedUrl surfaces adapter failures', async () => {
   const runtime = createSupabaseFake();
   runtime.failSignedUrl = true;
   const adapter = new SupabaseStorageAdapter({
@@ -512,10 +739,10 @@ test('storageService signedUrl returns null when the adapter fails', async () =>
   });
   const service = createStorageService(adapter);
 
-  assert.equal(await service.signedUrl('missing/file.pdf', 60), null);
+  await assert.rejects(() => service.signedUrl('missing/file.pdf', 60), /Could not create signed download URL/);
 });
 
-test('storageService signedUrls returns an empty Map when the adapter fails', async () => {
+test('storageService signedUrls surfaces adapter failures', async () => {
   const runtime = createSupabaseFake();
   runtime.failSignedUrls = true;
   const adapter = new SupabaseStorageAdapter({
@@ -524,9 +751,7 @@ test('storageService signedUrls returns an empty Map when the adapter fails', as
   });
   const service = createStorageService(adapter);
 
-  const urls = await service.signedUrls(['one/file.pdf', 'two/file.pdf'], 60);
-  assert.ok(urls instanceof Map);
-  assert.equal(urls.size, 0);
+  await assert.rejects(() => service.signedUrls(['one/file.pdf', 'two/file.pdf'], 60), /Could not create signed download URLs/);
 });
 
 test('storageService remove([]) does not call the provider', async () => {
@@ -718,6 +943,12 @@ class FakeStorageProvider implements StorageProvider {
     return this.objects.get(objectKey) ?? null;
   }
 
+  async getObjectStream(objectKey: string): Promise<AsyncIterable<Uint8Array>> {
+    const object = this.objects.get(objectKey);
+    if (!object) throw new StorageProviderError('OBJECT_NOT_FOUND', 'Object not found');
+    return (async function* () { yield new Uint8Array(object.sizeBytes); })();
+  }
+
   async deleteObjects(input: { objectKeys: string[] }): Promise<DeleteObjectsResult> {
     const failed = input.objectKeys.filter(key => this.failDeleteKeys.includes(key));
     if (failed.length) {
@@ -766,6 +997,10 @@ class FakeStorageProvider implements StorageProvider {
     };
     this.objects.set(object.objectKey, object);
     return { object, completedAt: new Date() };
+  }
+
+  async listMultipartParts(): Promise<[]> {
+    return [];
   }
 
   async abortMultipartUpload(_input: AbortMultipartUploadInput): Promise<void> {

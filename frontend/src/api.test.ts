@@ -1,5 +1,38 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { api, logout, SESSION_CLEARED_EVENT, streamAi } from './api';
+import { api, logout, MAX_FILE_BYTES, SESSION_CLEARED_EVENT, streamAi, validateUploadFileSize } from './api';
+import { CATEGORY_LIMITS, validateMultipartFile } from './multipartUpload';
+
+describe('multipart category limits', () => {
+  it('uses existing 500 MiB video and 200 MiB textbook boundaries', () => {
+    expect(CATEGORY_LIMITS.video).toBe(500 * 1024 * 1024);
+    expect(CATEGORY_LIMITS.textbook).toBe(200 * 1024 * 1024);
+  });
+
+  it('rejects files above the category limit', () => {
+    expect(() => validateMultipartFile({
+      name: 'large-image.png',
+      size: CATEGORY_LIMITS.image + 1,
+      type: 'image/png',
+    }, 'image')).toThrow(/15 MiB image limit/);
+  });
+});
+
+describe('canonical upload size limit', () => {
+  it('accepts exactly 500 MiB', () => {
+    expect(MAX_FILE_BYTES).toBe(500 * 1024 * 1024);
+    expect(() => validateUploadFileSize({
+      name: 'exact.pdf',
+      size: MAX_FILE_BYTES,
+    })).not.toThrow();
+  });
+
+  it('rejects one byte above 500 MiB', () => {
+    expect(() => validateUploadFileSize({
+      name: 'too-large.pdf',
+      size: MAX_FILE_BYTES + 1,
+    })).toThrow(/500 MiB limit/);
+  });
+});
 
 afterEach(() => {
   vi.unstubAllGlobals();

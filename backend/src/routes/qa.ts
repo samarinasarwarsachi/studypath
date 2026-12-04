@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { one, rows, query, tx } from '../db.js';
 import { wrap, bad, notFound, HttpError } from '../middleware/errors.js';
 import { upload, saveUpload, discardFile } from '../services/files.js';
+import { createFileDeliveryUrl } from '../services/storage-delivery.js';
 import { notify } from '../services/notify.js';
 import { limit, byUser } from '../middleware/limits.js';
 import * as v from '../middleware/validate.js';
@@ -35,7 +36,21 @@ export default function qaRoutes({ storage }: Pick<AppDependencies, 'storage'>) 
     const body = v.str(req.body.body, { name: 'Description', min: 1, max: 5000 });
     if (!(await one('select 1 from playlists where id = $1', [playlistId]))) notFound('Playlist');
 
-    const fileRow = req.file ? await saveUpload({ db: { one, query }, storage, userId: req.user.id, file: req.file }) : null;
+    let fileRow = null;
+    if (req.body.file_id) {
+      const fileId = v.id(req.body.file_id, 'file id');
+      fileRow = await one(
+        `select * from files where id=$1 and owner_id=$2 and status='ready' and deleted_at is null`,
+        [fileId, req.user.id],
+      );
+      if (!fileRow) notFound('Ready file');
+      if (!['legacy', 'lecture_notes'].includes(fileRow.file_category)
+        || !['application/pdf', 'text/plain', 'text/markdown'].includes(fileRow.mime_type)) {
+        bad('Question attachment must be a PDF, text, or Markdown file', 409);
+      }
+    } else {
+      fileRow = req.file ? await saveUpload({ db: { one, query }, storage, userId: req.user.id, file: req.file, idempotencyKey: req.headers['idempotency-key'] }) : null;
+    }
     try {
       const q = await one(
         `insert into questions(playlist_id, author_id, attachment_file_id, title, body)
@@ -48,16 +63,22 @@ export default function qaRoutes({ storage }: Pick<AppDependencies, 'storage'>) 
     const id = v.id(req.params.id);
     const question = await one(
       `select q.id, q.playlist_id, q.title, q.body, q.created_at, q.updated_at, q.author_id, u.username,
-              f.storage_key, f.original_name
-         from questions q join users u on u.id = q.author_id left join files f on f.id = q.attachment_file_id
+              f.id as file_id, f.storage_key, f.storage_provider, f.original_name, f.mime_type
+         from questions q join users u on u.id = q.author_id
+         left join files f on f.id = q.attachment_file_id and f.deleted_at is null and f.status = 'ready'
         where q.id = $1 and not q.is_removed`, [id]);
     if (!question) notFound('Question');
     const answers = await rows(
       `select a.id, a.body, a.created_at, a.author_id, u.username
          from answers a join users u on u.id = a.author_id
         where a.question_id = $1 and not a.is_removed order by a.created_at`, [id]);
-    const { storage_key, original_name, ...q } = question;
-    if (storage_key) { q.attachment = await storage.signedUrl(storage_key); q.attachment_name = original_name; }
+    const { file_id, storage_key, storage_provider, original_name, mime_type, ...q } = question;
+    if (storage_key && file_id) {
+      q.attachment = await createFileDeliveryUrl({
+        id: file_id, storage_key, storage_provider, original_name, mime_type,
+      }, req.user.id, storage);
+      q.attachment_name = original_name;
+    }
     res.json({ question: q, answers });
   }));
 

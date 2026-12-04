@@ -7,7 +7,8 @@
     "build": "vite build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:auth": "playwright test"
+    "test:auth": "playwright test tests/auth",
+    "test:e2e:storage": "playwright test tests/storage"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.118.0",

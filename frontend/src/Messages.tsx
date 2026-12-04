@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
-import { api, useLoad } from './api';
+import { api, useLoad, validateMultipartFile, type MultipartCategory } from './api';
+import { MultipartUploadStatus, useMultipartUpload } from './MultipartUploadControl';
 import { Err, L, REQ_LABEL, TierBadge, extOfName, mimeFor, msgOf, useRequestStatus, viewFile } from './shared';
 import './messages.css';
 
@@ -126,6 +127,7 @@ function Thread({ me, uid, name, onBack, onChanged, flash }: {
   const [msgs, reload] = useLoad('/messages/' + uid);
   const [text, setText] = useState(''), [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false), [err, setErr] = useState(''), [pending, setPending] = useState<any[]>([]);
+  const multipart = useMultipartUpload();
   const [menu, setMenu] = useState(false), [kind, setKind] = useState<ShareKind | null>(null), [shareMenu, setShareMenu] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null), pickKind = useRef<ShareKind | null>(null); // ONE hidden file picker, reused for every share option
   const boxRef = useRef<HTMLDivElement>(null), taRef = useRef<HTMLTextAreaElement>(null), stick = useRef(true);
@@ -156,7 +158,30 @@ function Thread({ me, uid, name, onBack, onChanged, flash }: {
     setPending(p => [...p, tmp]); stick.current = true; setText(''); setFile(null); setKind(null);
     requestAnimationFrame(grow);
     try {
-      if (f) { const form = new FormData(); form.append('file', f); if (body) form.append('body', body); if (k) form.append('share_kind', k); await api('/messages/' + uid, { method: 'POST', form }); }
+      if (f) {
+        if (f.size > 20 * 1024 * 1024) {
+          const category: MultipartCategory = k === 'paper' ? 'paper'
+            : k === 'note' ? 'lecture_notes'
+            : k === 'book' ? 'textbook'
+            : /\.zip$/i.test(f.name) ? 'source_archive'
+            : /\.(pptx?)$/i.test(f.name) ? 'presentation'
+            : /^image\//.test(f.type) ? 'image'
+            : /^video\//.test(f.type) ? 'video'
+            : 'lecture_notes';
+          validateMultipartFile(f, category);
+          const uploaded = await multipart.upload(f, category);
+          await api('/messages/' + uid, {
+            method: 'POST',
+            body: { body, ...(k ? { share_kind: k } : {}), file_id: uploaded.fileId },
+          });
+        } else {
+          const form = new FormData();
+          form.append('file', f);
+          if (body) form.append('body', body);
+          if (k) form.append('share_kind', k);
+          await api('/messages/' + uid, { method: 'POST', form });
+        }
+      }
       else await api('/messages/' + uid, { method: 'POST', body: k ? { body, share_kind: k } : { body } });
       await reload();
       setPending(p => p.filter(x => x.id !== tmp.id));
@@ -241,6 +266,7 @@ function Thread({ me, uid, name, onBack, onChanged, flash }: {
 
       <footer className="composer">
         <Err e={err} />
+        <MultipartUploadStatus progress={multipart.progress} paused={multipart.paused} onPause={multipart.pause} onResume={multipart.resume} onCancel={() => { void multipart.cancel().catch(e => setErr(msgOf(e))); }} />
         {(file || kind) && (
           <div className={'composer__file' + (kind ? ' share--' + kind : '')}>
             <span>{kind ? SHARE_LABEL[kind].split(' · ')[0] + ' ' : '📎 '}{file ? file.name : 'Text note (the receiver can save it to Notes)'}</span>

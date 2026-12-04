@@ -3,6 +3,7 @@ import multer from 'multer';
 import { one, rows, query, tx } from '../db.js';
 import { wrap, bad, notFound } from '../middleware/errors.js';
 import { upload, saveUpload, discardFile, inspectUpload } from '../services/files.js';
+import { createFileDeliveryUrl } from '../services/storage-delivery.js';
 import { colorToHex } from './me.js';
 import { encrypt, decrypt } from '../services/crypto.js';
 import { sanitizeNoteHtml } from '../services/sanitize.js';
@@ -109,12 +110,19 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
   r.get('/notes/:id', wrap(async (req, res) => {
     const note = await one(
       `select n.id, c.course_code as collection, n.title, n.lecture_no, n.paper, ${COLOR_NAME} as color,
-              coalesce(n.content, '') as content, n.updated_at, f.storage_key, f.original_name
-         from notes n join note_collections c on c.id = n.collection_id left join files f on f.id = n.file_id
+              coalesce(n.content, '') as content, n.updated_at, f.id as file_id,
+              f.storage_key, f.storage_provider, f.original_name, f.mime_type
+         from notes n join note_collections c on c.id = n.collection_id
+         left join files f on f.id = n.file_id and f.deleted_at is null and f.status = 'ready'
         where n.id = $1 and c.user_id = $2`, [v.id(req.params.id), req.user.id]);
     if (!note) notFound('Note');
-    const { storage_key, original_name, ...out } = note;
-    if (storage_key) { out.file_url = await storage.signedUrl(storage_key); out.file_name = original_name; }
+    const { file_id, storage_key, storage_provider, original_name, mime_type, ...out } = note;
+    if (storage_key && file_id) {
+      out.file_url = await createFileDeliveryUrl({
+        id: file_id, storage_key, storage_provider, original_name, mime_type,
+      }, req.user.id, storage);
+      out.file_name = original_name;
+    }
     if (out.content) {
       out.content = decrypt(out.content, req.user.id);
     }
@@ -174,7 +182,23 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
   r.post('/notes/upload', upload.single('file'), wrap(async (req, res) => {
     const collection = collectionName(req.body.collection || 'General');
     const db = { one, query };
-    const fileRow = await saveUpload({ db, storage, userId: req.user.id, file: req.file });
+    let fileRow;
+    if (req.body.file_id) {
+      const fileId = v.id(req.body.file_id, 'file id');
+      fileRow = await one(
+        `select *         from files where id=$1 and owner_id=$2 and status='ready' and deleted_at is null`,
+        [fileId, req.user.id],
+      );
+      if (!fileRow) notFound('Ready file');
+      if (!['legacy', 'lecture_notes'].includes(fileRow.file_category)) {
+        bad('File category does not match a study document', 409);
+      }
+      if (!['application/pdf', 'text/plain', 'text/markdown'].includes(fileRow.mime_type)) {
+        bad('Study documents must be a PDF, text, or Markdown file', 409);
+      }
+    } else {
+      fileRow = await saveUpload({ db, storage, userId: req.user.id, file: req.file, idempotencyKey: req.headers['idempotency-key'] });
+    }
     try {
       const note = await createNote({ userId: req.user.id, collection, paper: 'plain', color: '#FFFFFF', content: null, title: fileRow.original_name.slice(0, 150), fileId: fileRow.id });
       res.status(201).json({ id: note.id });
@@ -192,16 +216,31 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
    * No base64 is ever stored; note content HTML uses <img data-file-id="N">.
    */
   r.post('/notes/images', imageUpload.single('image'), wrap(async (req, res) => {
-    if (!req.file) bad('No image file provided');
-    // inspectUpload validates magic bytes and returns the actual mime/ext
-    const info = inspectUpload(req.file);
-    if (!IMAGE_MIMES.has(info.mime)) {
-      bad('Only PNG, JPEG, GIF and WebP images are allowed');
-    }
     const db = { one, query };
-    const fileRow = await saveUpload({ db, storage, userId: req.user.id, file: req.file });
-    const url = await storage.signedUrl(fileRow.storage_key);
-    res.status(201).json({ id: fileRow.id, url });
+    let fileRow;
+    if (req.body?.file_id) {
+      const fileId = v.id(req.body.file_id, 'file id');
+      fileRow = await one(
+        `select id, owner_id, mime_type, file_category, storage_key, storage_provider, original_name, status, deleted_at
+           from files where id=$1 and owner_id=$2 and status='ready' and deleted_at is null`,
+        [fileId, req.user.id],
+      );
+      if (!fileRow || !IMAGE_MIMES.has(fileRow.mime_type)
+        || !['image','legacy'].includes(fileRow.file_category)) notFound('Ready image');
+    } else {
+      if (!req.file) bad('No image file provided');
+      const info = inspectUpload(req.file);
+      if (!IMAGE_MIMES.has(info.mime)) {
+        bad('Only PNG, JPEG, GIF and WebP images are allowed');
+      }
+      fileRow = await saveUpload({ db, storage, userId: req.user.id, file: req.file, idempotencyKey: req.headers['idempotency-key'] });
+    }
+    const url = fileRow.status === 'ready' ? await createFileDeliveryUrl(fileRow, req.user.id, storage) : null;
+    res.status(201).json({
+      id: fileRow.id,
+      url,
+      state: fileRow.status === 'ready' ? 'available' : 'unavailable',
+    });
   }));
 
   /**
@@ -212,12 +251,15 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
   r.get('/notes/images/:id/url', wrap(async (req, res) => {
     const fileId = v.id(req.params.id);
     const row = await one(
-      `select f.storage_key from files f where f.id = $1 and f.owner_id = $2`,
+      `select f.id, f.storage_key, f.storage_provider, f.original_name, f.mime_type, f.status
+         from files f
+        where f.id = $1 and f.owner_id = $2 and f.deleted_at is null`,
       [fileId, req.user.id]);
     if (!row) notFound('Image');
-    const url = await storage.signedUrl(row.storage_key);
-    if (!url) notFound('Image');
-    res.json({ url });
+    if (row.status !== 'ready') return res.json({ state: 'unavailable' });
+    const url = await createFileDeliveryUrl(row, req.user.id, storage);
+    if (!url) return res.json({ state: 'unavailable' });
+    res.json({ state: 'available', url });
   }));
 
   async function createNote({ userId, collection, paper, color, content, title, fileId }) {

@@ -2,7 +2,8 @@ import { THEMES, applyTheme, getSavedThemeId } from './themes';
 import type { ThemeDefinition } from './themes';
 import React, { useState, useEffect, useRef } from 'react';
 import { Link, useParams, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
-import { api, logout, useLoad } from './api';
+import { api, logout, useLoad, validateMultipartFile, type MultipartCategory } from './api';
+import { MultipartUploadStatus, useMultipartUpload } from './MultipartUploadControl';
 import { GOALS } from './content';
 import Landing from './Landing';
 
@@ -172,6 +173,7 @@ export function Profile({ me, setMe }: { me: any; setMe: (profile: any) => void 
   }>({});
   const [er, setEr] = useState('');
   const [busy, setBusy] = useState(false);
+  const multipart = useMultipartUpload();
   const [nt] = useLoad('/notifications');
 
   if (!me) return null;
@@ -216,12 +218,16 @@ export function Profile({ me, setMe }: { me: any; setMe: (profile: any) => void 
 
     setEr('');
     setBusy(true);
-
-    const form = new FormData();
-    form.append('file', file);
-
     try {
-      setMe(await api('/me/avatar', { method: 'POST', form }));
+      if (file.size > 20 * 1024 * 1024) {
+        validateMultipartFile(file, 'image');
+        const uploaded = await multipart.upload(file, 'image');
+        setMe(await api('/me/avatar', { method: 'POST', body: { file_id: uploaded.fileId } }));
+      } else {
+        const form = new FormData();
+        form.append('file', file);
+        setMe(await api('/me/avatar', { method: 'POST', form }));
+      }
     } catch (x: any) {
       setEr(x.message);
     } finally {
@@ -264,6 +270,7 @@ export function Profile({ me, setMe }: { me: any; setMe: (profile: any) => void 
               }}
             />
           </label>
+          <MultipartUploadStatus progress={multipart.progress} paused={multipart.paused} onPause={multipart.pause} onResume={multipart.resume} onCancel={() => { void multipart.cancel().catch(e => setEr(e instanceof Error ? e.message : 'Could not cancel avatar upload')); }} />
         </div>
 
         <div className="profile-hero-info">
@@ -418,13 +425,23 @@ export function Notifications() {
 /* ---------- Notes ---------- */
 function Upload({ onClose, done }: { onClose: () => void; done: () => void }) {
   const [col, setCol] = useState(''), [er, setEr] = useState('');
+  const multipart = useMultipartUpload();
   const up = async (file?: File) => {
     if (!file) return;
-    const form = new FormData();
-    form.append('file', file);
-    form.append('collection', col || 'General');
     try {
-      await api('/notes/upload', { method: 'POST', form });
+      if (file.size > 20 * 1024 * 1024) {
+        validateMultipartFile(file, 'lecture_notes');
+        const uploaded = await multipart.upload(file, 'lecture_notes');
+        await api('/notes/upload', {
+          method: 'POST',
+          body: { file_id: uploaded.fileId, collection: col || 'General' },
+        });
+      } else {
+        const form = new FormData();
+        form.append('file', file);
+        form.append('collection', col || 'General');
+        await api('/notes/upload', { method: 'POST', form });
+      }
       done();
       onClose();
     } catch (x: any) {
@@ -453,9 +470,10 @@ function Upload({ onClose, done }: { onClose: () => void; done: () => void }) {
         <span style={{ opacity: 0.75, fontSize: 13 }}>Supported: PDF, TXT, DOCX</span>
         <label className="pill sm" style={{ cursor: 'pointer', marginTop: 8 }}>
           📁 Browse Files from Device
-          <input type="file" hidden onChange={e => up(e.target.files?.[0])} />
+          <input type="file" hidden onChange={e => { up(e.target.files?.[0]); e.currentTarget.value = ''; }} />
         </label>
       </div>
+      <MultipartUploadStatus progress={multipart.progress} paused={multipart.paused} onPause={multipart.pause} onResume={multipart.resume} onCancel={() => { void multipart.cancel().catch(e => setEr(e instanceof Error ? e.message : 'Could not cancel upload')); }} />
       <Err e={er} />
     </Modal>
   );
@@ -1078,12 +1096,29 @@ export function Course() {
   const { id } = useParams(), [d] = useLoad('/courses/' + id), [pl, setPl] = useState<any>(null), [q, setQ] = useState('');
   const [qs, rl] = useLoad(pl ? `/playlists/${pl}/questions?q=${encodeURIComponent(q)}` : '/my-courses', [pl, q]);
   const [t, setT] = useState(''), [b, setB] = useState(''), [er, setEr] = useState(''), [all, setAll] = useState(false);
+  const [questionFile, setQuestionFile] = useState<File | null>(null), [asking, setAsking] = useState(false);
+  const multipart = useMultipartUpload();
   useEffect(() => { if (d?.playlists?.[0] && !pl) setPl(d.playlists[0].id); }, [d]);
   const ask = async () => {
+    if (asking) return;
+    setAsking(true);
     try {
-      await api(`/playlists/${pl}/questions`, { method: 'POST', body: { title: t, body: b } });
-      setT(''); setB(''); setEr(''); rl();
+      if (questionFile && questionFile.size > 20 * 1024 * 1024) {
+        validateMultipartFile(questionFile, 'lecture_notes');
+        const uploaded = await multipart.upload(questionFile, 'lecture_notes');
+        await api(`/playlists/${pl}/questions`, { method: 'POST', body: { title: t, body: b, file_id: uploaded.fileId } });
+      } else if (questionFile) {
+        const form = new FormData();
+        form.append('title', t);
+        form.append('body', b);
+        form.append('file', questionFile);
+        await api(`/playlists/${pl}/questions`, { method: 'POST', form });
+      } else {
+        await api(`/playlists/${pl}/questions`, { method: 'POST', body: { title: t, body: b } });
+      }
+      setT(''); setB(''); setQuestionFile(null); setEr(''); rl();
     } catch (x: any) { setEr(x.message); }
+    finally { setAsking(false); }
   };
   return (
     <div>
@@ -1112,7 +1147,10 @@ export function Course() {
       <h3>Ask a question</h3>
       <input placeholder="Title" value={t} onChange={e => setT(e.target.value)} />
       <textarea rows={3} placeholder="Describe your doubt" value={b} onChange={e => setB(e.target.value)} />
-      <Err e={er} /><button className="pill" style={{ width: '100%' }} onClick={ask}>Ask</button>
+      <label className="pill alt sm">Attach a document<input type="file" accept=".pdf,.txt,.md,application/pdf,text/plain,text/markdown" onChange={e => { setQuestionFile(e.target.files?.[0] ?? null); e.currentTarget.value = ''; }} /></label>
+      {questionFile && <small>{questionFile.name}</small>}
+      <MultipartUploadStatus progress={multipart.progress} paused={multipart.paused} onPause={multipart.pause} onResume={multipart.resume} onCancel={() => { void multipart.cancel().catch(e => setEr(e instanceof Error ? e.message : 'Could not cancel upload')); }} />
+      <Err e={er} /><button className="pill" style={{ width: '100%' }} disabled={asking} onClick={ask}>{asking ? 'Sending…' : 'Ask'}</button>
     </div>
   );
 }
@@ -1156,16 +1194,34 @@ export function Messages() {
   const [tab, setTab] = useState('in'), [dir, setDir] = useState('to'), [inbox] = useLoad('/inbox', [tab]);
   const [to, rt] = useLoad('/requests?dir=to', [tab, dir]), [from, rf] = useLoad('/requests?dir=from', [tab, dir]);
   const [q, setQ] = useState(''), [us, setUs] = useState<any[]>([]);
+  const [busyId, setBusyId] = useState<string | number | null>(null);
+  const multipart = useMultipartUpload();
   const act = (id: string | number, action: string) =>
     api('/requests/' + id, { method: 'PATCH', body: { action } }).then(() => { rt(); rf(); });
-  const send = (id: string | number, ev: React.ChangeEvent<HTMLInputElement>) => {
+  const send = async (id: string | number, kind: 'book' | 'paper', ev: React.ChangeEvent<HTMLInputElement>) => {
     const file = ev.target.files?.[0];
+    ev.target.value = '';
     if (!file) return;
-    const form = new FormData();
-    form.append('file', file);
-    api(`/requests/${id}/send`, { method: 'POST', form })
-      .then(() => { rt(); alert('File sent'); })
-      .catch((e: any) => alert(e.message));
+    setBusyId(id);
+    try {
+      if (file.size > 20 * 1024 * 1024) {
+        const category: MultipartCategory = kind === 'book' ? 'textbook' : 'paper';
+        validateMultipartFile(file, category);
+        const uploaded = await multipart.upload(file, category);
+        await api(`/requests/${id}/send`, { method: 'POST', body: { file_id: uploaded.fileId } });
+      } else {
+        const form = new FormData();
+        form.append('file', file);
+        await api(`/requests/${id}/send`, { method: 'POST', form });
+      }
+      rt();
+      rf();
+      alert('File sent');
+    } catch (e: any) {
+      alert(e.message);
+    } finally {
+      setBusyId(null);
+    }
   };
   const rate = (id: string | number, right: boolean) => {
     if (!window.confirm(right
@@ -1181,6 +1237,13 @@ export function Messages() {
   return (
     <div>
       <h1>Messages</h1>
+      <MultipartUploadStatus
+        progress={multipart.progress}
+        paused={multipart.paused}
+        onPause={multipart.pause}
+        onResume={multipart.resume}
+        onCancel={() => { void multipart.cancel().catch((e: unknown) => alert(e instanceof Error ? e.message : 'Could not cancel upload')); }}
+      />
       <Search
         v={q}
         set={v => { setQ(v); if (v.length > 1) api('/users/search?q=' + encodeURIComponent(v)).then(setUs); }}
@@ -1226,11 +1289,11 @@ export function Messages() {
                 {dir === 'to' && x.status === 'accepted' && (
                   <>
                     {x.has_stored_file && (
-                      <button className="pill sm" onClick={() => sendSaved(x.id)}>Send my saved file</button>
+                      <button className="pill sm" disabled={busyId === x.id || multipart.busy} onClick={() => sendSaved(x.id)}>Send my saved file</button>
                     )}
                     <label className={'pill sm' + (x.has_stored_file ? ' alt' : '')}>
                       {x.has_stored_file ? 'Send a different file' : 'Send file'}
-                      <input type="file" hidden onChange={ev => send(x.id, ev)} />
+                      <input type="file" hidden disabled={busyId === x.id || multipart.busy} onChange={ev => { void send(x.id, x.kind, ev); }} />
                     </label>
                   </>
                 )}
@@ -1262,15 +1325,35 @@ export function Messages() {
 
 export function Chat({ me }: { me: any }) {
   const { uid } = useParams(), { state } = useLocation(), [ms, rl] = useLoad('/messages/' + uid), [t, setT] = useState(''), [er, setEr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const multipart = useMultipartUpload();
   useEffect(() => {
     const i = setInterval(rl, 4000);
     return () => clearInterval(i);
   }, [uid]);
-  const send = async (form?: FormData) => {
+  const send = async (file?: File) => {
+    if (busy) return;
+    setBusy(true);
     try {
-      await api('/messages/' + uid, { method: 'POST', ...(form ? { form } : { body: { body: t } }) });
+      if (file && file.size > 20 * 1024 * 1024) {
+        const category: MultipartCategory = /\.zip$/i.test(file.name) ? 'source_archive'
+          : /\.(pptx?)$/i.test(file.name) ? 'presentation'
+            : /^video\//i.test(file.type) ? 'video'
+              : 'lecture_notes';
+        validateMultipartFile(file, category);
+        const uploaded = await multipart.upload(file, category);
+        await api('/messages/' + uid, { method: 'POST', body: { body: t, file_id: uploaded.fileId } });
+      } else if (file) {
+        const form = new FormData();
+        form.append('file', file);
+        if (t) form.append('body', t);
+        await api('/messages/' + uid, { method: 'POST', form });
+      } else {
+        await api('/messages/' + uid, { method: 'POST', body: { body: t } });
+      }
       setT(''); setEr(''); rl();
     } catch (x: any) { setEr(x.message); }
+    finally { setBusy(false); }
   };
   return (
     <div>
@@ -1286,22 +1369,28 @@ export function Chat({ me }: { me: any }) {
           <br /><small>{new Date(m.created_at).toLocaleString()}</small>
         </div>
       ))}
+      <MultipartUploadStatus
+        progress={multipart.progress}
+        paused={multipart.paused}
+        onPause={multipart.pause}
+        onResume={multipart.resume}
+        onCancel={() => { void multipart.cancel().catch((x: unknown) => setEr(x instanceof Error ? x.message : 'Could not cancel upload')); }}
+      />
       <Err e={er} />
       <input value={t} placeholder="Message" onChange={e => setT(e.target.value)} onKeyDown={e => e.key === 'Enter' && send()} />
       <div className="row">
-        <button className="pill sm" onClick={() => send()}>Send</button>
+        <button className="pill sm" disabled={busy || (!t.trim() && !multipart.busy)} onClick={() => send()}>Send</button>
         <label className="pill alt sm">
           📎 Attach
           <input
             type="file"
             hidden
+            disabled={busy}
             onChange={ev => {
               const file = ev.target.files?.[0];
               if (!file) return;
-              const fd = new FormData();
-              fd.append('file', file);
-              send(fd);
               ev.target.value = '';
+              void send(file);
             }}
           />
         </label>

@@ -1,24 +1,28 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { prepareStorageAccountCleanup } from '../services/storage-account-cleanup.js';
 import { Router } from 'express';
 import { one, query, tx } from '../db.js';
-import { wrap, bad } from '../middleware/errors.js';
+import { wrap, bad, notFound } from '../middleware/errors.js';
 import { limit, byUser } from '../middleware/limits.js';
 import * as v from '../middleware/validate.js';
 import { config } from '../config.js';
 import { clearAuthCache } from '../middleware/auth.js';
 import type { AppDependencies } from '../types/app.js';
 import { upload, saveUpload, discardFile, extOf } from '../services/files.js';
+import { createFileDeliveryUrl } from '../services/storage-delivery.js';
 
 const PROFILE = `
   select u.id, u.username, u.full_name, u.email, u.role,
          p.bio, p.status_text as status, p.resource_sharing_enabled as sharing,
          p.membership_points as points, t.name as tier, p.theme,
-         p.streak_current as streak, p.streak_best, p.timezone, p.avatar_file_id,
-         f.storage_key as avatar_storage_key
+         p.streak_current as streak, p.streak_best, p.timezone,
+         f.id as avatar_file_id, f.storage_key as avatar_storage_key,
+         f.storage_provider as avatar_storage_provider, f.original_name as avatar_original_name,
+         f.mime_type as avatar_mime_type
     from users u
     join user_profiles p on p.user_id = u.id
     join membership_tiers t on t.id = p.tier_id
-    left join files f on f.id = p.avatar_file_id and f.deleted_at is null
+    left join files f on f.id = p.avatar_file_id and f.deleted_at is null and f.status = 'ready'
    where u.id = $1`;
 
 // Records today's activity (user's own time zone) and maintains the streak in one atomic statement.
@@ -45,17 +49,30 @@ export const colorToHex = c => (COLORS[c] ?? (/^#[0-9a-fA-F]{6}$/.test(c || '') 
 export default function meRoutes({ auth, storage }: Pick<AppDependencies, 'auth' | 'storage'>) {
   const r = Router();
 
-  const profile = async userId => {
+  const profile = async (userId, storage) => {
     const row = await one(PROFILE, [userId]);
     if (!row) return null;
-    const avatar_url = row.avatar_storage_key ? await storage.signedUrl(row.avatar_storage_key) : null;
-    const { avatar_storage_key, ...data } = row;
+    const avatar_url = row.avatar_storage_key ? await createFileDeliveryUrl({
+      id: row.avatar_file_id,
+      storage_key: row.avatar_storage_key,
+      storage_provider: row.avatar_storage_provider,
+      original_name: row.avatar_original_name,
+      mime_type: row.avatar_mime_type,
+    }, userId, storage) : null;
+    const {
+      avatar_file_id,
+      avatar_storage_key,
+      avatar_storage_provider,
+      avatar_original_name,
+      avatar_mime_type,
+      ...data
+    } = row;
     return { ...data, avatar_url };
   };
 
   r.get('/me', wrap(async (req, res) => {
     await tx(t => t.query(TOUCH_STREAK, [req.user.id]));
-    res.json(await profile(req.user.id));
+    res.json(await profile(req.user.id, storage));
   }));
 
   r.patch('/me', wrap(async (req, res) => {
@@ -91,22 +108,36 @@ export default function meRoutes({ auth, storage }: Pick<AppDependencies, 'auth'
       if (sets.length) await t.query(`update user_profiles set ${sets.join(', ')} where user_id = $1`, params);
     });
     if (userSets.length) clearAuthCache();
-    res.json(await profile(req.user.id));
+    res.json(await profile(req.user.id, storage));
   }));
 
   r.post('/me/avatar', limit({ max: 10, key: byUser }), upload.single('file'), wrap(async (req, res) => {
-    if (!req.file || !['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(extOf(req.file.originalname))) {
+    if (!req.body.file_id && (!req.file || !['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(extOf(req.file.originalname)))) {
       bad('Choose a PNG, JPEG, GIF, or WebP profile picture');
     }
     const db = { one, query };
-    const file = await saveUpload({ db, storage, userId: req.user.id, file: req.file });
+    let file;
+    if (req.body.file_id) {
+      const fileId = v.id(req.body.file_id, 'file id');
+      file = await one(
+        `select * from files where id=$1 and owner_id=$2 and status='ready' and deleted_at is null`,
+        [fileId, req.user.id],
+      );
+      if (!file) notFound('Ready image');
+      if (!['legacy', 'image'].includes(file.file_category)
+        || !['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(file.mime_type)) {
+        bad('Avatar file must be a PNG, JPEG, GIF, or WebP image', 409);
+      }
+    } else {
+      file = await saveUpload({ db, storage, userId: req.user.id, file: req.file, idempotencyKey: req.headers['idempotency-key'] });
+    }
     try {
       await one('update user_profiles set avatar_file_id = $2 where user_id = $1', [req.user.id, file.id]);
     } catch (err) {
       await discardFile({ db, storage, fileRow: file });
       throw err;
     }
-    res.json(await profile(req.user.id));
+    res.json(await profile(req.user.id, storage));
   }));
 
   // FR-50
@@ -143,6 +174,36 @@ export default function meRoutes({ auth, storage }: Pick<AppDependencies, 'auth'
       console.error(`[security] logout_failed user_hash=${createHash('sha256').update(req.user.id).digest('hex').slice(0, 12)} reason=${err?.name || 'Error'}`);
       throw err;
     }
+  }));
+
+  r.delete('/me/account', limit({ max: 3, windowMs: 60 * 60 * 1000, key: byUser }), wrap(async (req, res) => {
+    const password = v.str(req.body?.password, { name: 'Current password', min: 1, max: 72 });
+    await auth.verifyPassword({
+      userId: req.user.id,
+      email: req.user.email,
+      password,
+    });
+    const leaseOwner = `account-deletion-request:${randomUUID()}`;
+    await tx(async t => {
+      await t.query(
+        'select public.start_storage_account_deletion($1,$2,$3)',
+        [req.user.id, leaseOwner, 300],
+      );
+      const account = await t.one(
+        `select lease_owner, lease_generation, lease_token
+           from public.storage_account_deletion
+          where user_id=$1 and state='starting'`,
+        [req.user.id],
+      );
+      if (!account) throw new Error('Storage account deletion lease was not created');
+      await prepareStorageAccountCleanup(t, req.user.id, {
+        owner: account.lease_owner,
+        generation: account.lease_generation,
+        token: account.lease_token,
+      });
+    });
+    clearAuthCache();
+    res.status(202).json({ ok: true, state: 'cleanup' });
   }));
 
   return r;

@@ -1,15 +1,16 @@
 // Integration tests for the sharing section: books, research papers, ranking and tiers.
 // Same setup as integration.test.ts (real PostgreSQL + in-memory Supabase fakes). Needs database/schema.sql AND
 // database/migrations/001_research_upgrade.sql applied. Run with:
-//   TEST_DATABASE_URL=postgresql://user:pass@127.0.0.1:5432/sp_test npm test
+//   $env:TEST_DATABASE_URL='postgresql://postgres@127.0.0.1:15440/studypath_test'; $env:STUDYPATH_TEST_DB_CONFIRM='studypath_test'; npm test
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import pg from 'pg';
 import type { AddressInfo } from 'node:net';
 import type { makeFakes } from './helpers/fakes.js';
+import { assertDisposableTestDatabaseUrl, assertDisposableTestPool } from './helpers/test-database-safety.js';
 
-const URL = process.env.TEST_DATABASE_URL;
+const URL = assertDisposableTestDatabaseUrl(process.env.TEST_DATABASE_URL);
 const skip = URL ? false : 'set TEST_DATABASE_URL to run integration tests';
 
 if (!skip) { process.env.NODE_ENV = 'test'; process.env.DATABASE_URL = URL; process.env.DATABASE_SSL = 'false'; }
@@ -51,13 +52,11 @@ async function signUp(name: string, { admin = false }: { admin?: boolean } = {})
 before(async () => {
   if (skip) return;
   pool = new pg.Pool({ connectionString: URL, max: 4 });
+  await assertDisposableTestPool(pool, URL);
   const { __setPoolForTests } = await import('../src/db.js');
   __setPoolForTests(pool);
-  // audit_logs / user_sanctions use ON DELETE RESTRICT on purpose (history must outlive admins): clear them first
-  await pool.query('delete from audit_logs'); await pool.query('delete from user_sanctions');
-  await pool.query(`delete from courses where slug like 'compiler-design%'`);
-  await pool.query('delete from auth.users');                       // cascades through the whole app schema
-  await pool.query('delete from resources'); await pool.query('delete from files'); // shared tables are not owned by one user
+  const { resetIntegrationDatabase } = await import('./helpers/reset-integration-database.js');
+  await resetIntegrationDatabase(pool);
   const { createApp } = await import('../src/app.js');
   const { makeFakes } = await import('./helpers/fakes.js');
   fakes = makeFakes(pool);
@@ -81,7 +80,16 @@ test('ranking: stored file, search order, request -> send -> rate, score card, l
   // a stored copy of the file: attach, reject a disguised file, refuse items I do not hold, then it shows as has_file
   r = await call('POST', `/items/${rid}/file`, { token: a.token, form: fileForm('p.pdf', PDF) });
   assert.equal(r.status, 200, JSON.stringify(r.data));
-  assert.equal((await call('GET', '/items?kind=paper', { token: a.token })).data[0].has_file, true);
+  const fileId = r.data.fileId;
+  let ownedItem = (await call('GET', '/items?kind=paper', { token: a.token })).data[0];
+  assert.equal(ownedItem.has_file, true);
+  assert.equal(ownedItem.file_id, fileId);
+  assert.equal(ownedItem.file_status, (await pool.query('select status from files where id=$1', [fileId])).rows[0].status);
+  await pool.query(`update files set status='quarantined' where id=$1`, [fileId]);
+  ownedItem = (await call('GET', '/items?kind=paper', { token: a.token })).data[0];
+  assert.equal(ownedItem.has_file, true);
+  assert.equal(ownedItem.file_status, 'quarantined');
+  await pool.query(`update files set status='ready' where id=$1`, [fileId]);
   assert.equal((await call('POST', `/items/${rid}/file`, { token: a.token, form: fileForm('evil.pdf', Buffer.from('MZ\x90')) })).status, 400);
   assert.equal((await call('POST', `/items/${rid}/file`, { token: b.token, form: fileForm('p.pdf', PDF) })).status, 404);
   assert.equal((await call('POST', `/items/${rid}/file`, { token: a.token })).status, 400);
