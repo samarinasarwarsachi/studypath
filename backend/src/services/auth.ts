@@ -233,6 +233,18 @@ export const authService = {
     }
   },
 
+  async verifyPassword({ userId, email, password }) {
+    let result;
+    try {
+      result = await anonClient().auth.signInWithPassword({ email, password });
+    } catch {
+      throw providerUnavailable();
+    }
+    if (result.error || !result.data?.user || result.data.user.id !== userId) {
+      throw new HttpError(401, 'Current password is incorrect');
+    }
+  },
+
   /** Asks Supabase to e-mail a confirmation code to the NEW address (PUT /auth/v1/user with the user's own token). */
   async requestEmailChange({ token, email }) {
     const res = await fetch(`${config.supabase.url}/auth/v1/user`, {
@@ -260,6 +272,12 @@ export const authService = {
   },
 
   async deleteUser(userId) {
-    try { await adminClient().auth.admin.deleteUser(userId); } catch { /* best effort cleanup */ }
+    try {
+      const { error } = await adminClient().auth.admin.deleteUser(userId);
+      if (error) throw error;
+    } catch (error) {
+      logProviderFailure('delete-user', error);
+      throw providerUnavailable();
+    }
   },
 };

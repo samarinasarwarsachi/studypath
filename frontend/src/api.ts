@@ -4,6 +4,26 @@ import { getSupabaseClient, isSupabaseConfigured } from './authClient';
 import { LEGACY_RECOVERY_KEY, RECOVERY_SESSION_KEY } from './authRecovery';
 import { SIGNUP_OTP_SESSION_KEY } from './authOtp';
 
+export {
+  CATEGORY_LIMITS,
+  ResumableMultipartUploader,
+  validateMultipartFile,
+  type MultipartCategory,
+  type MultipartProgress,
+  type MultipartUploadResult,
+} from './multipartUpload';
+
+export const MAX_FILE_BYTES = 500 * 1024 * 1024;
+
+export const validateUploadFileSize = (file: Pick<File, 'name' | 'size'>): void => {
+  if (!Number.isSafeInteger(file.size) || file.size <= 0) {
+    throw new Error(`"${file.name}" is not a valid file`);
+  }
+  if (file.size > MAX_FILE_BYTES) {
+    throw new Error(`"${file.name}" exceeds the 500 MiB limit`);
+  }
+};
+
 /* ---- Last-known data per page request (stale-while-revalidate) ----
    useLoad() starts from the cached copy, so switching pages shows the previous data instantly and refreshes it quietly in
    the background (no empty-state flash). Entries are keyed by the signed-in user id, and the cache is wiped on logout / session end. */
@@ -154,6 +174,13 @@ const requestApi = async <T>(
   } = {},
   retried = false,
 ): Promise<T> => {
+  if (form instanceof FormData) {
+    for (const [, value] of form.entries()) {
+      if (typeof value !== 'string') {
+        validateUploadFileSize(value);
+      }
+    }
+  }
   const h: Record<string, string> = {
     Authorization: 'Bearer ' + (localStorage.token || ''),
   };

@@ -3,10 +3,12 @@ import { createApp } from './app.js';
 import { ping, checkProfileAuthSchema, closePool } from './db.js';
 import { authService } from './services/auth.js';
 import { storageService } from './services/storage.js';
+import { initChatKeys } from './services/key-provider.js';
 import { startJobs, stopJobs } from './jobs/index.js';
 
 async function main() {
   assertConfig();
+  await initChatKeys();
 
   // Fail fast with a clear message if the database is unreachable (wrong URL, IPv6-only host, bad password...).
   try {
@@ -21,8 +23,12 @@ async function main() {
     }
     process.exit(1);
   }
-  try { await storageService.ensureBucket(); console.log(`[storage] bucket "${config.supabase.bucket}" ready`); }
-  catch (err) { console.error(`[storage] bucket check failed: ${err.message} (uploads will fail until fixed)`); }
+  if (storageService.provider === 'supabase') {
+    try { await storageService.ensureBucket(); console.log(`[storage] bucket "${config.supabase.bucket}" ready`); }
+    catch (err) { console.error(`[storage] bucket check failed: ${err.message} (uploads will fail until fixed)`); }
+  } else {
+    console.log(`[storage] provider configured: ${storageService.provider} (remote connectivity not checked)`);
+  }
 
   const app = createApp({ auth: authService, storage: storageService });
   const server = app.listen(config.port, () => console.log(`StudyPath API listening on :${config.port} (${config.env})`));

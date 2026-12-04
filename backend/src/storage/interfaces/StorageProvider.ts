@@ -9,11 +9,15 @@ import type {
   DownloadUrlInput,
   MultipartPart,
   ObjectMetadata,
+  StoredMultipartPart,
   PartUploadUrl,
   PartUploadUrlInput,
   SingleUploadInput,
   SingleUploadResult,
   UploadCompletionResult,
+  ListMultipartPartsInput,
+  ListObjectsInput,
+  ListObjectsResult,
 } from '../types/storage.types.js';
 
 /**
@@ -33,6 +37,8 @@ export interface StorageProvider {
 
   getObjectMetadata(objectKey: string): Promise<ObjectMetadata | null>;
 
+  listObjects?(input?: ListObjectsInput): Promise<ListObjectsResult>;
+
   deleteObjects(input: DeleteObjectsInput): Promise<DeleteObjectsResult>;
 
   createMultipartUpload(input: CreateMultipartUploadInput): Promise<CreateMultipartUploadResult>;
@@ -40,6 +46,10 @@ export interface StorageProvider {
   createPartUploadUrl(input: PartUploadUrlInput): Promise<PartUploadUrl>;
 
   completeMultipartUpload(input: CompleteMultipartUploadInput): Promise<UploadCompletionResult>;
+
+  listMultipartParts(input: ListMultipartPartsInput): Promise<StoredMultipartPart[]>;
+
+  getObjectStream(objectKey: string): Promise<AsyncIterable<Uint8Array>>;
 
   abortMultipartUpload(input: AbortMultipartUploadInput): Promise<void>;
 

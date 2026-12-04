@@ -25,6 +25,23 @@ export interface ObjectMetadata {
   lastModified?: Date;
 }
 
+export interface ListObjectsInput {
+  prefix?: string;
+  continuationToken?: string;
+  maxKeys?: number;
+}
+
+export interface ListObjectsResult {
+  objects: ObjectMetadata[];
+  continuationToken?: string;
+}
+
+export interface StoredMultipartPart {
+  partNumber: number;
+  sizeBytes: number;
+  etag: string;
+}
+
 export interface MultipartPart {
   partNumber: number;
   sizeBytes: number;
@@ -62,6 +79,8 @@ export interface SingleUploadResult {
 export interface DownloadUrlInput {
   objectKey: string;
   expiresInSeconds: number;
+  fileName?: string;
+  contentType?: string;
 }
 
 export interface DownloadUrl {
@@ -109,6 +128,11 @@ export interface CompleteMultipartUploadInput {
   providerUploadId: string;
   parts: MultipartPart[];
   metadata: UploadMetadata;
+}
+
+export interface ListMultipartPartsInput {
+  objectKey: string;
+  providerUploadId: string;
 }
 
 export interface AbortMultipartUploadInput {

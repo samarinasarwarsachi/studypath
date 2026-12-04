@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { one, rows, query, tx } from '../db.js';
 import { wrap, bad, notFound, HttpError } from '../middleware/errors.js';
 import { upload, saveUpload, discardFile } from '../services/files.js';
+import { createFileDeliveryUrl } from '../services/storage-delivery.js';
 import { notify } from '../services/notify.js';
 import { scoreRequest } from '../services/membership.js';
 import { config } from '../config.js';
@@ -145,11 +146,14 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
   r.get('/items', wrap(async (req, res) => {
     res.json(await rows(
       `select r.id, r.type as kind, r.title, coalesce(r.author,'') as author, f.name as field,
-              r.publication_name, r.year, r.doi, (ur.file_id is not null) as has_file, ur.added_at,
+              r.publication_name, r.year, r.doi, (ur.file_id is not null) as has_file, ur.file_id,
+              attached_file.status as file_status, ur.added_at,
               ur.reading_status, ur.notes, ur.tags, ur.is_favorite, ur.folder_id
          from user_resources ur
          join resources r on r.id = ur.resource_id
          left join research_fields f on f.id = r.field_id
+         left join files attached_file on attached_file.id = ur.file_id
+              and attached_file.owner_id = ur.user_id and attached_file.deleted_at is null
         where ur.user_id = $1 and r.type = $2
         order by f.name nulls last, r.title`, [req.user.id, kindOf(req.query.kind)]));
   }));
@@ -247,24 +251,45 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
   r.post('/items/:id/file', limit({ max: 30, key: byUser }), upload.single('file'), wrap(async (req, res) => {
     const resourceId = v.id(req.params.id);
     const db = { one, query };
-    if (!(await one('select 1 from user_resources where user_id = $1 and resource_id = $2', [req.user.id, resourceId]))) notFound('Item');
-    const fileRow = await saveUpload({ db, storage, userId: req.user.id, file: req.file });
+    const item = await one(
+      `select r.type from user_resources ur join resources r on r.id=ur.resource_id
+        where ur.user_id=$1 and ur.resource_id=$2`,
+      [req.user.id, resourceId],
+    );
+    if (!item) notFound('Item');
+    let fileRow;
+    if (req.body?.file_id) {
+      const fileId = v.id(req.body.file_id, 'file id');
+      fileRow = await one(
+        `select id, owner_id, original_name, mime_type, storage_key, status, deleted_at, file_category
+           from files where id=$1 and owner_id=$2 and status='ready' and deleted_at is null`,
+        [fileId, req.user.id],
+      );
+      if (!fileRow) notFound('Ready file');
+      const expectedCategory = item.type === 'book' ? 'textbook' : 'paper';
+      if (!['legacy', expectedCategory].includes(fileRow.file_category)) {
+        bad('File category does not match this library item', 409);
+      }
+    } else {
+      fileRow = await saveUpload({ db, storage, userId: req.user.id, file: req.file, idempotencyKey: req.headers['idempotency-key'] });
+    }
     let done;
     try {
       done = await query('update user_resources set file_id = $3 where user_id = $1 and resource_id = $2', [req.user.id, resourceId, fileRow.id]);
     } catch (err) { await discardFile({ db, storage, fileRow }); throw err; }
     if (!done.rowCount) { await discardFile({ db, storage, fileRow }); notFound('Item'); } // deleted while uploading
-    res.json({ ok: true, has_file: true });
+    res.json({ ok: true, has_file: true, fileId: fileRow.id, file_status: fileRow.status });
   }));
 
   // ---- Read my own saved file (it is my personal library): a short-lived signed link, only for the holder of the item
   r.get('/items/:id/file', wrap(async (req, res) => {
     const f = await one(
-      `select f.storage_key, f.original_name, f.mime_type
-         from user_resources ur join files f on f.id = ur.file_id and f.deleted_at is null
+      `select f.id, f.storage_key, f.storage_provider, f.original_name, f.mime_type
+         from user_resources ur join files f on f.id = ur.file_id
+          and f.deleted_at is null and f.status = 'ready'
         where ur.user_id = $1 and ur.resource_id = $2`, [req.user.id, v.id(req.params.id)]);
     if (!f) notFound('File');
-    const url = await storage.signedUrl(f.storage_key);
+    const url = await createFileDeliveryUrl(f, req.user.id, storage);
     if (!url) throw new HttpError(503, 'The file is temporarily unavailable. Please try again.');
     res.json({ url, name: f.original_name, mime: f.mime_type });
   }));
@@ -410,7 +435,18 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
     const db = { one, query };
     let fileRow = null, fileIsNew = false;
     try {
-      if (req.file) { fileRow = await saveUpload({ db, storage, userId: req.user.id, file: req.file }); fileIsNew = true; }
+      if (req.body.file_id) {
+        const fileId = v.id(req.body.file_id, 'file id');
+        fileRow = await one(
+          `select id, owner_id, original_name, storage_key, status, deleted_at
+             from files where id=$1 and owner_id=$2 and status='ready' and deleted_at is null`,
+          [fileId, req.user.id],
+        );
+        if (!fileRow) notFound('Ready file');
+      } else if (req.file) {
+        fileRow = await saveUpload({ db, storage, userId: req.user.id, file: req.file, idempotencyKey: req.headers['idempotency-key'] });
+        fileIsNew = true;
+      }
 
       await tx(async t => {
         const rr = await t.one(
@@ -423,7 +459,8 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
 
         if (!fileRow) {
           fileRow = await t.one(
-            `select f.id, f.storage_key from user_resources ur join files f on f.id = ur.file_id and f.deleted_at is null
+            `select f.id, f.storage_key from user_resources ur join files f on f.id = ur.file_id
+              and f.deleted_at is null and f.status = 'ready'
               where ur.user_id = $1 and ur.resource_id = $2`, [req.user.id, rr.resource_id]);
           if (!fileRow) bad('A valid file is required');
         }

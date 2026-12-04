@@ -35,7 +35,10 @@ export function makeFakes(pool) {
     CODE: '123456',
     async signUp({ email, password, fullName, username }) {
       if ((await q('select 1 from auth.users where email=$1', [email])).rowCount) return { userId: null, existing: true };
-      const { rows: [u] } = await q('insert into auth.users(email, raw_user_meta_data) values ($1,$2) returning id', [email, JSON.stringify({ username, full_name: fullName })]);
+      const { rows: [u] } = await q(
+        'insert into auth.users(id, email, raw_user_meta_data) values (gen_random_uuid(),$1,$2) returning id',
+        [email, JSON.stringify({ username, full_name: fullName })],
+      );
       passwords.set(email, password);
       recordOtp(signupOtps, email, 'signup');
       return { userId: u.id, existing: false };
@@ -102,6 +105,12 @@ export function makeFakes(pool) {
       const { rows: [u] } = await q('select email from auth.users where id=$1', [userId]);
       passwords.set(u.email, password);
     },
+    async verifyPassword({ userId, email, password }) {
+      const { rows: [u] } = await q('select id from auth.users where email=$1', [email]);
+      if (!u || u.id !== userId || passwords.get(email) !== password) {
+        throw new HttpError(401, 'Current password is incorrect');
+      }
+    },
     async requestEmailChange({ token, email }) { pendingEmail.set(email, tokens.get(token)); },
     async confirmEmailChange({ email, code }) {
       if (code !== this.CODE || !pendingEmail.has(email)) throw new HttpError(400, 'Invalid or expired code');
@@ -114,6 +123,7 @@ export function makeFakes(pool) {
 
   const objects = new Map();
   const storage = {
+    provider: 'supabase' as const,
     objects,
     async ensureBucket() {},
     async upload(key: string, buf: Uint8Array) { objects.set(key, buf); },

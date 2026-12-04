@@ -4,6 +4,7 @@ import { wrap, bad, notFound } from '../middleware/errors.js';
 import { upload, saveUpload, discardFile, inspectUpload } from '../services/files.js';
 import { notify, notifyNewMessage } from '../services/notify.js';
 import { decrypt, encrypt } from '../services/crypto.js';
+import { createFileDeliveryUrl } from '../services/storage-delivery.js';
 import { limit, byUser } from '../middleware/limits.js';
 import * as v from '../middleware/validate.js';
 import type { AppDependencies } from '../types/app.js';
@@ -171,39 +172,67 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
     if (!conv) return res.json([]);
     const list = (await rows(
       `select * from (
-         select m.id, m.sender_id, m.body, m.share_kind, m.created_at, f.storage_key, f.original_name,
+         select m.id, m.sender_id, m.body, m.share_kind, m.created_at, f.id as file_id,
+                f.storage_key, f.storage_provider, f.original_name, f.mime_type,
                 rr.id as request_id, rr.rating as request_rating,
                 (rr.requester_id = $2 and rr.status = 'sent' and rr.rating is null) as can_rate
            from messages m left join files f on f.id = m.file_id
+                and f.deleted_at is null and f.status = 'ready'
            left join resource_requests rr on rr.delivered_message_id = m.id
           where m.conversation_id = $1 and not m.is_removed
           order by m.created_at desc, m.id desc limit 200) x
         order by created_at, id`, [conv.id, req.user.id]));
-    const urls = await storage.signedUrls(list.filter(m => m.storage_key).map(m => m.storage_key));
     await query(
       `update conversations set ${conv.user_low_id === req.user.id ? 'last_read_low_at' : 'last_read_high_at'} = now() where id = $1`, [conv.id]);
-    res.json(list.map(({ storage_key, original_name, ...m }) => ({
-      ...m, attachment: storage_key ? (urls.get(storage_key) ?? null) : null, attachment_name: original_name ?? null,
-    })));
+    res.json(await Promise.all(list.map(async ({ file_id, storage_key, storage_provider, original_name, mime_type, ...m }) => ({
+      ...m,
+      attachment: file_id && storage_key
+        ? await createFileDeliveryUrl({ id: file_id, storage_key, storage_provider, original_name, mime_type }, req.user.id, storage)
+        : null,
+      attachment_name: original_name ?? null,
+    }))));
   }));
 
   r.post('/messages/:uid', limit({ max: 300, key: byUser }), upload.single('file'), wrap(async (req, res) => {
     const other = v.uuid(req.params.uid, 'user id');
     if (other === req.user.id) bad('You cannot message yourself');
     const body = v.str(req.body.body ?? '', { name: 'Message', max: 4000 });
-    if (!body && !req.file) bad('Empty message');
+    const hasAttachment = !!req.file || !!req.body.file_id;
+    if (!body && !hasAttachment) bad('Empty message');
     // Shared PDF / text note: 'book' and 'paper' must be a PDF, 'note' is a PDF or plain text. Anything else is a normal message.
     const shareKind = req.body.share_kind ? v.oneOf(req.body.share_kind, ['book', 'note', 'paper'], 'share_kind') : null;
     if (shareKind) {
       if (req.file && inspectUpload(req.file).mime !== 'application/pdf') bad('Books, notes and research papers must be shared as a PDF');
-      if (shareKind !== 'note' && !req.file) bad('Attach a PDF to share a book or a research paper');
-      if (shareKind === 'note' && !req.file && !body) bad('Write the text you want to share as a note');
+      if (shareKind !== 'note' && !hasAttachment) bad('Attach a PDF to share a book or a research paper');
+      if (shareKind === 'note' && !hasAttachment && !body) bad('Write the text you want to share as a note');
     }
     if (!(await one(`select 1 from users where id = $1 and status = 'active'`, [other]))) notFound('User');
     if (await isBlocked({ one }, req.user.id, other)) bad('Not allowed', 403);
 
     const db = { one, query };
-    const fileRow = req.file ? await saveUpload({ db, storage, userId: req.user.id, file: req.file }) : null;
+    let fileRow = null;
+    if (req.body.file_id) {
+      const fileId = v.id(req.body.file_id, 'file id');
+      fileRow = await one(
+        `select * from files where id=$1 and owner_id=$2 and status='ready' and deleted_at is null`,
+        [fileId, req.user.id],
+      );
+      if (!fileRow) notFound('Ready file');
+    } else {
+      fileRow = req.file ? await saveUpload({ db, storage, userId: req.user.id, file: req.file, idempotencyKey: req.headers['idempotency-key'] }) : null;
+    }
+    if (shareKind && fileRow) {
+      const expectedCategory = shareKind === 'book' ? 'textbook' : shareKind === 'paper' ? 'paper' : 'lecture_notes';
+      if (!['legacy', expectedCategory].includes(fileRow.file_category)) {
+        bad('File category does not match the selected share type', 409);
+      }
+      if (shareKind !== 'note' && fileRow.mime_type !== 'application/pdf') {
+        bad('Books and research papers must be shared as a PDF');
+      }
+      if (shareKind === 'note' && !['application/pdf', 'text/plain', 'text/markdown'].includes(fileRow.mime_type)) {
+        bad('Notes must be shared as a PDF or text file');
+      }
+    }
     try {
       const msg = await tx(async t => {
         const { conv, isRequest, accepted } = await openConversation(t, req.user.id, other);
@@ -219,7 +248,12 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
         else await notifyNewMessage(t, { userId: other, actorId: req.user.id, messageId: m.id, username: req.user.username });
         return { ...m, status: conv.status };
       });
-      res.status(201).json({ ...msg, attachment: fileRow ? await storage.signedUrl(fileRow.storage_key) : null, attachment_name: fileRow?.original_name ?? null });
+      const fileReady = fileRow?.status === 'ready';
+      res.status(201).json({
+        ...msg,
+        attachment: fileReady ? await createFileDeliveryUrl(fileRow, req.user.id, storage) : null,
+        attachment_name: fileReady ? fileRow.original_name : null,
+      });
     } catch (err) { await discardFile({ db, storage, fileRow }); throw err; }
   }));
 

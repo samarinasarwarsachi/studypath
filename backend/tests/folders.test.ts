@@ -1,15 +1,16 @@
 // Integration tests for Drive-style folders in My Books / My Research Papers.
 // Same setup as sharing.test.ts (real PostgreSQL + in-memory Supabase fakes). Needs database/schema.sql AND
 // database/migrations/005_library_folders.sql applied. Run with:
-//   TEST_DATABASE_URL=postgresql://user:pass@127.0.0.1:5432/sp_test npm test
+//   $env:TEST_DATABASE_URL='postgresql://postgres@127.0.0.1:15440/studypath_test'; $env:STUDYPATH_TEST_DB_CONFIRM='studypath_test'; npm test
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import pg from 'pg';
 import type http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { makeFakes } from './helpers/fakes.js';
+import { assertDisposableTestDatabaseUrl, assertDisposableTestPool } from './helpers/test-database-safety.js';
 
-const URL = process.env.TEST_DATABASE_URL;
+const URL = assertDisposableTestDatabaseUrl(process.env.TEST_DATABASE_URL);
 const skip = URL ? false : 'set TEST_DATABASE_URL to run integration tests';
 if (!skip) { process.env.NODE_ENV = 'test'; process.env.DATABASE_URL = URL; process.env.DATABASE_SSL = 'false'; }
 
@@ -38,12 +39,11 @@ async function signUp(name: string) {
 before(async () => {
   if (skip) return;
   pool = new pg.Pool({ connectionString: URL, max: 4 });
+  await assertDisposableTestPool(pool, URL);
   const { __setPoolForTests } = await import('../src/db.js');
   __setPoolForTests(pool);
-  await pool.query('delete from audit_logs'); await pool.query('delete from user_sanctions');
-  await pool.query(`delete from courses where slug like 'compiler-design%'`);
-  await pool.query('delete from auth.users');                       // cascades through the whole app schema (folders included)
-  await pool.query('delete from resources'); await pool.query('delete from files');
+  const { resetIntegrationDatabase } = await import('./helpers/reset-integration-database.js');
+  await resetIntegrationDatabase(pool);
   const { createApp } = await import('../src/app.js');
   const { makeFakes } = await import('./helpers/fakes.js');
   fakes = makeFakes(pool);
@@ -159,7 +159,10 @@ test('folders: removing a book keeps the folder, deleting the account removes th
   assert.equal((await call('DELETE', `/items/${it}`, { token: a })).status, 200);
   assert.equal((await call('GET', '/items?kind=book', { token: a })).data.length, 0);
   assert.equal((await call('GET', '/folders?kind=book', { token: a })).data.length, 1, 'the folder stays');
-  await pool.query(`delete from auth.users where email = 'fdtidy@test.dev'`);
+  const deletion = await call('DELETE', '/me/account', { token: a, body: { password: 'passw0rdX!' } });
+  assert.equal(deletion.status, 202, JSON.stringify(deletion.data));
+  const { processStorageAccountCleanup } = await import('../src/jobs/index.js');
+  await processStorageAccountCleanup(fakes.auth);
   assert.equal((await pool.query('select count(*)::int as n from library_folders where id = $1', [f])).rows[0].n, 0, 'cascade removes the folder');
 });
 

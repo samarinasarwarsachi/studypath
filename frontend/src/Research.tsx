@@ -1,16 +1,17 @@
 import React, { useMemo, useState } from 'react';
-import { api, useLoad } from './api';
+import { api, useLoad, validateMultipartFile } from './api';
 import { acceptDoi, apa, bibtex, bibtexAll, cleanDoi, lookupDoi } from './citation';
 import { Err, L, LoadError, Modal, Okay, SHARE_CONFIRM, ShareConsent, SharingStatus, msgOf, openMyFile, tagList } from './shared';
 import { BackButton, Crumbs, FolderHero, FolderSelect, FolderTiles, LocationChip, dragProps, useFolderBrowser, type Browser } from './Folders';
 import './resources.css';
 import './research.css';
+import { MultipartUploadStatus, useMultipartUpload } from './MultipartUploadControl';
 
 /* Research hub: personal paper library only (favourites, tags, notes, citations, saved file), organised in Drive-style folders. No reading-status tracking, no stats tiles, no Discover tab. */
 
 type Paper = {
   id: number; title: string; author: string; field: string | null; publication_name: string | null; year: number | null; doi: string | null;
-  has_file: boolean; added_at: string; notes: string | null; tags: string[]; is_favorite: boolean; folder_id: number | null;
+  has_file: boolean; file_id: number | string | null; file_status: 'ready' | 'quarantined' | null; added_at: string; notes: string | null; tags: string[]; is_favorite: boolean; folder_id: number | null;
 };
 
 const thisYear = new Date().getFullYear();
@@ -31,14 +32,16 @@ function PaperCard({ p, where, onOpen, onRead, onPatch }: { p: Paper; where?: Re
         <div className="rp-chips">
           {where}
           {p.field && <span className="badge field">{p.field}</span>}
-          {p.has_file && <span className="badge ready">📎 File saved</span>}
+          {p.has_file && <span className={`badge${p.file_status === 'ready' ? ' ready' : ''}`}>
+            {p.file_status === 'ready' ? '📎 File available' : p.file_status === 'quarantined' ? '📎 Legacy file unavailable' : '📎 File unavailable'}
+          </span>}
           {p.tags.map(t => <span key={t} className="tag">#{t}</span>)}
           <DoiLink doi={p.doi} />
         </div>
       </div>
       <div className="rp-side">
         <button className={'star' + (p.is_favorite ? ' on' : '')} aria-pressed={p.is_favorite} aria-label={p.is_favorite ? 'Remove from favourites' : 'Add to favourites'} title={p.is_favorite ? 'Remove from favourites' : 'Add to favourites'} onClick={() => onPatch({ is_favorite: !p.is_favorite })}>{p.is_favorite ? '★' : '☆'}</button>
-        {p.has_file && <button className="pill sm" onClick={onRead} aria-label={`Open and read ${p.title}`}>📖 Open &amp; read</button>}
+        {p.has_file && p.file_status === 'ready' && <button className="pill sm" onClick={onRead} aria-label={`Open and read ${p.title}`}>📖 Open &amp; read</button>}
         <button className="pill alt sm" onClick={onOpen}>Details</button>
       </div>
     </div>
@@ -50,7 +53,11 @@ function PaperModal({ p, br, onClose, onChanged }: { p: Paper; br: Browser; onCl
   const [fav, setFav] = useState(p.is_favorite), [folderId, setFolderId] = useState<number | null>(p.folder_id);
   const [notes, setNotes] = useState(p.notes ?? ''), [tagsText, setTagsText] = useState(p.tags.join(', '));
   const [style, setStyle] = useState<'apa' | 'bib'>('apa'), [hasFile, setHasFile] = useState(p.has_file);
+  const [fileStatus, setFileStatus] = useState(p.file_status);
+  const [fileId, setFileId] = useState(p.file_id);
   const [msg, setMsg] = useState(''), [ok, setOk] = useState(''), [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState('');
+  const multipart = useMultipartUpload();
   const citation = style === 'apa' ? apa(p) : bibtex(p);
 
   const save = async () => {
@@ -68,11 +75,45 @@ function PaperModal({ p, br, onClose, onChanged }: { p: Paper; br: Browser; onCl
   const attach = async (file?: File) => {
     if (!file) return;
     if (!window.confirm(SHARE_CONFIRM)) return;
-    const form = new FormData(); form.append('file', file);
-    try { await api(`/items/${p.id}/file`, { method: 'POST', form }); setHasFile(true); setMsg(''); onChanged(); } catch (e) { setMsg(msgOf(e)); }
+    try {
+      if (file.size > 20 * 1024 * 1024) {
+        validateMultipartFile(file, 'paper');
+        const uploaded = await multipart.upload(file, 'paper');
+        const attached = await api<{ fileId: number | string; file_status: Paper['file_status'] }>(`/items/${p.id}/file`, { method: 'POST', body: { file_id: uploaded.fileId } });
+        setFileId(attached.fileId);
+        setFileStatus(attached.file_status);
+      } else {
+        const form = new FormData(); form.append('file', file);
+        const attached = await api<{ fileId: number | string; file_status: Paper['file_status'] }>(`/items/${p.id}/file`, { method: 'POST', form });
+        setFileId(attached.fileId);
+        setFileStatus(attached.file_status);
+      }
+      setHasFile(true); setMsg(''); setStatus(''); onChanged();
+    } catch (e) { setMsg(msgOf(e)); }
   };
   const read = async () => { try { await openMyFile(p.id); setMsg(''); } catch (e) { setMsg(msgOf(e)); } };
-  const detach = async () => { try { await api(`/items/${p.id}/file`, { method: 'DELETE' }); setHasFile(false); onChanged(); } catch (e) { setMsg(msgOf(e)); } };
+  const detach = async () => { try { await api(`/items/${p.id}/file`, { method: 'DELETE' }); setHasFile(false); setFileStatus(null); setFileId(null); onChanged(); } catch (e) { setMsg(msgOf(e)); } };
+  const deleteFile = async () => {
+    if (!fileId) return;
+    if (hasFile && !window.confirm('Permanently delete this stored file? This cannot be undone.')) return;
+    setBusy(true); setMsg(''); setStatus('');
+    try {
+      if (hasFile) {
+        await api(`/items/${p.id}/file`, { method: 'DELETE' });
+        setHasFile(false);
+        setFileStatus(null);
+      }
+      const deletion = await api<{ state: 'pending' | 'completed' }>(`/storage/files/${fileId}`, { method: 'DELETE' });
+      if (deletion.state === 'completed') {
+        setFileId(null);
+        setStatus('File permanently deleted.');
+      } else {
+        setStatus('File deletion is queued. Use Check deletion to confirm completion.');
+      }
+      onChanged();
+    } catch (e) { setMsg(msgOf(e)); }
+    finally { setBusy(false); }
+  };
   const remove = async () => {
     if (!window.confirm('Remove this paper from your library?')) return;
     try { await api('/items/' + p.id, { method: 'DELETE' }); onChanged(); onClose(); } catch (e) { setMsg(msgOf(e)); }
@@ -102,12 +143,26 @@ function PaperModal({ p, br, onClose, onChanged }: { p: Paper; br: Browser; onCl
 
       <label className="lbl">File for sharing</label>
       <div className="rp-chips">
-        {hasFile ? <><span className="badge ready">📎 File saved. You can send it in one tap.</span><button className="pill sm" onClick={read}>📖 Open &amp; read</button><button className="x" onClick={detach}>✕ remove file</button></>
-          : <label className="resource-file-picker">Choose file<input type="file" hidden onChange={e => { attach(e.target.files?.[0]); e.target.value = ''; }} /></label>}
+        {hasFile ? (
+          <>
+            <span className={`badge${fileStatus === 'ready' ? ' ready' : ''}`}>
+              {fileStatus === 'ready' ? '📎 File available. You can send it in one tap.' : fileStatus === 'quarantined' ? '📎 Legacy file unavailable' : '📎 File unavailable'}
+            </span>
+            {fileStatus === 'ready' && <button className="pill sm" onClick={read}>📖 Open &amp; read</button>}
+            <button className="x" onClick={detach}>✕ remove file</button>
+            {fileId && <button className="pill alt sm" disabled={busy} onClick={() => { void deleteFile(); }}>Delete file permanently</button>}
+          </>
+        ) : fileId ? (
+          <button className="pill alt sm" disabled={busy} onClick={() => { void deleteFile(); }}>Check deletion</button>
+        ) : (
+          <label className="resource-file-picker">Choose file<input type="file" hidden onChange={e => { attach(e.target.files?.[0]); e.currentTarget.value = ''; }} /></label>
+        )}
       </div>
+      <MultipartUploadStatus progress={multipart.progress} paused={multipart.paused} onPause={multipart.pause} onResume={multipart.resume} onCancel={() => { void multipart.cancel().catch(e => setMsg(msgOf(e))); }} />
 
       <Err e={msg} />
-      <button className="pill" style={{ width: '100%' }} disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save changes'}</button>
+      {status && <p role="status">{status}</p>}
+      <button className="pill" style={{ width: '100%' }} disabled={busy || multipart.busy} onClick={save}>{busy ? 'Saving…' : 'Save changes'}</button>
       <button className="pill alt" style={{ width: '100%' }} onClick={remove}>Remove from my library</button>
     </Modal>
   );
@@ -117,6 +172,8 @@ function PaperModal({ p, br, onClose, onChanged }: { p: Paper; br: Browser; onCl
 function AddPaper({ fields, br, onClose, onDone }: { fields: string[]; br: Browser; onClose: () => void; onDone: (note?: string) => void }) {
   const [f, setF] = useState({ doi: '', title: '', author: '', year: '', field: '', publication_name: '', tags: '' });
   const [file, setFile] = useState<File | null>(null), [agreed, setAgreed] = useState(false), [err, setErr] = useState(''), [busy, setBusy] = useState(false), [looking, setLooking] = useState(false), [hint, setHint] = useState('');
+  const [createdId, setCreatedId] = useState<number | null>(null);
+  const multipart = useMultipartUpload();
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value });
 
   const autofill = async () => {
@@ -132,22 +189,36 @@ function AddPaper({ fields, br, onClose, onDone }: { fields: string[]; br: Brows
   const create = async () => {
     setErr('');
     const title = f.title.trim(), year = f.year.trim(), doi = f.doi.trim();
-    if (!title) return setErr('Title is required');
-    if (year && (!/^\d{4}$/.test(year) || +year < 1800 || +year > thisYear + 1)) return setErr('Year must be 4 digits, for example 2023');
-    if (doi && !acceptDoi(doi)) return setErr('DOI must be 3-200 characters without spaces (real, like 10.1145/3292500.3330701, or dummy, like DUMMY-001)');
+    if (!createdId && !title) return setErr('Title is required');
+    if (!createdId && year && (!/^\d{4}$/.test(year) || +year < 1800 || +year > thisYear + 1)) return setErr('Year must be 4 digits, for example 2023');
+    if (!createdId && doi && !acceptDoi(doi)) return setErr('DOI must be 3-200 characters without spaces (real, like 10.1145/3292500.3330701, or dummy, like DUMMY-001)');
     if (file && !agreed) return setErr('Please confirm that you have the right to share the file');
     setBusy(true);
     try {
-      const made = await api('/items', { method: 'POST', body: {
+      const made = createdId ? { id: createdId } : await api('/items', { method: 'POST', body: {
         kind: 'paper', title, author: f.author, field: f.field, publication_name: f.publication_name,
         year: year ? +year : undefined, doi: doi || undefined, tags: tagList(f.tags), folder_id: br.curId,
       } });
-      let note: string | undefined;
+      if (!createdId) setCreatedId(made.id);
       if (file) {
-        const form = new FormData(); form.append('file', file);
-        try { await api(`/items/${made.id}/file`, { method: 'POST', form }); } catch (e) { note = 'Paper added, but the file was not saved: ' + msgOf(e); }
+        try {
+          if (file.size > 20 * 1024 * 1024) {
+            validateMultipartFile(file, 'paper');
+            const uploaded = await multipart.upload(file, 'paper');
+            await api(`/items/${made.id}/file`, { method: 'POST', body: { file_id: uploaded.fileId } });
+          } else {
+            const form = new FormData(); form.append('file', file);
+            await api(`/items/${made.id}/file`, { method: 'POST', form });
+          }
+        } catch (e) {
+          const note = 'Paper created, but its attachment was not saved: ' + msgOf(e);
+          setErr(`${note} Select the same file and retry; it will resume without creating another paper.`);
+          onDone(note);
+          setBusy(false);
+          return;
+        }
       }
-      onDone(note); onClose();
+      onDone(); onClose();
     } catch (e) { setErr(msgOf(e)); }
     setBusy(false);
   };
@@ -168,12 +239,13 @@ function AddPaper({ fields, br, onClose, onDone }: { fields: string[]; br: Brows
       <input id="paper-keywords" placeholder="transformers, survey, thesis" value={f.tags} onChange={set('tags')} />
       <div className="resource-file-row">
         <span>📎 Attach the paper file (optional):</span>
-        <label className="resource-file-picker">Choose file<input type="file" onChange={e => { setFile(e.target.files?.[0] ?? null); setAgreed(false); }} /></label>
+        <label className="resource-file-picker">Choose file<input type="file" onChange={e => { setFile(e.target.files?.[0] ?? null); setAgreed(false); e.currentTarget.value = ''; }} /></label>
         <span className="resource-file-name">{file?.name || 'No file chosen'}</span>
       </div>
       {file && <ShareConsent checked={agreed} onChange={setAgreed} />}
+      <MultipartUploadStatus progress={multipart.progress} paused={multipart.paused} onPause={multipart.pause} onResume={multipart.resume} onCancel={() => { void multipart.cancel().catch(e => setErr(msgOf(e))); }} />
       <Err e={err} />
-      <button className="pill" style={{ width: '100%' }} disabled={busy} onClick={create}>{busy ? 'Adding…' : 'Add paper'}</button>
+      <button className="pill" style={{ width: '100%' }} disabled={busy} onClick={create}>{busy ? 'Saving…' : createdId ? 'Retry attachment' : 'Add paper'}</button>
     </Modal>
   );
 }

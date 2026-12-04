@@ -18,6 +18,7 @@ import {
   ReactNodeViewRenderer,
   type NodeViewProps,
 } from '@tiptap/react';
+import { noteImageStateMessage, type NoteImageResolutionState } from './noteImageProcessing';
 
 export type ImageAlignment = 'left' | 'center' | 'right';
 
@@ -37,6 +38,11 @@ export const NoteImage = Image.extend({
         parseHTML: el => el.getAttribute('data-file-id') ?? null,
         renderHTML: attrs =>
           attrs['data-file-id'] ? { 'data-file-id': String(attrs['data-file-id']) } : {},
+      },
+      scanState: {
+        default: null,
+        parseHTML: () => null,
+        renderHTML: () => ({}),
       },
       /** Display width in pixels. null = natural size (capped to 100%). */
       width: {
@@ -89,7 +95,7 @@ export const NoteImage = Image.extend({
   parseHTML() {
     return [
       {
-        tag: 'img[src]',
+        tag: 'img[src], img[data-file-id]',
         getAttrs: dom => {
           if (typeof dom === 'string') return {};
           const el = dom as HTMLElement;
@@ -174,13 +180,15 @@ export const NoteImage = Image.extend({
 // ─── NodeView (React) ─────────────────────────────────────────────────────────
 
 function NoteImageView({ node, updateAttributes, selected, deleteNode }: NodeViewProps) {
-  const { src, alt, title, width, align } = node.attrs as {
-    src: string;
+  const { src, alt, title, width, align, scanState } = node.attrs as {
+    src: string | null;
     alt: string | null;
     title: string | null;
     width: number | null;
     align: ImageAlignment;
+    scanState: NoteImageResolutionState | null;
   };
+  const state = scanState === 'available' ? 'error' : scanState ?? 'unavailable';
 
   const imgRef = useRef<HTMLImageElement>(null);
   const resizeStartX = useRef(0);
@@ -229,14 +237,32 @@ function NoteImageView({ node, updateAttributes, selected, deleteNode }: NodeVie
       data-drag-handle
     >
       <span style={{ position: 'relative', display: 'inline-block' }}>
-        <img
-          ref={imgRef}
-          src={src}
-          alt={alt ?? ''}
-          title={title ?? undefined}
-          style={imgStyle}
-          draggable={false}
-        />
+        {src ? (
+          <img
+            ref={imgRef}
+            src={src}
+            alt={alt ?? ''}
+            title={title ?? undefined}
+            style={imgStyle}
+            draggable={false}
+          />
+        ) : (
+          <span
+            className={`ne-img-scan-state ne-img-scan-${state}`}
+            role={state === 'unavailable' ? 'alert' : 'alert'}
+            style={{
+              display: 'inline-block',
+              maxWidth: '100%',
+              padding: '10px 14px',
+              border: '1px solid currentColor',
+              borderRadius: 6,
+              color: state === 'unavailable' ? 'var(--danger, #9b2c2c)' : 'var(--muted, #52616b)',
+              background: 'rgba(255,255,255,.82)',
+            }}
+          >
+            {noteImageStateMessage(state, alt)}
+          </span>
+        )}
 
         {/* Bubble: shown when image is selected */}
         {selected && (
@@ -294,7 +320,7 @@ function NoteImageView({ node, updateAttributes, selected, deleteNode }: NodeVie
         )}
 
         {/* Right-edge resize handle */}
-        {selected && (
+        {selected && src && (
           <span
             className="ne-img-resize-handle"
             onMouseDown={startResize}

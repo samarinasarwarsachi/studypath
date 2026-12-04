@@ -1,48 +1,82 @@
-// npm run db:migrate  -> applies every database/migrations/*.sql that has not been applied yet, in file-name order.
-// Safe to run on an existing project: the migration files are idempotent, and the ones you already ran by hand are simply
-// re-applied once and then recorded. Run it after database/schema.sql (and again after pulling new migrations).
+// npm run db:migrate -> applies unrecorded database/migrations/*.sql in file-name order.
+// A migration and its schema_migrations record are committed in one transaction.
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { assertConfig } from '../src/config.js';
 import { getPool, closePool } from '../src/db.js';
+import { normalizeMigrationSql } from './migration-sql.js';
+import { applyMigrationAtomically } from './migration-transaction.js';
+import { getStorageMigrationPreflightIssues } from './storage-migration-preflight.js';
 
 const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../database/migrations');
 const ok = (m: string) => console.log(`  \u2713 ${m}`);
 const fail = (m: string) => { console.error(`  \u2717 ${m}`); process.exitCode = 1; };
 
 try {
-  assertConfig();
   const pool = getPool();
+  const client = await pool.connect();
+  let lockHeld = false;
+  let transactionOpen = false;
+  try {
+    await client.query('SELECT pg_advisory_lock(192837465, 564738291)');
+    lockHeld = true;
 
-  const { rows: [t] } = await pool.query(`select to_regclass('public.users') is not null as installed`);
-  if (!t.installed) throw new Error('The base schema is not installed yet. Run database/schema.sql in the Supabase SQL Editor first.');
+    const { rows: [base] } = await client.query(
+      `SELECT to_regclass('public.users') IS NOT NULL AS installed`,
+    );
+    if (!base.installed) {
+      throw new Error('The base schema is not installed. Apply the project base schema before migrations.');
+    }
 
-  // Bookkeeping table. RLS is switched on (no policies) like every other table, so the public Supabase API cannot read it.
-  await pool.query(`create table if not exists public.schema_migrations (
-    filename   text primary key,
-    applied_at timestamptz not null default now())`);
-  await pool.query('alter table public.schema_migrations enable row level security');
+    const { rows: [ledger] } = await client.query(
+      `SELECT to_regclass('public.schema_migrations') IS NOT NULL AS installed`,
+    );
+    const done = new Set<string>();
+    if (ledger.installed) {
+      const recorded = await client.query<{ filename: string }>(
+        'SELECT filename FROM public.schema_migrations',
+      );
+      for (const row of recorded.rows) done.add(row.filename);
+    }
+    const files = readdirSync(dir).filter(file => file.endsWith('.sql')).sort();
+    if (!files.length) throw new Error(`No migration files found in ${dir}`);
 
-  const done = new Set((await pool.query('select filename from public.schema_migrations')).rows.map(r => r.filename));
-  const files = readdirSync(dir).filter(f => f.endsWith('.sql')).sort();
-  if (!files.length) throw new Error(`No migration files found in ${dir}`);
+    const pending = files.filter(file => !done.has(file));
+    const migrations = pending.map(file => ({
+      file,
+      sql: normalizeMigrationSql(readFileSync(path.join(dir, file), 'utf8')),
+    }));
+    const issues = await getStorageMigrationPreflightIssues(client, pending, done);
+    if (issues.length) {
+      throw new Error(`Storage migration preflight blocked:\n- ${issues.join('\n- ')}`);
+    }
 
-  let applied = 0;
-  for (const file of files) {
-    if (done.has(file)) { console.log(`  - ${file} (already applied)`); continue; }
-    const client = await pool.connect();
-    try {
-      await client.query('begin');
-      await client.query(readFileSync(path.join(dir, file), 'utf8'));
-      await client.query('insert into public.schema_migrations(filename) values ($1)', [file]);
-      await client.query('commit');
-      ok(`applied ${file}`); applied++;
-    } catch (e) {
-      await client.query('rollback').catch(() => {});
-      throw new Error(`${file} failed and was rolled back: ${e.message}`);
-    } finally { client.release(); }
+    await client.query('BEGIN');
+    transactionOpen = true;
+    await client.query(`CREATE TABLE IF NOT EXISTS public.schema_migrations (
+      filename text PRIMARY KEY,
+      applied_at timestamptz NOT NULL DEFAULT now()
+    )`);
+    await client.query('ALTER TABLE public.schema_migrations ENABLE ROW LEVEL SECURITY');
+    await client.query('COMMIT');
+    transactionOpen = false;
+
+    let applied = 0;
+    for (const migration of migrations) {
+      await applyMigrationAtomically(client, migration.file, migration.sql);
+      ok(`applied ${migration.file}`);
+      applied += 1;
+    }
+    console.log(applied
+      ? `\nDone: ${applied} migration(s) applied.`
+      : '\nNothing to do: the database is up to date.');
+  } finally {
+    if (transactionOpen) await client.query('ROLLBACK').catch(() => {});
+    if (lockHeld) await client.query('SELECT pg_advisory_unlock(192837465, 564738291)').catch(() => {});
+    client.release();
   }
-  console.log(applied ? `\nDone: ${applied} migration(s) applied.` : '\nNothing to do: the database is up to date.');
-} catch (e) { fail(e.message); }
-await closePool();
+} catch (error) {
+  fail(error instanceof Error ? error.message : 'Unknown migration error');
+} finally {
+  await closePool();
+}

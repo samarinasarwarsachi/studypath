@@ -39,6 +39,13 @@ import NoteToolbar from "./NoteToolbar";
 import NoteSideTools from "./NoteSideTools";
 import NoteTableSideTools from "./NoteTableSideTools";
 import { api } from "./api";
+import { validateMultipartFile } from "./api";
+import { MultipartUploadStatus, useMultipartUpload } from "./MultipartUploadControl";
+import {
+  resolveNoteImageUrl,
+  updateNoteImageNodes,
+  type NoteImageUrlResponse,
+} from "./noteImageProcessing";
 
 // ─── Custom FontSize extension built on TextStyle ───────────────────────────
 
@@ -133,22 +140,47 @@ function normalizeLegacy(raw: string): string {
     .join("");
 }
 
-/** Upload a File to POST /notes/images. Returns { id, url } or throws. */
-async function uploadImage(file: File): Promise<{ id: number; url: string }> {
+/** Upload a File to POST /notes/images. */
+async function uploadImage(
+  file: File,
+  fileId?: number,
+): Promise<{ id: number; url: string | null; state: "available" | "unavailable" }> {
+  if (fileId) {
+    return api<{ id: number; url: string | null; state: "available" | "unavailable" }>("/notes/images", {
+      method: "POST",
+      body: { file_id: fileId },
+    });
+  }
   const form = new FormData();
   form.append("image", file);
-  return api<{ id: number; url: string }>("/notes/images", {
+  return api<{ id: number; url: string | null; state: "available" | "unavailable" }>("/notes/images", {
     method: "POST",
     form,
   });
 }
 
+async function refreshImageUrl(
+  editor: NonNullable<ReturnType<typeof useEditor>>,
+  fileId: string,
+  signal: AbortSignal,
+): Promise<void> {
+  const result = await resolveNoteImageUrl(
+    () => api<NoteImageUrlResponse>(`/notes/images/${fileId}/url`),
+    { signal },
+  );
+  if (result.state === "cancelled") return;
+  updateNoteImageNodes(editor, fileId, {
+    src: result.state === "available" ? result.url : null,
+    scanState: result.state,
+  });
+}
+
 /**
- * After content is set in the editor, fetch a fresh signed URL for every
- * img[data-file-id] node and patch the src in-place (signed URLs expire).
+ * Refresh signed URLs for available images. Legacy quarantined records fail closed.
  */
 async function refreshImageUrls(
   editor: ReturnType<typeof useEditor>,
+  signal: AbortSignal,
 ): Promise<void> {
   if (!editor) return;
   // Collect all noteImage nodes that have a data-file-id
@@ -164,30 +196,7 @@ async function refreshImageUrls(
   if (!toRefresh.length) return;
 
   await Promise.all(
-    toRefresh.map(async ({ fileId }) => {
-      try {
-        const { url } = await api<{ url: string }>(
-          `/notes/images/${fileId}/url`,
-        );
-        const { tr, doc } = editor.state;
-        let matched = false;
-        doc.descendants((n, p) => {
-          if (
-            n.type.name === "noteImage" &&
-            String(n.attrs["data-file-id"]) === fileId
-          ) {
-            tr.setNodeMarkup(p, undefined, { ...n.attrs, src: url });
-            matched = true;
-          }
-        });
-        if (matched) {
-          tr.setMeta("preventAutosave", true);
-          editor.view.dispatch(tr);
-        }
-      } catch {
-        // Keep the stale src; image may still be in browser cache
-      }
-    }),
+    toRefresh.map(({ fileId }) => refreshImageUrl(editor, fileId, signal)),
   );
 }
 
@@ -281,6 +290,7 @@ export default function NoteEditor() {
 
   // ── image upload error ────────────────────────────────────────────────────
   const [imgError, setImgError] = useState("");
+  const multipart = useMultipartUpload();
 
   // ── Tiptap editor ─────────────────────────────────────────────────────────
   const editor = useEditor({
@@ -326,6 +336,38 @@ export default function NoteEditor() {
   useEffect(() => {
     editorRef.current = editor;
   }, [editor]);
+
+  const imagePollControllers = useRef(new Set<AbortController>());
+  const startImageUrlRefresh = useCallback((targetEditor: NonNullable<typeof editor>, fileId: string) => {
+    const controller = new AbortController();
+    imagePollControllers.current.add(controller);
+    void refreshImageUrl(targetEditor, fileId, controller.signal)
+      .catch(() => {
+        updateNoteImageNodes(targetEditor, fileId, { src: null, scanState: "error" });
+      })
+      .finally(() => imagePollControllers.current.delete(controller));
+  }, []);
+  const startImageUrlsRefresh = useCallback((targetEditor: NonNullable<typeof editor>) => {
+    const controller = new AbortController();
+    imagePollControllers.current.add(controller);
+    void refreshImageUrls(targetEditor, controller.signal)
+      .catch(() => {
+        const fileIds = new Set<string>();
+        targetEditor.state.doc.descendants(node => {
+          if (node.type.name === "noteImage" && node.attrs["data-file-id"]) {
+            fileIds.add(String(node.attrs["data-file-id"]));
+          }
+        });
+        for (const fileId of fileIds) {
+          updateNoteImageNodes(targetEditor, fileId, { src: null, scanState: "error" });
+        }
+      })
+      .finally(() => imagePollControllers.current.delete(controller));
+  }, []);
+  useEffect(() => () => {
+    for (const controller of imagePollControllers.current) controller.abort();
+    imagePollControllers.current.clear();
+  }, []);
 
   // Sync TipTap editable state with lock status
   useEffect(() => {
@@ -504,8 +546,10 @@ export default function NoteEditor() {
       setImgError("");
 
       for (const file of imageFiles) {
-        if (file.size > 5 * 1024 * 1024) {
-          setImgError(`"${file.name}" exceeds the 5 MB limit`);
+        try {
+          validateMultipartFile(file, "image");
+        } catch (error) {
+          setImgError(error instanceof Error ? error.message : `Invalid image "${file.name}"`);
           continue;
         }
         const ed = editorRef.current;
@@ -521,7 +565,14 @@ export default function NoteEditor() {
 
         try {
           // 2. Upload the file
-          const { id: fileId, url } = await uploadImage(file);
+          let uploaded: { id: number; url: string | null };
+          if (file.size > 5 * 1024 * 1024) {
+            const multipartFile = await multipart.upload(file, "image");
+            uploaded = await uploadImage(file, multipartFile.fileId);
+          } else {
+            uploaded = await uploadImage(file);
+          }
+          const { id: fileId, url } = uploaded;
 
           // 3. Remove the placeholder paragraph
           const ed2 = editorRef.current;
@@ -551,16 +602,18 @@ export default function NoteEditor() {
             .insertContent({
               type: "noteImage",
               attrs: {
-                src: url,
+                src: url || null,
                 alt: file.name,
                 "data-file-id": fileId,
                 align: "left",
                 width: null,
+                scanState: url ? "available" : "unavailable",
               },
             })
             .run();
 
           markDirty();
+          if (!url) startImageUrlRefresh(ed3, String(fileId));
         } catch (err: any) {
           // Remove the placeholder on failure
           const ed4 = editorRef.current;
@@ -584,7 +637,7 @@ export default function NoteEditor() {
         }
       }
     },
-    [markDirty],
+    [markDirty, multipart.upload, startImageUrlRefresh],
   );
 
   // ── drag-and-drop images onto the paper ───────────────────────────────────
@@ -659,10 +712,11 @@ export default function NoteEditor() {
         lastSavedTitle.current = data.title ?? "";
 
         const html = normalizeLegacy(data.content ?? "");
-        if (editor) {
-          editor.commands.setContent(html, { emitUpdate: false });
-          lastSavedHtml.current = editor.getHTML();
-          refreshImageUrls(editor);
+        const activeEditor = editorRef.current;
+        if (activeEditor && !activeEditor.isDestroyed) {
+          activeEditor.commands.setContent(html, { emitUpdate: false });
+          lastSavedHtml.current = activeEditor.getHTML();
+          startImageUrlsRefresh(activeEditor);
         } else {
           pendingContent.current = html;
         }
@@ -671,18 +725,18 @@ export default function NoteEditor() {
       })
       .catch((err: Error) => setLoadError(err.message || "Failed to load note"))
       .finally(() => setLoading(false));
-  }, [id]); // editor intentionally excluded; handled below
+  }, [id, startImageUrlsRefresh]); // editor intentionally excluded; handled below
 
   // Inject pending content once the editor mounts, then refresh image URLs
   const pendingContent = useRef<string | null>(null);
   useEffect(() => {
-    if (editor && pendingContent.current !== null) {
+    if (editor && !editor.isDestroyed && pendingContent.current !== null) {
       editor.commands.setContent(pendingContent.current, { emitUpdate: false });
       lastSavedHtml.current = editor.getHTML();
       pendingContent.current = null;
-      refreshImageUrls(editor);
+      startImageUrlsRefresh(editor);
     }
-  }, [editor]);
+  }, [editor, startImageUrlsRefresh]);
 
   // ── back navigation ───────────────────────────────────────────────────────
   const goBack = async () => {
@@ -916,6 +970,14 @@ export default function NoteEditor() {
           </button>
         </div>
       )}
+      <MultipartUploadStatus
+        progress={multipart.progress}
+        paused={multipart.paused}
+        onPause={multipart.pause}
+        onResume={multipart.resume}
+        disabled={isLocked}
+        onCancel={() => { void multipart.cancel().catch(error => setImgError(error instanceof Error ? error.message : "Could not cancel image upload")); }}
+      />
 
       {/* Editor body — also the drag-drop target */}
       <div className="ne-body">

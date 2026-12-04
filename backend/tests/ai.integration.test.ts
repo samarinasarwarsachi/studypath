@@ -1,7 +1,7 @@
 // AI integration tests: real Express app + REAL PostgreSQL (a THROWAWAY test database, never production), with Supabase
 // Auth/Storage replaced by in-memory fakes and Gemini replaced by a tiny fake server. Run with:
-//   TEST_DATABASE_URL=postgresql://user:pass@127.0.0.1:5432/sp_test npm test
-// WARNING: this file deletes every user in the database it is pointed at.
+//   $env:TEST_DATABASE_URL='postgresql://postgres@127.0.0.1:15440/studypath_test'; $env:STUDYPATH_TEST_DB_CONFIRM='studypath_test'; npm test
+// The suite resets data only after the confirmed disposable-database guard passes.
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -9,8 +9,9 @@ import { randomBytes } from 'node:crypto';
 import pg from 'pg';
 import type { AddressInfo } from 'node:net';
 import type { makeFakes } from './helpers/fakes.js';
+import { assertDisposableTestDatabaseUrl, assertDisposableTestPool } from './helpers/test-database-safety.js';
 
-const URL = process.env.TEST_DATABASE_URL;
+const URL = assertDisposableTestDatabaseUrl(process.env.TEST_DATABASE_URL);
 const skip = URL ? false : 'set TEST_DATABASE_URL to run integration tests';
 
 // A tiny OpenAI-compatible server so the assistant's success path is tested without a real key.
@@ -80,13 +81,11 @@ async function signUp(name: string, { admin = false }: { admin?: boolean } = {})
 before(async () => {
   if (skip) return;
   pool = new pg.Pool({ connectionString: URL, max: 4 });
+  await assertDisposableTestPool(pool, URL);
   const { __setPoolForTests } = await import('../src/db.js');
   __setPoolForTests(pool);
-  // audit_logs / user_sanctions use ON DELETE RESTRICT on purpose (history must outlive admins): clear them first
-  await pool.query('delete from audit_logs'); await pool.query('delete from user_sanctions');
-  await pool.query(`delete from courses where slug like 'compiler-design%'`);
-  await pool.query('delete from auth.users');                       // cascades through the whole app schema
-  await pool.query('delete from resources'); await pool.query('delete from files'); // shared tables are not owned by one user
+  const { resetIntegrationDatabase } = await import('./helpers/reset-integration-database.js');
+  await resetIntegrationDatabase(pool);
   const { createApp } = await import('../src/app.js');
   const { makeFakes } = await import('./helpers/fakes.js');
   fakes = makeFakes(pool);

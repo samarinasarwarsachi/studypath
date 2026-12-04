@@ -48,6 +48,11 @@ test('AUTH-SIGNUP-001 valid signup moves to mocked OTP verification', async ({ p
     contentType: 'application/json',
     body: JSON.stringify({ ok: true, message: 'A verification code has been e-mailed.' }),
   }));
+  await page.route('**/api/auth/verification-status', route => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ resend_seconds: 0, lock_seconds: 0 }),
+  }));
   await page.route('**/api/auth/verify', route => route.fulfill({
     status: 200,
     contentType: 'application/json',
@@ -62,9 +67,11 @@ test('AUTH-SIGNUP-001 valid signup moves to mocked OTP verification', async ({ p
   await page.getByLabel('Confirm password').fill('Valid123!');
   await page.getByRole('button', { name: 'Sign Up' }).last().click();
 
-  await expect(page.getByText('Verify e-mail')).toBeVisible();
-  await page.getByLabel('6-digit verification or recovery code').fill('123456');
-  await page.getByRole('button', { name: 'Verify' }).click();
+  await expect(page.getByText('Check your email')).toBeVisible();
+  for (const [index, digit] of [...'123456'].entries()) {
+    await page.getByLabel(`Digit ${index + 1} of 6`).fill(digit);
+  }
+  await page.getByRole('button', { name: 'Verify email' }).click();
   await expect(page.getByText('Verified! Please sign in.')).toBeVisible();
 });
 

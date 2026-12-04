@@ -13,7 +13,10 @@ export function getPool() {
   if (!config.db.url) throw new Error('DATABASE_URL is not set');
   pool = new pg.Pool({
     connectionString: config.db.url,
-    ssl: config.db.ssl ? { rejectUnauthorized: false } : false, // Supabase terminates TLS with its own CA
+    ssl: config.db.ssl ? {
+      rejectUnauthorized: true,
+      ...(config.db.sslCa ? { ca: config.db.sslCa.replace(/\\n/g, '\n') } : {}),
+    } : false,
     max: config.db.poolMax,
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 10_000,
@@ -35,6 +38,7 @@ type DbHelpers = {
   rows: (text: string, params?: any[]) => Promise<any[]>;
   one: (text: string, params?: any[]) => Promise<any | null>;
 };
+export type DbTransaction = DbHelpers;
 const wrap = (runner: DbRunner): DbHelpers => ({
   query: (text, params) => runner.query(text, params),
   rows: async (text, params) => (await runner.query(text, params)).rows,

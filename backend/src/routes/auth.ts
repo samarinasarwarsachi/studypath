@@ -8,6 +8,7 @@ import type { AppDependencies } from '../types/app.js';
 import { config } from '../config.js';
 
 const RESEND_COOLDOWN_SECONDS = 60;
+const OTP_FAILED_ATTEMPT_LIMIT = 3;
 
 const maskedEmailHash = (email: string) =>
   createHash('sha256').update(email.trim().toLowerCase()).digest('hex').slice(0, 12);
@@ -51,40 +52,30 @@ const releaseResend = (emailHash: string) =>
 
 const recordIncorrectAttempt = (emailHash: string) =>
   one(
-    `with updated as (
-       insert into auth_verification_attempts(email_hash, failed_attempts, window_started_at)
-       values ($1, 1, now())
-       on conflict (email_hash) do update
-         set failed_attempts = case
-               when auth_verification_attempts.window_started_at <= now() - interval '15 minutes'
-                 or auth_verification_attempts.locked_until <= now() then 1
-               else auth_verification_attempts.failed_attempts + 1
-             end,
-             window_started_at = case
-               when auth_verification_attempts.window_started_at <= now() - interval '15 minutes'
-                 or auth_verification_attempts.locked_until <= now() then now()
-               else auth_verification_attempts.window_started_at
-             end,
-             locked_until = case
-               when auth_verification_attempts.locked_until > now() then auth_verification_attempts.locked_until
-               else null
-             end
-       returning email_hash, failed_attempts, window_started_at, locked_until
-     ),
-     locked as (
-       update auth_verification_attempts a
-          set locked_until = now() + interval '5 minutes'
-         from updated u
-        where a.email_hash = u.email_hash
-          and u.failed_attempts >= 3
-          and u.locked_until is null
-        returning a.email_hash, a.failed_attempts, a.locked_until
-     )
-     select coalesce(l.failed_attempts, u.failed_attempts) as failed_attempts,
-            extract(epoch from greatest(coalesce(l.locked_until, u.locked_until) - now(), interval '0 seconds'))::int as lock_seconds,
-            coalesce(l.locked_until, u.locked_until) as locked_until
-       from updated u
-       left join locked l on l.email_hash = u.email_hash`,
+    `insert into auth_verification_attempts(email_hash, failed_attempts, window_started_at)
+     values ($1, 1, now())
+     on conflict (email_hash) do update
+       set failed_attempts = case
+             when auth_verification_attempts.window_started_at <= now() - interval '15 minutes'
+               or coalesce(auth_verification_attempts.locked_until <= now(), false) then 1
+             else auth_verification_attempts.failed_attempts + 1
+           end,
+           window_started_at = case
+             when auth_verification_attempts.window_started_at <= now() - interval '15 minutes'
+               or coalesce(auth_verification_attempts.locked_until <= now(), false) then now()
+             else auth_verification_attempts.window_started_at
+           end,
+           locked_until = case
+             when auth_verification_attempts.locked_until > now() then auth_verification_attempts.locked_until
+             when auth_verification_attempts.window_started_at <= now() - interval '15 minutes'
+               or coalesce(auth_verification_attempts.locked_until <= now(), false) then null
+             when auth_verification_attempts.failed_attempts + 1 >= ${OTP_FAILED_ATTEMPT_LIMIT}
+               then now() + interval '5 minutes'
+             else null
+           end
+     returning failed_attempts,
+               extract(epoch from greatest(locked_until - now(), interval '0 seconds'))::int as lock_seconds,
+               locked_until`,
     [emailHash],
   );
 
@@ -144,7 +135,12 @@ export default function authRoutes({ auth }: Pick<AppDependencies, 'auth'>) {
       try {
         await query('update users set username = $2 where id = $1', [userId, name]);
       } catch (err) {
-        await auth.deleteUser(userId);
+        try {
+          await query('select public.complete_empty_storage_account_deletion($1)', [userId]);
+          await auth.deleteUser(userId);
+        } catch (error) {
+          console.error('[auth] signup rollback cleanup failed:', error instanceof Error ? error.name : 'unknown');
+        }
         if (err.code === '23505') bad('Username already taken', 409);
         throw err;
       }
@@ -181,7 +177,7 @@ export default function authRoutes({ auth }: Pick<AppDependencies, 'auth'>) {
       }
       throw new HttpError(400, 'Invalid or expired code', 'INVALID_OTP', {
         failed_attempts: result?.failed_attempts || 1,
-        attempts_remaining: Math.max(0, 3 - (result?.failed_attempts || 1)),
+        attempts_remaining: Math.max(0, OTP_FAILED_ATTEMPT_LIMIT - (result?.failed_attempts || 1)),
       });
     }
   }));
@@ -306,7 +302,7 @@ export default function authRoutes({ auth }: Pick<AppDependencies, 'auth'>) {
       securityLog('reset_failed', email, { reason: 'wrong_code' });
       throw new HttpError(400, 'Invalid or expired code', 'INVALID_OTP', {
         failed_attempts: result?.failed_attempts || 1,
-        attempts_remaining: Math.max(0, 3 - (result?.failed_attempts || 1)),
+        attempts_remaining: Math.max(0, OTP_FAILED_ATTEMPT_LIMIT - (result?.failed_attempts || 1)),
       });
     }
   }));

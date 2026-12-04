@@ -4,18 +4,24 @@
   "description": "StudyPath project",
   "main": "index.js",
   "scripts": {
-    "dev": "concurrently -k -n BACKEND,FRONTEND \"npm run dev --prefix backend\" \"node scripts/wait-for-backend.cjs && npm run dev --prefix frontend\"",
+    "dev": "concurrently -k -n BACKEND,FRONTEND,WORKER \"npm run dev --prefix backend\" \"node scripts/wait-for-backend.cjs && npm run dev --prefix frontend\" \"npx wrangler dev --config cloudflare-worker/wrangler.toml\"",
     "build": "npm run build --prefix backend && npm run build --prefix frontend",
     "db:migrate": "npm run db:migrate --prefix backend",
     "typecheck": "npm run typecheck --prefix backend && npm run typecheck --prefix frontend",
     "test": "npm test --prefix backend",
-    "test:auth": "npm run test:auth --prefix backend && npm run test:auth --prefix frontend"
+    "test:auth": "npm run test:auth --prefix backend && npm run test:auth --prefix frontend",
+    "test:storage:verify": "npm run test:storage:verify --prefix backend",
+    "test:storage:unit": "npm run test:storage:unit --prefix backend",
+    "test:storage:integration": "npm run test:storage:integration --prefix backend",
+    "test:storage:database": "npm run test:storage:database --prefix backend",
+    "test:storage:live": "npm run test:storage:live --prefix backend"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "type": "commonjs",
   "devDependencies": {
-    "concurrently": "^10.0.6"
+    "concurrently": "^10.0.6",
+    "supabase": "^3.5.0"
   }
 }
