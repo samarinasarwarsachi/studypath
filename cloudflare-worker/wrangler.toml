@@ -1,25 +1,29 @@
+
 name = "studypath-private-files"
 main = "src/index.ts"
 compatibility_date = "2026-12-03"
 
+# Default environment: Local development
 [vars]
 B2_REGION = "eu-central-003"
 B2_S3_ENDPOINT = "https://s3.eu-central-003.backblazeb2.com"
 B2_BUCKET = "studypath-resources"
 STUDYPATH_API_URL = "http://127.0.0.1:4000"
-STUDYPATH_ALLOWED_ORIGINS = "http://localhost:5173"
+STUDYPATH_ALLOWED_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173"
 
-# Local-only test environment. Run with `wrangler dev --env storage-test --local`.
-# Never deploy this environment; it is restricted to the disposable test bucket.
+# Disposable storage test environment.
+# Use only with: wrangler dev --env storage-test --local
 [env.storage-test.vars]
 B2_REGION = "eu-central-003"
 B2_S3_ENDPOINT = "https://s3.eu-central-003.backblazeb2.com"
 B2_BUCKET = "studypath-storage-test"
 STUDYPATH_API_URL = "http://127.0.0.1:4000"
-STUDYPATH_ALLOWED_ORIGINS = "http://localhost:5173,http://[::1]:5173"
+STUDYPATH_ALLOWED_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173,http://[::1]:5173"
 
-# Set these in .dev.vars for local development
-# or with wrangler secret put for deployment:
+# Secrets:
 # CLOUDFLARE_FILE_SIGNING_SECRET
 # B2_APPLICATION_KEY_ID
 # B2_APPLICATION_KEY
+#
+# Local development: cloudflare-worker/.dev.vars
+# Production: configure using wrangler secret put
