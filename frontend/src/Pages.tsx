@@ -993,7 +993,6 @@ export function Notes() {
               {cols.map(c => (
                 <div key={c} style={{ position: 'relative' }}>
                   <Link className="tile" to={'/notes/' + encodeURIComponent(c)}>
-                    <span style={{ fontSize: 26 }}>🗂️</span>
                     <span style={{ fontWeight: 800 }}>{c}</span>
                   </Link>
                   <KebabMenu
@@ -1144,7 +1143,7 @@ export function Collection() {
     <div>
       <div className="page-hero">
         <div className="page-hero__info">
-          <h1><span>📁</span> {name}</h1>
+          <h1>{name}</h1>
           <p>{L(ns).length} note{L(ns).length === 1 ? '' : 's'} in this collection</p>
         </div>
         <div className="page-hero__actions">
