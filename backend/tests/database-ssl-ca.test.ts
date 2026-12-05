@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { resolveDatabaseSslCa } from '../src/config/database-ssl-ca.js';
@@ -10,6 +11,14 @@ const certificate = [
   'test-certificate-content',
   '-----END CERTIFICATE-----',
 ].join('\n');
+
+test('database SSL CA loads the bundled Supabase certificate when the override is empty', () => {
+  const bundledCertificate = readFileSync(
+    new URL('../certs/prod-ca-2021.crt', import.meta.url),
+    'utf8',
+  );
+  assert.equal(resolveDatabaseSslCa(''), bundledCertificate);
+});
 
 test('database SSL CA accepts PEM certificate content with escaped newlines', () => {
   assert.equal(resolveDatabaseSslCa(certificate.replace(/\n/g, '\\n')), certificate);

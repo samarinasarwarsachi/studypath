@@ -16,7 +16,7 @@
     "chat:migrate-encryption": "tsx scripts/migrate-ai-chat-encryption.ts",
     "ai:check": "tsx scripts/ai-check.ts",
     "ai:eval": "tsx eval/run.ts",
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && node scripts/copy-database-ssl-ca.mjs",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test --test-concurrency=1 tests/unit.test.ts tests/test-database-safety.test.ts tests/storage.test.ts tests/database-ssl-ca.test.ts tests/auth-email.test.ts tests/crypto.test.ts tests/folders.test.ts tests/sharing.test.ts tests/ai.test.ts tests/ai.integration.test.ts tests/integration.test.ts",
     "test:auth": "tsx --test --test-concurrency=1 tests/auth.test.ts",

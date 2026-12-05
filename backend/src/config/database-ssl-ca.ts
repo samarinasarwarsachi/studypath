@@ -1,9 +1,11 @@
 import { readFileSync } from 'node:fs';
 
-export function resolveDatabaseSslCa(value: string | undefined): string {
-  if (!value) return '';
+const bundledDatabaseSslCaUrl = new URL('../../certs/prod-ca-2021.crt', import.meta.url);
 
-  const configured = value.trim();
+export function resolveDatabaseSslCa(value: string | undefined): string {
+  const configured = value?.trim();
+  if (!configured) return readFileSync(bundledDatabaseSslCaUrl, 'utf8');
+
   if (configured.startsWith('-----BEGIN CERTIFICATE-----')) {
     return configured.replace(/\\n/g, '\n');
   }

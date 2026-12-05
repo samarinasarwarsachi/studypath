@@ -77,6 +77,8 @@ React (Vite :5173) ──/api──▶ Express (:4000) ──pg Pool──▶ Su
 
 8. In Connect → Session pooler, copy the PostgreSQL connection string if using the session pooler. Use the connection details appropriate for your network and deployment. URL-encode special characters in the database password (for example, `@` becomes `%40`).
 
+The repository includes Supabase's public database CA certificate at `backend/certs/prod-ca-2021.crt`. Teammates do not need to download the certificate separately: the backend loads it automatically when `DATABASE_SSL_CA` is blank. To use a different CA, set `DATABASE_SSL_CA` to a certificate file path or inline PEM content. TLS certificate verification remains enabled.
+
 ## 3. Environment Variables and Running Locally
 
 ### Backend
