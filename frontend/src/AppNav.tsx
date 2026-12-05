@@ -143,7 +143,7 @@ export default function AppNav({
     </NavLink>
   );
 
-  return (
+   return (
     <>
       <header className="appbar">
         <button
@@ -163,13 +163,37 @@ export default function AppNav({
           StudyPath
         </Link>
 
-        <Link to="/profile" className="appbar__avatar" title="View profile">
-          {me?.avatar_url ? (
-            <img src={me.avatar_url} alt="" />
-          ) : (
-            <span>{(me?.username || "S").slice(0, 1).toUpperCase()}</span>
-          )}
-        </Link>
+        <div className="appbar__actions">
+          <Link
+            to="/notifications"
+            className="appbar__icon"
+            title="Notifications"
+            aria-label="Notifications"
+          >
+            <Icon name="bell" />
+            {unread > 0 && (
+              <b className="appbar__badge">{unread > 99 ? "99+" : unread}</b>
+            )}
+          </Link>
+
+          <Link to="/profile" className="appbar__avatar" title="View profile">
+            {me?.avatar_url ? (
+              <img src={me.avatar_url} alt="" />
+            ) : (
+              <span>{(me?.username || "S").slice(0, 1).toUpperCase()}</span>
+            )}
+          </Link>
+
+          <button
+            type="button"
+            className="appbar__icon appbar__logout"
+            onClick={onLogout}
+            title="Sign out"
+            aria-label="Sign out"
+          >
+            <Icon name="logout" />
+          </button>
+        </div>
       </header>
 
       <div

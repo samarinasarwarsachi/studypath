@@ -705,15 +705,11 @@ return (
 
 <div>
 
-<div className="page-hero">
-
-<div className="page-hero__info">
+<div className="page-head">
 
 <h1>Notifications</h1>
 
 <p>{unreadList.length ? `${unreadList.length} unread update${unreadList.length === 1 ? '' : 's'}` : 'You are all caught up.'}</p>
-
-</div>
 
 {unreadList.length > 0 && (
 
@@ -1065,11 +1061,9 @@ export function Notes() {
   };
   return (
     <div>
-      <div className="page-hero">
-        <div className="page-hero__info">
+      <div className="page-head">
           <h1>My Study Notes</h1>
           <p>Organize, create, and review class notes and daily schedules.</p>
-        </div>
       </div>
       <Search v={q} set={setQ} ph="Search by note title or keyword…" />
       {q ? (
@@ -1476,11 +1470,9 @@ export function Courses() {
   const [res] = useLoad('/courses?all=1&q=' + encodeURIComponent(q), [q]), [mine] = useLoad('/my-courses');
   return (
     <div>
-      <div className="page-hero">
-        <div className="page-hero__info">
+      <div className="page-head">
           <h1>Courses</h1>
           <p>Browse courses, explore video playlists, and save favorites to your collection.</p>
-        </div>
       </div>
       <Search v={q} set={setQ} ph="Type a course or playlist name…" />
       {showAll && (
@@ -2021,15 +2013,12 @@ return (
 
 <div>
 
-<div className="page-hero">
+<div className="page-head">
 
-<div className="page-hero__info">
 
 <h1>Settings & Preferences</h1>
 
 <p>Manage themes, account credentials, and study network preferences.</p>
-
-</div>
 
 </div>
 

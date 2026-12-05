@@ -176,13 +176,10 @@ export function Books(_props: { me?: any }) {
 
   return (
     <div>
-      <BackButton br={br} />
             {br.curId === null || searching ? (
-        <div className="page-hero fd-hero">
-          <div className="page-hero__info">
+        <div className="page-head">
             <h1>Books</h1>
             <p>Keep your books on a shelf, sort them into folders, and track what you have read. To find a book other members share, search in Messages.</p>
-          </div>
         </div>
       ) : <FolderHero br={br} />}
       <SharingStatus />

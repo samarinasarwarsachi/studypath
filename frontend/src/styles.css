@@ -1661,3 +1661,20 @@ a.card:hover {
 @media (max-width: 860px) {
   .notes-actions { grid-template-columns: 1fr; }
 }
+
+/* ---------- Centered card-less page headings (Notes, Courses, Books, Research) ---------- */
+.page-head {
+  text-align: center;
+  margin: 8px 0 24px;
+}
+.page-head h1 {
+  margin: 0 0 6px;
+  justify-content: center;
+  font-size: clamp(26px, 3vw, 34px);
+}
+.page-head p {
+  margin: 0 auto;
+  max-width: 620px;
+  color: var(--ink2);
+  font-size: 14px;
+}
