@@ -125,89 +125,146 @@ const COV = ['linear-gradient(#0e3b5c,#1b6a8f)', 'linear-gradient(#ff6b4a,#4b3f8
 export const Auth = (props: Omit<React.ComponentProps<typeof Landing>, 'lamp'>) => <Landing {...props} lamp={<Lamp />} />;
 
 /* ---------- Home ---------- */
+const FLOW_STEPS = [
+  {
+    to: '/courses',
+    label: 'Find a course',
+    sub: 'Browse playlists & Q&A',
+    paths: ['M22 10 12 5 2 10l10 5 10-5z', 'M6 12v5c3 2 9 2 12 0v-5'],
+  },
+  {
+    to: '/notes',
+    label: 'Organize notes',
+    sub: 'Notebooks & daily to-dos',
+    paths: ['M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z', 'M14 3v5h5', 'M9 13h6', 'M9 17h6'],
+  },
+  {
+    to: '/assistant',
+    label: 'Ask the AI',
+    sub: 'Explain a topic fast',
+    center: true,
+    paths: ['M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z', 'M19 16l.7 1.8 1.8.7-1.8.7L19 21l-.7-1.8-1.8-.7 1.8-.7z'],
+  },
+  {
+    to: '/books',
+    label: 'Build your shelf',
+    sub: 'Save books & papers',
+    paths: ['M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z', 'M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z'],
+  },
+  {
+    to: '/messages',
+    label: 'Study together',
+    sub: 'Chat & request resources',
+    paths: ['M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-3.6-.8L3 21l1.9-5.1A8.4 8.4 0 0 1 3.5 11.5 8.5 8.5 0 0 1 12 3a8.5 8.5 0 0 1 9 8.5Z', 'M8 10.5h8', 'M8 14h5'],
+  },
+];
 
 export function Home({ me }: { me: any }) {
+  const n = useNavigate();
+  const [q, setQ] = useState('');
+  const [pop] = useLoad('/courses');
+  const [mine] = useLoad('/my-courses');
 
-const n = useNavigate(), [q, setQ] = useState(''), [pop] = useLoad('/courses');
+  const displayName = me?.full_name || me?.username || 'Student';
+  const streak = Number(me?.streak || 0);
+  const myCourses = L(mine);
+  const featured = (myCourses.length ? myCourses : L(pop)).slice(0, 4);
+  const coursesTitle = 'Course Progress';
 
-const displayName = me?.full_name || me?.username || 'Student';
+  const onSearch = (e: React.FormEvent) => {
+    e.preventDefault();
+    n('/courses?q=' + encodeURIComponent(q));
+  };
 
-const quick = [
+  return (
+    <div>
+      <section className="home-hero">
+        <div className="home-hero__body">
+          <h1>Welcome {displayName}</h1>
+          <p>{me?.bio || 'Pick up where you left off — explore courses, organize notes, and keep your study flow steady.'}</p>
+          <div className="home-hero__meta">
+            <span className="home-streak">
+              🔥 {streak > 0 ? `${streak}-day streak` : 'Start your streak today'}
+            </span>
+            <Link className="pill alt sm" to="/profile">Visit My Profile</Link>
+          </div>
+        </div>
+        <div className="home-hero__art" aria-hidden="true">
+          <span className="home-hero__cone" />
+          <Lamp />
+        </div>
+      </section>
 
-['Courses', '/courses'],
+      <section className="home-sec">
+        <div className="home-sec__head">
+          <h2 className="home-sec__title">How To Get Started</h2>
+        </div>
+        <div className="home-flow">
+          <div className="home-flow__track">
+            {FLOW_STEPS.map(s => (
+              <Link
+                key={s.to}
+                to={s.to}
+                className={`home-flow__step${s.center ? ' is-center' : ''}`}
+              >
+                <span className="home-flow__dot" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    {s.paths.map(d => <path key={d} d={d} />)}
+                  </svg>
+                </span>
+                <span className="home-flow__label">{s.label}</span>
+                <span className="home-flow__sub">{s.sub}</span>
+              </Link>
+            ))}
+          </div>
+        </div>
+      </section>
 
-['Notes', '/notes'],
+      <section className="home-sec">
+        <div className="home-sec__head">
+          <h2 className="home-sec__title">{coursesTitle}</h2>
+          <Link className="pill alt sm" to={myCourses.length ? '/courses' : '/courses?all=1'}>
+            See all
+          </Link>
+        </div>
+        {featured.length ? (
+          <div className="home-courses">
+            {featured.map((c: any) => (
+              <Link key={c.id} className="home-course" to={'/courses/' + c.id}>
+                <span className="home-course__tag">{c.category || 'Course'}</span>
+                <div>
+                  <div className="home-course__title">{c.title}</div>
+                  <div className="home-course__desc">
+                    {c.description || 'Explore playlists, topics, and Q&A →'}
+                  </div>
+                </div>
+              </Link>
+            ))}
+          </div>
+        ) : (
+          <div className="card c">
+            <p style={{ margin: 0, color: 'var(--ink2)' }}>Courses will appear here once loaded.</p>
+          </div>
+        )}
+      </section>
 
-['Books', '/books'],
-
-['AI Assistant', '/assistant'],
-
-] as const;
-
-return (
-
-<div>
-
-<section className="home-hero">
-
-<div className="home-hero__body">
-
-<span className="home-hero__eyebrow">StudyPath Workspace</span>
-
-<h1>Welcome back, {displayName}</h1>
-
-<p>{me?.bio || 'Pick up where you left off — explore courses, organize notes, or ask your AI Study Assistant.'}</p>
-
-<div className="home-hero__actions">
-
-<Link className="pill" to="/assistant">Ask AI Assistant</Link>
-
-<Link className="pill alt" to="/profile">Visit My Profile</Link>
-
-</div>
-
-</div>
-
-<div className="home-hero__art" aria-hidden="true">
-
-<Lamp />
-
-</div>
-
-</section>
-
-<Search v={q} set={setQ} ph="Search courses by name or topic…" onEnter={() => n('/courses?q=' + encodeURIComponent(q))} />
-
-<div className="home-quick">
-
-{quick.map(([label, to]) => (
-
-<Link key={to} className="home-quick__card" to={to}>
-
-<span>{label}</span>
-
-<span aria-hidden="true">→</span>
-
-</Link>
-
-))}
-
-</div>
-
-<div className="section-head">
-
-<h2>Popular Courses</h2>
-
-<Link className="pill alt sm" to="/courses?all=1">See All Courses →</Link>
-
-</div>
-
-<Tiles list={pop} to={c => '/courses/' + c.id} />
-
-</div>
-
-);
-
+      <section className="home-sec">
+        <div className="home-sec__head">
+          <h2 className="home-sec__title">Search</h2>
+        </div>
+        <form className="home-search" onSubmit={onSearch}>
+          <span className="home-search__icon" aria-hidden="true">🔍</span>
+          <input
+            value={q}
+            placeholder="Search courses, playlists, or topics…"
+            aria-label="Search courses"
+            onChange={e => setQ(e.target.value)}
+          />
+          <button type="submit" className="pill sm">Search</button>
+        </form>
+      </section>
+    </div>
+  );
 }
 
 /* ---------- Profile ---------- */
