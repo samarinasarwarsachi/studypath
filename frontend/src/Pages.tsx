@@ -6,6 +6,7 @@ import { api, logout, useLoad, validateMultipartFile, type MultipartCategory } f
 import { MultipartUploadStatus, useMultipartUpload } from './MultipartUploadControl';
 import { GOALS } from './content';
 import Landing from './Landing';
+import lampFinal from './assets/lamp_final.png';
 
 const L = (x: any): any[] => Array.isArray(x) ? x : [];
 const ago = (d: string | number | Date) => {
@@ -102,8 +103,7 @@ const Goals = () => <div className="goals">{GOALS.map((g: any) => <div key={g.id
 
 // Your own picture: save it as src/assets/lamp.png (or .webp / .jpg / .svg) and it replaces
 // the drawing below automatically. Delete the file to go back to the drawing.
-const lampFiles = import.meta.glob<string>('./assets/lamp.{png,webp,jpg,jpeg,svg}', { eager: true, import: 'default' });
-const lampSrc = Object.values(lampFiles)[0];
+const lampSrc = lampFinal;
 const Lamp = () => lampSrc ? <img className="lamp-img" src={lampSrc} alt="" /> : (
   <svg width="120" height="120" viewBox="0 0 120 120">
     <path d="M70 6c-22 0-36 14-36 30h72c0-16-14-30-36-30z" fill="#1d2a22" /><ellipse cx="70" cy="36" rx="30" ry="6" fill="#f2b64c" />
@@ -268,7 +268,11 @@ export function Home({ me }: { me: any }) {
 }
 
 /* ---------- Profile ---------- */
-
+const TIER_MEDAL: Record<string, string> = {
+  Bronze: '🥉',
+  Silver: '🥈',
+  Golden: '🥇',
+};
 
 export function Profile({ me, setMe }: { me: any; setMe: (profile: any) => void }) {
   const [ed, setEd] = useState(false);
@@ -281,11 +285,14 @@ export function Profile({ me, setMe }: { me: any; setMe: (profile: any) => void 
   const [er, setEr] = useState('');
   const [busy, setBusy] = useState(false);
   const multipart = useMultipartUpload();
-  const [nt] = useLoad('/notifications');
+
+  const [mem] = useLoad('/membership');
+  const [myCourses] = useLoad('/my-courses');
+  const [myBooks] = useLoad('/items?kind=book');
+  const [myPapers] = useLoad('/items?kind=paper');
+  const [myNotes] = useLoad('/notes');
 
   if (!me) return null;
-
-  const unread = L(nt).filter(x => !x.read).length;
 
   const save = async () => {
     setEr('');
@@ -354,120 +361,216 @@ export function Profile({ me, setMe }: { me: any; setMe: (profile: any) => void 
     }
   };
 
-  const workspace = [
-    ['Courses', '📚', '/courses', 'Browse courses and community Q&A'],
-    ['Notes', '📝', '/notes', 'Organize your study notes and to-dos'],
-    ['Books', '📖', '/books', 'Explore textbooks and sharing resources'],
-    ['Research', '🔬', '/research', 'Explore papers and research collections'],
-  ] as const;
+  const tier = mem?.tier || me.tier || 'Bronze';
+  const points = Number(mem?.points ?? me.points ?? 0);
+  const progress = mem?.progress;
+  const tiers = L(mem?.tiers).length
+    ? L(mem?.tiers)
+    : [
+        { name: 'Bronze', min_points: 0 },
+        { name: 'Silver', min_points: 50 },
+        { name: 'Golden', min_points: 150 },
+      ];
+  const rightCount = Number(mem?.stats?.right_count || 0);
+  const wrongCount = Number(mem?.stats?.wrong_count || 0);
+  const ratedTotal = rightCount + wrongCount;
+  const rightRate = ratedTotal > 0 ? `${Math.round((rightCount / ratedTotal) * 100)}%` : '—';
+  const streak = Number(me.streak || 0);
+  const streakBest = Number(me.streak_best || streak);
+
+  const library = [
+    {
+      title: 'My Courses',
+      to: '/courses',
+      count: `${L(myCourses).length} course${L(myCourses).length === 1 ? '' : 's'}`,
+      paths: ['M22 10 12 5 2 10l10 5 10-5z', 'M6 12v5c3 2 9 2 12 0v-5'],
+    },
+    {
+      title: 'My Books',
+      to: '/books',
+      count: `${L(myBooks).length} book${L(myBooks).length === 1 ? '' : 's'}`,
+      paths: ['M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z', 'M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z'],
+    },
+    {
+      title: 'Research Papers',
+      to: '/research',
+      count: `${L(myPapers).length} paper${L(myPapers).length === 1 ? '' : 's'}`,
+      paths: ['M9 3h6', 'M10 3v6L4.5 19a1.5 1.5 0 0 0 1.3 2.2h12.4a1.5 1.5 0 0 0 1.3-2.2L14 9V3', 'M7.5 14h9'],
+    },
+    {
+      title: 'My Notes',
+      to: '/notes',
+      count: `${L(myNotes).length} note${L(myNotes).length === 1 ? '' : 's'}`,
+      paths: ['M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z', 'M14 3v5h5', 'M9 13h6', 'M9 17h6'],
+    },
+  ];
 
   return (
     <div>
-      <div className="card profile-hero">
-        <Link to="/notifications" className="bellb profile-bell" aria-label="Notifications">
-          🔔{unread > 0 && <i>{unread}</i>}
-        </Link>
+      <div className="profile-top">
+        <div className="card profile-hero">
+          <div className="profile-avatar">
+            <div className="avbig">
+              {me.avatar_url ? (
+                <img src={me.avatar_url} alt="Profile" />
+              ) : (
+                <span>{(me.full_name || me.username || '?').slice(0, 1).toUpperCase()}</span>
+              )}
+            </div>
 
-        <div className="avwrap profile-avatar">
-          <div className="avbig">
-            {me.avatar_url ? (
-              <img src={me.avatar_url} alt="Profile" />
-            ) : (
-              <span>{(me.full_name || me.username || '?').slice(0, 1).toUpperCase()}</span>
-            )}
-          </div>
+            <label className="pill alt sm avatar-upload">
+              {busy ? 'Uploading...' : 'Change picture'}
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/gif,image/webp"
+                disabled={busy}
+                onChange={e => {
+                  changeAvatar(e.target.files?.[0]);
+                  e.currentTarget.value = '';
+                }}
+              />
+            </label>
 
-          <label className="pill alt sm avatar-upload">
-            {busy ? 'Uploading...' : 'Change picture'}
-            <input
-              type="file"
-              accept="image/png,image/jpeg,image/gif,image/webp"
-              disabled={busy}
-              onChange={e => {
-                changeAvatar(e.target.files?.[0]);
-                e.currentTarget.value = '';
+            <MultipartUploadStatus
+              progress={multipart.progress}
+              paused={multipart.paused}
+              onPause={multipart.pause}
+              onResume={multipart.resume}
+              onCancel={() => {
+                void multipart.cancel().catch(e =>
+                  setEr(e instanceof Error ? e.message : 'Could not cancel avatar upload')
+                );
               }}
             />
-          </label>
-
-          <MultipartUploadStatus
-            progress={multipart.progress}
-            paused={multipart.paused}
-            onPause={multipart.pause}
-            onResume={multipart.resume}
-            onCancel={() => {
-              void multipart.cancel().catch(e =>
-                setEr(e instanceof Error ? e.message : 'Could not cancel avatar upload')
-              );
-            }}
-          />
-        </div>
-
-        <div className="profile-hero-info">
-          <h1>{me.full_name || me.username}</h1>
-          <p className="profile-username">@{me.username}</p>
-          <p className="profile-email">{me.email}</p>
-
-          <p className="profile-bio">
-            {me.bio || 'No bio added yet. Add a short summary of your study focuses and academic goals.'}
-          </p>
-
-          <div className="profile-badges">
-            <span className="badge">Status: {me.status || 'Studying'}</span>
-            <span className="badge">Resource Sharing: {me.sharing ? 'Active' : 'Off'}</span>
           </div>
 
-          <button
-            className="pill sm profile-edit-btn"
-            onClick={() => {
-              setEr('');
-              setF({
-                full_name: me.full_name || '',
-                username: me.username,
-                bio: me.bio || '',
-                status: me.status || '',
-              });
-              setEd(true);
-            }}
-          >
-            Edit Profile
-          </button>
-        </div>
-      </div>
+          <div className="profile-hero-info">
+            <h1>{me.full_name || me.username}</h1>
+            <p className="profile-username">@{me.username}</p>
+            <p className="profile-email">{me.email}</p>
 
-      <div className="card profile-sharing">
-        <div>
-          <b>Resource Sharing</b>
-          <p>Allow students to find resources in your collection.</p>
+            <p className="profile-bio">
+              {me.bio || 'No bio added yet. Add a short summary of your study focuses and academic goals.'}
+            </p>
+
+            <div className="profile-actions-row">
+              <span className="profile-chip">{me.status || 'Studying'}</span>
+              <span className={`profile-chip${me.sharing ? ' is-on' : ''}`}>
+                {me.sharing ? 'Sharing on' : 'Sharing off'}
+              </span>
+              <button
+                type="button"
+                className="pill sm"
+                onClick={() => {
+                  setEr('');
+                  setF({
+                    full_name: me.full_name || '',
+                    username: me.username,
+                    bio: me.bio || '',
+                    status: me.status || '',
+                  });
+                  setEd(true);
+                }}
+              >
+                Edit Profile
+              </button>
+            </div>
+          </div>
         </div>
 
-        <button
-          className={'pill sm' + (me.sharing ? '' : ' alt')}
-          aria-pressed={!!me.sharing}
-          onClick={() => changeSharing(!me.sharing)}
-        >
-          {me.sharing ? 'Sharing on' : 'Sharing off'}
-        </button>
+        <div className="profile-tier-card">
+          <div className="profile-tier-head">
+            <span className="profile-tier-medal" aria-hidden="true">{TIER_MEDAL[tier] || '🏅'}</span>
+            <div>
+              <h2>{tier} member</h2>
+              <p>
+                {points} point{points === 1 ? '' : 's'}
+                {progress?.next ? ` · ${progress.pointsToNext} to ${progress.next}` : ' · Top tier'}
+              </p>
+            </div>
+          </div>
+
+          <div className="profile-tier-bar" aria-label="Tier progress">
+            <i style={{ width: `${progress?.percent ?? 0}%` }} />
+          </div>
+
+          <div className="profile-tier-steps">
+            {tiers.map((t: any) => (
+              <span key={t.name} className={t.name === tier ? 'is-cur' : ''}>
+                {t.name} · {t.min_points}
+              </span>
+            ))}
+          </div>
+        </div>
       </div>
 
       <Err e={er} />
 
-      <div className="workspace-heading">
-        <h2>Workspace Hub</h2>
-        <p>Quick access to your learning resources.</p>
+      <div className="profile-stats">
+        <div className="card profile-stat">
+          <b>{mem?.rank ? `#${mem.rank}` : '—'}</b>
+          <span>Community rank</span>
+        </div>
+        <div className="card profile-stat">
+          <b>{points}</b>
+          <span>Membership points</span>
+        </div>
+        <div className="card profile-stat">
+          <b>{ratedTotal}</b>
+          <span>Rated shares</span>
+        </div>
+        <div className="card profile-stat">
+          <b>{rightRate}</b>
+          <span>Right-resource rate</span>
+        </div>
       </div>
 
-      <div className="grid grid2 workspace-grid">
-        {workspace.map(([title, icon, to, desc]) => (
-          <Link key={title} className="card workspace-card" to={to}>
-            <span className="workspace-icon">{icon}</span>
+      <div className="profile-mid">
+        <div className="card profile-streak-card">
+          <div className="profile-streak-main">
+            <span className="profile-streak-flame" aria-hidden="true">🔥</span>
             <div>
-              <b>{title}</b>
-              <small>{desc}</small>
+              <b>{streak} day{streak === 1 ? '' : 's'}</b>
+              <small>Current streak · best {streakBest}</small>
             </div>
-          </Link>
-        ))}
+          </div>
+          <span className="badge">{me.timezone || 'Daily streak'}</span>
+        </div>
+
+        <div className="card profile-sharing">
+          <div>
+            <b>Resource Sharing</b>
+            <p>Classmates can find books and papers in your collection. You appear in search as {tier}.</p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={!!me.sharing}
+            aria-label="Toggle resource sharing"
+            className={`profile-switch${me.sharing ? ' is-on' : ''}`}
+            onClick={() => changeSharing(!me.sharing)}
+          />
+        </div>
       </div>
+
+      <section className="profile-library">
+        <h2>My Library</h2>
+        <div className="profile-lib-grid">
+          {library.map(item => (
+            <Link key={item.to} className="profile-lib-card" to={item.to}>
+              <span className="profile-lib-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  {item.paths.map(d => <path key={d} d={d} />)}
+                </svg>
+              </span>
+              <span className="profile-lib-meta">
+                <b>{item.title}</b>
+                <small>{item.count}</small>
+              </span>
+            </Link>
+          ))}
+        </div>
+      </section>
 
       {me.role === 'admin' && (
         <div className="profile-admin">
@@ -537,6 +640,7 @@ export function Profile({ me, setMe }: { me: any; setMe: (profile: any) => void 
     </div>
   );
 }
+
 //notifications
 export function Notifications() {
 
