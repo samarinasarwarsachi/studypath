@@ -1,3 +1,4 @@
+// PATH: StudyPath/frontend/src/PdfReader.tsx  (replace the whole file with this)
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as pdfjs from 'pdfjs-dist';
 import 'pdfjs-dist/web/pdf_viewer.css';
@@ -10,15 +11,12 @@ type Mark =
   | { id: string; kind: 'text'; page: number; color: string; x: number; y: number; text: string };
 type Mode = 'select' | 'highlight' | 'pen' | 'text' | 'eraser';
 type ColorTarget = 'highlight' | 'pen' | 'text';
+type PenMark = Extract<Mark, { kind: 'pen' }>;
+type Box = { w: number; h: number };
 type PdfDocument = Awaited<ReturnType<typeof pdfjs.getDocument>['promise']>;
 type TextItem = { value: string; x: number; y: number; width: number; height: number };
 
 const COLORS = ['#ffe36b', '#91e6b5', '#8fd5ff', '#ffaccc', '#c7a4ff'];
-const COLOR_TARGETS: { id: ColorTarget; name: string; short: string }[] = [
-  { id: 'highlight', name: 'Highlight', short: 'H' },
-  { id: 'pen', name: 'Pen', short: 'P' },
-  { id: 'text', name: 'Text', short: 'T' },
-];
 const INITIAL_COLORS: Record<ColorTarget, string> = {
   highlight: COLORS[0],
   pen: COLORS[0],
@@ -27,6 +25,44 @@ const INITIAL_COLORS: Record<ColorTarget, string> = {
 const markId = () => crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
 const clamp = (v: number) => Math.max(0, Math.min(100, v));
 const PAGE_SCALE = 1.25;
+// Set once when this file is loaded (the app loads it early, while idle), not on every open.
+pdfjs.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).toString();
+const ERASER_RADIUS_PX = 10;   // how big the rubber is
+const ERASER_STEP_PX = 3;      // strokes are cut into pieces about this long, so only the touched part disappears
+
+const toPx = (p: Point, box: Box): Point => ({ x: p.x * box.w / 100, y: p.y * box.h / 100 });
+function distToSegment(p: Point, a: Point, b: Point) {
+  const dx = b.x - a.x, dy = b.y - a.y, len2 = dx * dx + dy * dy;
+  const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2));
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+}
+/** Rub out only the part of a pen stroke under the eraser. Returns null when the eraser did not touch the stroke,
+ *  otherwise the pieces of the stroke that are left (0, 1 or more strokes). */
+function erasePen(mark: PenMark, position: Point, box: Box): PenMark[] | null {
+  const c = toPx(position, box);
+  const px = mark.points.map(p => toPx(p, box));
+  let touched = px.length === 1 && Math.hypot(px[0].x - c.x, px[0].y - c.y) < ERASER_RADIUS_PX;
+  for (let i = 0; i < px.length - 1 && !touched; i++) if (distToSegment(c, px[i], px[i + 1]) < ERASER_RADIUS_PX) touched = true;
+  if (!touched) return null;
+  const dense: Point[] = [];
+  mark.points.forEach((a, i) => {
+    dense.push(a);
+    const b = mark.points[i + 1];
+    if (!b) return;
+    const steps = Math.floor(Math.hypot((b.x - a.x) * box.w / 100, (b.y - a.y) * box.h / 100) / ERASER_STEP_PX);
+    for (let s = 1; s <= steps; s++) { const t = s / (steps + 1); dense.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }); }
+  });
+  const pieces: PenMark[] = [];
+  let run: Point[] = [];
+  const flush = () => { if (run.length > 1) pieces.push({ ...mark, id: markId(), points: run }); run = []; };
+  for (const p of dense) {
+    const q = toPx(p, box);
+    if (Math.hypot(q.x - c.x, q.y - c.y) < ERASER_RADIUS_PX) flush(); else run.push(p);
+  }
+  flush();
+  if (pieces.length === 1 && pieces[0].points.length === dense.length) return null; // nothing was actually removed
+  return pieces;
+}
 
 function storageKey(file: string) { return `studypath:pdf-marks:${file}`; }
 function splitSearchText(value: string, query: string): { value: string; match: boolean }[] {
@@ -53,22 +89,39 @@ function loadMarks(file: string): Mark[] {
   }
 }
 
-function PdfPage({ doc, pageNumber, marks, query, mode, color, zoom, onAdd, onErase, onSearchResults }: {
+function PdfPage({ doc, pageNumber, marks, query, mode, color, zoom, pageBox, forceRender, onAdd, onErase, onSearchResults }: {
   doc: PdfDocument; pageNumber: number; marks: Mark[]; query: string; mode: Mode; color: string; zoom: number;
-  onAdd: (mark: Mark) => void; onErase: (page: number, point: Point) => void;
+  pageBox: Box | null; forceRender: boolean;
+  onAdd: (mark: Mark) => void; onErase: (page: number, point: Point, box: Box) => void;
   onSearchResults: (page: number, matches: number) => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const pageEl = useRef<HTMLDivElement>(null);
   const textLayerEl = useRef<HTMLDivElement>(null);
   const drawing = useRef<Point[]>([]);
+  const erasing = useRef(false);
+  const frame = useRef(0);
   const draftFinished = useRef(false);
+  const [live, setLive] = useState<Point[]>([]);          // the stroke being drawn right now (shown while the mouse is still down)
+  const [near, setNear] = useState(false);                // pages are only drawn when they are close to the screen
+  const active = near || forceRender;
   const [text, setText] = useState<TextItem[]>([]);
   const [viewportSize, setViewportSize] = useState({ width: 0, height: 0, scale: 1 });
   const [availableWidth, setAvailableWidth] = useState(0);
   const [draft, setDraft] = useState<{ x: number; y: number; kind: 'text' } | null>(null);
   const [selection, setSelection] = useState<{ text: string; left: number; top: number } | null>(null);
   const [copyError, setCopyError] = useState(false);
+
+  useEffect(() => {
+    const el = pageEl.current;
+    if (!el) return;
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) setNear(true);
+    }, { root: el.closest('.pdf-pages'), rootMargin: '800px 0px' });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  useEffect(() => () => { if (frame.current) cancelAnimationFrame(frame.current); }, []);
 
   useEffect(() => {
     const container = pageEl.current?.parentElement;
@@ -82,6 +135,7 @@ function PdfPage({ doc, pageNumber, marks, query, mode, color, zoom, onAdd, onEr
   }, []);
 
   useEffect(() => {
+    if (!active || availableWidth <= 0) return;
     let cancelled = false;
     let renderTask: ReturnType<Awaited<ReturnType<typeof doc.getPage>>['render']> | undefined;
     setText([]);
@@ -127,7 +181,7 @@ function PdfPage({ doc, pageNumber, marks, query, mode, color, zoom, onAdd, onEr
       renderTask?.cancel();
       textLayerEl.current?.replaceChildren();
     };
-  }, [doc, pageNumber, zoom, availableWidth]);
+  }, [doc, pageNumber, zoom, availableWidth, active]);
 
   const q = query.trim().toLocaleLowerCase();
   const matchingText = useMemo(() => text.reduce((count, item) => count + splitSearchText(item.value, q).filter(part => part.match).length, 0), [q, text]);
@@ -221,14 +275,33 @@ function PdfPage({ doc, pageNumber, marks, query, mode, color, zoom, onAdd, onEr
     draftFinished.current = true;
     setDraft(null);
   };
+  const eraseAt = (position: Point) => {
+    const rect = pageEl.current?.getBoundingClientRect();
+    if (rect) onErase(pageNumber, position, { w: rect.width, h: rect.height });
+  };
+  const showLive = () => { frame.current = 0; setLive([...drawing.current]); };
   const down = (event: React.PointerEvent) => {
     const position = point(event);
     if (!position) return;
     if (mode === 'pen') {
       drawing.current = [position];
+      setLive([position]);
       event.currentTarget.setPointerCapture(event.pointerId);
     } else if (mode === 'eraser') {
-      onErase(pageNumber, position);
+      erasing.current = true;                       // keep rubbing out while the mouse moves with the button held
+      event.currentTarget.setPointerCapture(event.pointerId);
+      eraseAt(position);
+    }
+  };
+  const move = (event: React.PointerEvent) => {
+    if (mode === 'pen' && drawing.current.length) {
+      const position = point(event);
+      if (!position) return;
+      drawing.current.push(position);
+      if (!frame.current) frame.current = requestAnimationFrame(showLive); // draw the line while the mouse is down
+    } else if (mode === 'eraser' && erasing.current) {
+      const position = point(event);
+      if (position) eraseAt(position);
     }
   };
   const placeDraft = (event: React.MouseEvent<HTMLDivElement>) => {
@@ -243,9 +316,15 @@ function PdfPage({ doc, pageNumber, marks, query, mode, color, zoom, onAdd, onEr
       onAdd({ id: markId(), kind: 'pen', page: pageNumber, color, points: drawing.current });
     }
     drawing.current = [];
+    erasing.current = false;
+    if (frame.current) { cancelAnimationFrame(frame.current); frame.current = 0; }
+    setLive(previous => previous.length ? [] : previous);
   };
+  const placeholder: React.CSSProperties | undefined = viewportSize.width === 0 && pageBox
+    ? { width: pageBox.w * zoom * Math.min(1, availableWidth > 0 ? availableWidth / pageBox.w : 1), height: pageBox.h * zoom * Math.min(1, availableWidth > 0 ? availableWidth / pageBox.w : 1) }
+    : undefined;
 
-  return <section className="pdf-page" ref={pageEl} data-page={pageNumber} onMouseUp={handleSelection}>
+  return <section className="pdf-page" ref={pageEl} data-page={pageNumber} style={placeholder} onMouseUp={handleSelection}>
     <canvas ref={canvas} />
     <div className="pdf-text-layer textLayer" ref={textLayerEl} aria-label={`Text on page ${pageNumber}`} style={{ width: viewportSize.width, height: viewportSize.height, '--scale-factor': viewportSize.scale } as React.CSSProperties} />
     {searchRects.map((rect, index) => <div key={index} className="pdf-search-hit pdf-hit" data-page={pageNumber} style={{ left: `${rect.x}%`, top: `${rect.y}%`, width: `${rect.w}%`, height: `${rect.h}%` }} />)}
@@ -259,18 +338,14 @@ function PdfPage({ doc, pageNumber, marks, query, mode, color, zoom, onAdd, onEr
         : mark.kind === 'pen'
           ? <polyline key={mark.id} points={mark.points.map(position => `${position.x},${position.y}`).join(' ')} fill="none" stroke={mark.color} strokeWidth=".35" strokeLinecap="round" strokeLinejoin="round" />
           : null)}
+      {live.length > 1 && <polyline points={live.map(position => `${position.x},${position.y}`).join(' ')} fill="none" stroke={color} strokeWidth=".35" strokeLinecap="round" strokeLinejoin="round" />}
     </svg>
     <div
       className={`pdf-interaction pdf-interaction--${mode}`}
       aria-hidden="true"
       onPointerDown={down}
       onClick={placeDraft}
-      onPointerMove={event => {
-        if (mode === 'pen' && drawing.current.length) {
-          const position = point(event);
-          if (position) drawing.current.push(position);
-        }
-      }}
+      onPointerMove={move}
       onPointerUp={up}
       onPointerCancel={up}
     />
@@ -306,9 +381,9 @@ function PdfPage({ doc, pageNumber, marks, query, mode, color, zoom, onAdd, onEr
 export function PdfReader({ src, fileName }: { src: string; fileName: string }) {
   const [doc, setDoc] = useState<PdfDocument | null>(null);
   const [error, setError] = useState('');
+  const [pageBox, setPageBox] = useState<Box | null>(null);
   const [mode, setMode] = useState<Mode>('select');
   const [colors, setColors] = useState<Record<ColorTarget, string>>(INITIAL_COLORS);
-  const [colorTarget, setColorTarget] = useState<ColorTarget>('highlight');
   const [query, setQuery] = useState('');
   const [zoom, setZoom] = useState(1);
   const [currentPage, setCurrentPage] = useState(1);
@@ -317,6 +392,8 @@ export function PdfReader({ src, fileName }: { src: string; fileName: string }) 
   const [searchCursor, setSearchCursor] = useState(-1);
   const pagesEl = useRef<HTMLDivElement>(null);
   const searchTotal = Object.values(searchCounts).reduce((total, count) => total + count, 0);
+  // The colour palette belongs to the tool that is switched on. With no drawing tool on, there is nothing to colour.
+  const paletteTarget: ColorTarget | null = mode === 'highlight' || mode === 'pen' || mode === 'text' ? mode : null;
 
   useEffect(() => {
     setMarks(loadMarks(fileName));
@@ -331,15 +408,32 @@ export function PdfReader({ src, fileName }: { src: string; fileName: string }) 
   }, [fileName, marks]);
   useEffect(() => {
     let live = true;
+    let loadingTask: ReturnType<typeof pdfjs.getDocument> | undefined;
     setDoc(null);
     setError('');
+    setPageBox(null);
     setSearchCounts({});
-    pdfjs.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).toString();
-    const loadingTask = pdfjs.getDocument(src);
-    loadingTask.promise.then(loaded => {
+    const open = (source: string | { data: ArrayBuffer }) => {
+      // Big range chunks = fewer round trips to the file server, so the first page shows sooner.
+      const task = pdfjs.getDocument((typeof source === 'string' ? { url: source, rangeChunkSize: 1 << 20 } : source) as any);
+      loadingTask = task;
+      return task.promise;
+    };
+    (async () => {
+      let loaded: PdfDocument;
+      try {
+        // Show the first pages while the rest is still downloading (no need to wait for the whole file first).
+        loaded = await open(src);
+      } catch (streamError) {
+        if (!live) return;
+        // Some storage servers refuse partial downloads: fall back to downloading the whole file once.
+        const res = await fetch(src);
+        if (!res.ok) throw streamError;
+        loaded = await open({ data: await res.arrayBuffer() });
+      }
       if (live) setDoc(loaded);
       else void loaded.destroy();
-    }).catch(loadError => {
+    })().catch(loadError => {
       if (live) {
         console.error('Could not open PDF.', loadError);
         setError('This PDF could not be opened. Download it and try again.');
@@ -347,17 +441,34 @@ export function PdfReader({ src, fileName }: { src: string; fileName: string }) 
     });
     return () => {
       live = false;
-      void loadingTask.destroy();
+      void loadingTask?.destroy();
     };
   }, [src]);
+  useEffect(() => {
+    if (!doc) return;
+    let live = true;
+    // The size of page 1 is used as the empty box for pages that have not been drawn yet.
+    doc.getPage(1).then(page => {
+      const viewport = page.getViewport({ scale: PAGE_SCALE });
+      if (live) setPageBox({ w: viewport.width, h: viewport.height });
+    }).catch(() => { /* the empty boxes just keep their default size */ });
+    return () => { live = false; };
+  }, [doc]);
 
   const pageMarks = (page: number) => marks.filter(mark => mark.page === page);
   const add = (mark: Mark) => setMarks(previous => [...previous, mark]);
-  const erase = (page: number, position: Point) => setMarks(previous => previous.filter(mark => {
-    if (mark.page !== page) return true;
-    if (mark.kind === 'highlight') return !mark.rects.some(rect => position.x >= rect.x && position.x <= rect.x + rect.w && position.y >= rect.y && position.y <= rect.y + rect.h);
-    if (mark.kind === 'pen') return !mark.points.some(point => Math.hypot(point.x - position.x, point.y - position.y) < 3);
-    return Math.hypot(mark.x - position.x, mark.y - position.y) > 4;
+  /** Rub out only what is under the eraser: a piece of a pen line, one line of a highlight, or a text box. */
+  const erase = (page: number, position: Point, box: Box) => setMarks(previous => previous.flatMap((mark): Mark[] => {
+    if (mark.page !== page) return [mark];
+    if (mark.kind === 'highlight') {
+      const kept = mark.rects.filter(rect => !(position.x >= rect.x && position.x <= rect.x + rect.w && position.y >= rect.y && position.y <= rect.y + rect.h));
+      return kept.length === mark.rects.length ? [mark] : kept.length ? [{ ...mark, rects: kept }] : [];
+    }
+    if (mark.kind === 'pen') return erasePen(mark, position, box) ?? [mark];
+    const at = toPx({ x: mark.x, y: mark.y }, box), c = toPx(position, box);
+    const width = Math.min(box.w * 0.32, mark.text.length * 8 + 10), height = mark.text.split('\n').length * 20 + 6;
+    const hit = c.x >= at.x - 6 && c.x <= at.x + width + 6 && c.y >= at.y - 6 && c.y <= at.y + height + 6;
+    return hit ? [] : [mark];
   }));
   const reportSearch = (page: number, matches: number) => setSearchCounts(previous => {
     if (previous[page] === matches) return previous;
@@ -381,6 +492,8 @@ export function PdfReader({ src, fileName }: { src: string; fileName: string }) 
     ['text', 'T', 'Add text box'],
     ['eraser', '⌫', 'Erase annotation'],
   ];
+  /** Click a tool to switch it on; click the same tool again to switch it off (back to selecting text). */
+  const pickTool = (id: Mode) => setMode(current => current === id ? 'select' : id);
 
   useEffect(() => {
     if (!query) {
@@ -405,36 +518,23 @@ export function PdfReader({ src, fileName }: { src: string; fileName: string }) 
   return <div className="pdf-reader">
     <div className="pdf-tools" role="toolbar" aria-label="PDF reader tools">
       <button className={mode === 'select' ? 'on' : ''} aria-pressed={mode === 'select'} title="Select text" onClick={() => setMode('select')}>↖<span>Select text</span></button>
-      {tools.map(([id, icon, label]) => <button key={id} className={mode === id ? 'on' : ''} aria-pressed={mode === id} title={label} onClick={() => {
-        setMode(id);
-        if (id === 'highlight' || id === 'pen' || id === 'text') setColorTarget(id);
-      }}>{icon}<span>{label}</span></button>)}
-      <span className="pdf-color-controls" role="group" aria-label="Annotation colors">
-        <span className="pdf-color-targets">
-          {COLOR_TARGETS.map(target => <button
-            key={target.id}
-            className={colorTarget === target.id ? 'on' : ''}
-            title={`Choose ${target.name} color`}
-            aria-label={`Choose ${target.name} color`}
-            aria-pressed={colorTarget === target.id}
-            onClick={() => setColorTarget(target.id)}
-          ><i style={{ backgroundColor: colors[target.id] }} />{target.short}</button>)}
+      {tools.map(([id, icon, label]) => <button key={id} className={mode === id ? 'on' : ''} aria-pressed={mode === id} title={mode === id ? `${label} (click again to switch off)` : label} onClick={() => pickTool(id)}>{icon}<span>{label}</span></button>)}
+      {paletteTarget && <span className="pdf-color-controls" role="group" aria-label="Annotation colors">
+        <span className="pdf-colors" aria-label={`Preset colors for ${paletteTarget}`}>
+          {COLORS.map(value => <button key={value} className={colors[paletteTarget] === value ? 'on' : ''} style={{ backgroundColor: value }} aria-label={`Set ${paletteTarget} color to ${value}`} aria-pressed={colors[paletteTarget] === value} onClick={() => setColors(previous => ({ ...previous, [paletteTarget]: value }))} />)}
         </span>
-        <span className="pdf-colors" aria-label={`Preset colors for ${colorTarget}`}>
-          {COLORS.map(value => <button key={value} className={colors[colorTarget] === value ? 'on' : ''} style={{ backgroundColor: value }} aria-label={`Set ${colorTarget} color to ${value}`} aria-pressed={colors[colorTarget] === value} onClick={() => setColors(previous => ({ ...previous, [colorTarget]: value }))} />)}
-        </span>
-        <label className="pdf-gradient-picker" title={`Choose custom ${colorTarget} color`}>
+        <label className="pdf-gradient-picker" title={`Choose custom ${paletteTarget} color`}>
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M12 2.8a9.2 9.2 0 1 0 0 18.4h1.2a2.1 2.1 0 0 0 1.5-3.5c-.8-.9-.2-2.2 1-2.2h1.5a3.1 3.1 0 0 0 3.1-3.1c0-5.3-4.1-9.6-8.3-9.6Z" fill="#fff" stroke="#71838a" strokeWidth="1.2" />
             <circle cx="7.5" cy="11.5" r="1.5" fill="#f06464" />
             <circle cx="9.5" cy="7.5" r="1.5" fill="#f4b942" />
             <circle cx="14" cy="7" r="1.5" fill="#58b77a" />
             <circle cx="17.5" cy="10" r="1.5" fill="#5688d8" />
-            <path d="M5 17 18.5 8" stroke={colors[colorTarget]} strokeWidth="2" strokeLinecap="round" />
+            <path d="M5 17 18.5 8" stroke={colors[paletteTarget]} strokeWidth="2" strokeLinecap="round" />
           </svg>
-          <input type="color" value={colors[colorTarget]} aria-label={`Custom ${colorTarget} color`} onChange={event => setColors(previous => ({ ...previous, [colorTarget]: event.target.value }))} />
+          <input type="color" value={colors[paletteTarget]} aria-label={`Custom ${paletteTarget} color`} onChange={event => setColors(previous => ({ ...previous, [paletteTarget]: event.target.value }))} />
         </label>
-      </span>
+      </span>}
       <div className="pdf-page-controls" aria-label="Page navigation">
         <button title="Previous page" aria-label="Previous page" disabled={!doc || currentPage <= 1} onClick={() => goToPage(currentPage - 1)}>↑</button>
         <span>{currentPage} / {doc?.numPages || '—'}</span>
@@ -457,8 +557,6 @@ export function PdfReader({ src, fileName }: { src: string; fileName: string }) 
       }}>Clear marks</button>
     </div>
     {error && <p className="err" role="alert">{error}</p>}
-    {!doc && !error && <p className="c pdf-loading">Loading PDF…</p>}
-    <div className="pdf-pages" ref={pagesEl}>
       {doc && Array.from({ length: doc.numPages }, (_, index) => <PdfPage
         key={index + 1}
         doc={doc}
@@ -466,12 +564,13 @@ export function PdfReader({ src, fileName }: { src: string; fileName: string }) 
         marks={pageMarks(index + 1)}
         query={query}
         mode={mode}
-        color={colors[mode === 'highlight' || mode === 'pen' || mode === 'text' ? mode : colorTarget]}
+        color={colors[paletteTarget ?? 'highlight']}
         zoom={zoom}
+        pageBox={pageBox}
+        forceRender={!!query.trim()}
         onAdd={add}
         onErase={erase}
         onSearchResults={reportSearch}
       />)}
     </div>
-  </div>;
 }

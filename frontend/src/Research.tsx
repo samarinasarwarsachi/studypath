@@ -1,11 +1,16 @@
+// PATH: StudyPath/frontend/src/Research.tsx  (replace the whole file with this)
 import React, { useMemo, useState } from 'react';
 import { api, useLoad, validateMultipartFile } from './api';
-import { acceptDoi, apa, bibtex, bibtexAll, cleanDoi, lookupDoi } from './citation';
+import { apa, bibtex, bibtexAll, cleanDoi } from './citation';
+import { guessPaper } from './paperMeta';
+import { Dropdown, FieldCombobox, type DropdownOption, type FieldGroup } from './Dropdown';
+import { mergeFieldGroups } from './researchFields';
+import { ResourceCard, RenameItem, deleteItem } from './ResourceCard';
 import { Err, L, LoadError, Modal, Okay, SHARE_CONFIRM, ShareConsent, SharingStatus, msgOf, openMyFile, tagList } from './shared';
-import { BackButton, Crumbs, FolderHero, FolderSelect, FolderTiles, LocationChip, dragProps, useFolderBrowser, type Browser } from './Folders';
+import { Crumbs, FolderHero, FolderSelect, FolderTiles, LocationChip, useFolderBrowser, type Browser } from './Folders';
 import './resources.css';
 import './research.css';
-import { MultipartUploadStatus, useMultipartUpload } from './MultipartUploadControl';
+import { useMultipartUpload } from './MultipartUploadControl';
 
 /* Research hub: personal paper library only (favourites, tags, notes, citations, saved file), organised in Drive-style folders. No reading-status tracking, no stats tiles, no Discover tab. */
 
@@ -16,41 +21,31 @@ type Paper = {
 
 const thisYear = new Date().getFullYear();
 
+/* The one search bar: pick what it should look at. "All" is the universal search. */
+type SearchBy = 'all' | 'title' | 'author' | 'keywords' | 'year' | 'journal' | 'recent';
+const SEARCH_BY: { id: SearchBy; label: string; hint: string }[] = [
+  { id: 'all', label: 'All', hint: 'Search title, author, keywords, journal, year or DOI' },
+  { id: 'title', label: 'Title', hint: 'Search by title' },
+  { id: 'author', label: 'Author', hint: 'Search by author name' },
+  { id: 'keywords', label: 'Keywords', hint: 'Search by keyword' },
+  { id: 'year', label: 'Year', hint: 'Search by year, e.g. 2023' },
+  { id: 'journal', label: 'Journal / Conference', hint: 'Type Journal or Conference' },
+  { id: 'recent', label: 'Recently added', hint: 'Latest papers first. Type to narrow them down' },
+];
+const SEARCH_OPTIONS: DropdownOption[] = SEARCH_BY.map(o => ({ value: o.id, label: o.label }));
+const VENUE_OPTIONS: DropdownOption[] = [{ value: 'Journal', label: 'Journal' }, { value: 'Conference', label: 'Conference' }];
+
 const metaLine = (p: { author: string; year: number | null; publication_name: string | null }) =>
   [p.author || 'Unknown author', p.year, p.publication_name].filter(Boolean).join(' · ');
-const DoiLink = ({ doi }: { doi: string | null }) => !doi ? null : cleanDoi(doi)
+// DOIs made by StudyPath itself (10.5555/sp.…) are not registered at doi.org, so they are shown as text, not as a link that would give "not found".
+const isOwnDoi = (doi: string) => /^10\.5555\/sp\./i.test(doi);
+const DoiLink = ({ doi }: { doi: string | null }) => !doi ? null : cleanDoi(doi) && !isOwnDoi(doi)
   ? <a className="doi" href={'https://doi.org/' + doi} target="_blank" rel="noreferrer">DOI ↗</a>
-  : <span className="doi" title="Dummy DOI (no link)">DOI: {doi}</span>;
-
-/* ---------- One paper in my library ---------- */
-function PaperCard({ p, where, onOpen, onRead, onPatch }: { p: Paper; where?: React.ReactNode; onOpen: () => void; onRead: () => void; onPatch: (body: Record<string, unknown>) => void }) {
-  return (
-    <div className="rp card" {...dragProps({ t: 'item', id: p.id })}>
-      <div className="rp-main">
-        <div className="rp-title"><b>{p.title}</b></div>
-        <div className="rp-meta">{metaLine(p)}</div>
-        <div className="rp-chips">
-          {where}
-          {p.field && <span className="badge field">{p.field}</span>}
-          {p.has_file && <span className={`badge${p.file_status === 'ready' ? ' ready' : ''}`}>
-            {p.file_status === 'ready' ? '📎 File available' : p.file_status === 'quarantined' ? '📎 Legacy file unavailable' : '📎 File unavailable'}
-          </span>}
-          {p.tags.map(t => <span key={t} className="tag">#{t}</span>)}
-          <DoiLink doi={p.doi} />
-        </div>
-      </div>
-      <div className="rp-side">
-        <button className={'star' + (p.is_favorite ? ' on' : '')} aria-pressed={p.is_favorite} aria-label={p.is_favorite ? 'Remove from favourites' : 'Add to favourites'} title={p.is_favorite ? 'Remove from favourites' : 'Add to favourites'} onClick={() => onPatch({ is_favorite: !p.is_favorite })}>{p.is_favorite ? '★' : '☆'}</button>
-        {p.has_file && p.file_status === 'ready' && <button className="pill sm" onClick={onRead} aria-label={`Open and read ${p.title}`}>📖 Open &amp; read</button>}
-        <button className="pill alt sm" onClick={onOpen}>Details</button>
-      </div>
-    </div>
-  );
-}
+  : <span className="doi" title={isOwnDoi(doi) ? 'DOI made by StudyPath (not registered at doi.org)' : 'Dummy DOI (no link)'}>DOI: {doi}</span>;
 
 /* ---------- Details: notes, tags, citation, file ---------- */
 function PaperModal({ p, br, onClose, onChanged }: { p: Paper; br: Browser; onClose: () => void; onChanged: () => void }) {
-  const [fav, setFav] = useState(p.is_favorite), [folderId, setFolderId] = useState<number | null>(p.folder_id);
+  const [folderId, setFolderId] = useState<number | null>(p.folder_id);
   const [notes, setNotes] = useState(p.notes ?? ''), [tagsText, setTagsText] = useState(p.tags.join(', '));
   const [style, setStyle] = useState<'apa' | 'bib'>('apa'), [hasFile, setHasFile] = useState(p.has_file);
   const [fileStatus, setFileStatus] = useState(p.file_status);
@@ -63,7 +58,7 @@ function PaperModal({ p, br, onClose, onChanged }: { p: Paper; br: Browser; onCl
   const save = async () => {
     setBusy(true); setMsg('');
     try {
-      await api('/items/' + p.id, { method: 'PATCH', body: { is_favorite: fav, notes, tags: tagList(tagsText), folder_id: folderId } });
+      await api('/items/' + p.id, { method: 'PATCH', body: { notes, tags: tagList(tagsText), folder_id: folderId } });
       onChanged(); onClose();
     } catch (e) { setMsg(msgOf(e)); }
     setBusy(false);
@@ -75,6 +70,7 @@ function PaperModal({ p, br, onClose, onChanged }: { p: Paper; br: Browser; onCl
   const attach = async (file?: File) => {
     if (!file) return;
     if (!window.confirm(SHARE_CONFIRM)) return;
+    setBusy(true);
     try {
       if (file.size > 20 * 1024 * 1024) {
         validateMultipartFile(file, 'paper');
@@ -90,6 +86,7 @@ function PaperModal({ p, br, onClose, onChanged }: { p: Paper; br: Browser; onCl
       }
       setHasFile(true); setMsg(''); setStatus(''); onChanged();
     } catch (e) { setMsg(msgOf(e)); }
+    finally { setBusy(false); }
   };
   const read = async () => { try { await openMyFile(p.id); setMsg(''); } catch (e) { setMsg(msgOf(e)); } };
   const detach = async () => { try { await api(`/items/${p.id}/file`, { method: 'DELETE' }); setHasFile(false); setFileStatus(null); setFileId(null); onChanged(); } catch (e) { setMsg(msgOf(e)); } };
@@ -114,18 +111,12 @@ function PaperModal({ p, br, onClose, onChanged }: { p: Paper; br: Browser; onCl
     } catch (e) { setMsg(msgOf(e)); }
     finally { setBusy(false); }
   };
-  const remove = async () => {
-    if (!window.confirm('Remove this paper from your library?')) return;
-    try { await api('/items/' + p.id, { method: 'DELETE' }); onChanged(); onClose(); } catch (e) { setMsg(msgOf(e)); }
-  };
 
   return (
     <Modal onClose={onClose} label={p.title}>
       <h3>{p.title}</h3>
       <p className="c"><small>{metaLine(p)}</small></p>
       <div className="rp-chips" style={{ justifyContent: 'center' }}>{p.field && <span className="badge field">{p.field}</span>}<DoiLink doi={p.doi} /></div>
-
-      <button className={'pill' + (fav ? '' : ' alt')} aria-pressed={fav} onClick={() => setFav(!fav)}>{fav ? '★ Favourite' : '☆ Favourite'}</button>
 
       <label className="lbl">Folder</label>
       <FolderSelect folders={br.folders} value={folderId} onChange={setFolderId} rootLabel={br.rootLabel} label="Folder" />
@@ -155,49 +146,48 @@ function PaperModal({ p, br, onClose, onChanged }: { p: Paper; br: Browser; onCl
         ) : fileId ? (
           <button className="pill alt sm" disabled={busy} onClick={() => { void deleteFile(); }}>Check deletion</button>
         ) : (
-          <label className="resource-file-picker">Choose file<input type="file" hidden onChange={e => { attach(e.target.files?.[0]); e.currentTarget.value = ''; }} /></label>
+          <label className="resource-file-picker">Choose file<input type="file" hidden disabled={busy} onChange={e => { attach(e.target.files?.[0]); e.currentTarget.value = ''; }} /></label>
         )}
       </div>
-      <MultipartUploadStatus progress={multipart.progress} paused={multipart.paused} onPause={multipart.pause} onResume={multipart.resume} onCancel={() => { void multipart.cancel().catch(e => setMsg(msgOf(e))); }} />
 
       <Err e={msg} />
       {status && <p role="status">{status}</p>}
-      <button className="pill" style={{ width: '100%' }} disabled={busy || multipart.busy} onClick={save}>{busy ? 'Saving…' : 'Save changes'}</button>
-      <button className="pill alt" style={{ width: '100%' }} onClick={remove}>Remove from my library</button>
+      <button className="pill" style={{ width: '100%' }} disabled={busy || multipart.busy} onClick={save}>{busy || multipart.busy ? 'Saving…' : 'Save changes'}</button>
     </Modal>
   );
 }
 
-/* ---------- Add a paper (with DOI auto-fill) ---------- */
-function AddPaper({ fields, br, onClose, onDone }: { fields: string[]; br: Browser; onClose: () => void; onDone: (note?: string) => void }) {
-  const [f, setF] = useState({ doi: '', title: '', author: '', year: '', field: '', publication_name: '', tags: '' });
-  const [file, setFile] = useState<File | null>(null), [agreed, setAgreed] = useState(false), [err, setErr] = useState(''), [busy, setBusy] = useState(false), [looking, setLooking] = useState(false), [hint, setHint] = useState('');
+/* ---------- Add a paper: choose the file first, StudyPath reads title, authors and year from it ---------- */
+function AddPaper({ groups, br, onClose, onDone }: { groups: FieldGroup[]; br: Browser; onClose: () => void; onDone: (note?: string) => void }) {
+  const [f, setF] = useState({ title: '', author: '', year: '', venue: '' as '' | 'Journal' | 'Conference', field: '', tags: '' });
+  const [file, setFile] = useState<File | null>(null), [agreed, setAgreed] = useState(false), [err, setErr] = useState(''), [busy, setBusy] = useState(false), [reading, setReading] = useState(false), [hint, setHint] = useState('');
   const [createdId, setCreatedId] = useState<number | null>(null);
   const multipart = useMultipartUpload();
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value });
 
-  const autofill = async () => {
-    setErr(''); setHint(''); setLooking(true);
-    try {
-      const d = await lookupDoi(f.doi);
-      setF(cur => ({ ...cur, doi: d.doi, title: d.title || cur.title, author: d.author || cur.author, year: d.year ? String(d.year) : cur.year, publication_name: d.publication_name || cur.publication_name }));
-      setHint('Details filled in from the DOI. Please check them.');
-    } catch (e) { setErr(msgOf(e)); }
-    setLooking(false);
+  /* Choosing the file fills Title, Authors, Year and Journal / Conference. The DOI is made by the server when the paper is saved. */
+  const pickFile = async (picked: File | null) => {
+    setFile(picked); setAgreed(false); setErr(''); setHint('');
+    if (!picked) return;
+    setReading(true); // the Add button waits for this quietly (no message), so the form is never saved half-filled
+    const g = await guessPaper(picked);
+    setF(cur => ({ ...cur, title: g.title || cur.title, author: g.author || cur.author, year: g.year ? String(g.year) : cur.year, venue: g.venueType || cur.venue }));
+    setHint(g.title ? 'Title, authors and year were read from the paper. Please check them.' : 'Could not read details from this file. Please type them in.');
+    setReading(false);
   };
 
   const create = async () => {
     setErr('');
-    const title = f.title.trim(), year = f.year.trim(), doi = f.doi.trim();
+    const title = f.title.trim(), year = f.year.trim();
     if (!createdId && !title) return setErr('Title is required');
     if (!createdId && year && (!/^\d{4}$/.test(year) || +year < 1800 || +year > thisYear + 1)) return setErr('Year must be 4 digits, for example 2023');
-    if (!createdId && doi && !acceptDoi(doi)) return setErr('DOI must be 3-200 characters without spaces (real, like 10.1145/3292500.3330701, or dummy, like DUMMY-001)');
+    if (!createdId && !f.venue) return setErr('Choose Journal or Conference');
     if (file && !agreed) return setErr('Please confirm that you have the right to share the file');
     setBusy(true);
     try {
       const made = createdId ? { id: createdId } : await api('/items', { method: 'POST', body: {
-        kind: 'paper', title, author: f.author, field: f.field, publication_name: f.publication_name,
-        year: year ? +year : undefined, doi: doi || undefined, tags: tagList(f.tags), folder_id: br.curId,
+        kind: 'paper', title, author: f.author, field: f.field.trim(), publication_name: f.venue,
+        year: year ? +year : undefined, tags: tagList(f.tags), folder_id: br.curId, // no DOI sent: the server generates a unique one
       } });
       if (!createdId) setCreatedId(made.id);
       if (file) {
@@ -227,25 +217,29 @@ function AddPaper({ fields, br, onClose, onDone }: { fields: string[]; br: Brows
     <Modal onClose={onClose} label="Add a paper">
       <h3>Add a paper</h3>
       <small className="c fd-hint">Saving into: {['📚 ' + br.rootLabel, ...br.trail.map(x => x.name)].join(' › ')}</small>
-      <label className="lbl">DOI (optional)</label>
-      <div className="row"><input value={f.doi} placeholder="Real (10.1145/3292500.3330701) or dummy (DUMMY-001)" onChange={set('doi')} /><button className="pill sm" disabled={!f.doi.trim() || looking} onClick={autofill}>{looking ? '…' : 'Auto-fill'}</button></div>
-      {hint && <small className="c" style={{ display: 'block' }}>{hint}</small>}
-      <input placeholder="Title *" value={f.title} onChange={set('title')} />
-      <input placeholder="Authors (separate with ;  e.g. Vaswani, A.; Shazeer, N.)" value={f.author} onChange={set('author')} />
-      <div className="mrow"><input placeholder="Year" inputMode="numeric" maxLength={4} value={f.year} onChange={set('year')} /><input placeholder="Journal / conference" value={f.publication_name} onChange={set('publication_name')} /></div>
-      <input placeholder="Field (AI/ML, Cyber Security…)" list="rh-fields" value={f.field} onChange={set('field')} />
-      <datalist id="rh-fields">{fields.map(x => <option key={x} value={x} />)}</datalist>
-      <label className="lbl" htmlFor="paper-keywords">Keywords (comma separated, max 8)</label>
-      <input id="paper-keywords" placeholder="transformers, survey, thesis" value={f.tags} onChange={set('tags')} />
+
       <div className="resource-file-row">
-        <span>📎 Attach the paper file (optional):</span>
-        <label className="resource-file-picker">Choose file<input type="file" onChange={e => { setFile(e.target.files?.[0] ?? null); setAgreed(false); e.currentTarget.value = ''; }} /></label>
+        <span>📎 Upload the paper (PDF):</span>
+        <label className="resource-file-picker">Choose file<input type="file" accept="application/pdf,.pdf" onChange={e => { const picked = e.target.files?.[0] ?? null; e.currentTarget.value = ''; void pickFile(picked); }} /></label>
         <span className="resource-file-name">{file?.name || 'No file chosen'}</span>
       </div>
       {file && <ShareConsent checked={agreed} onChange={setAgreed} />}
-      <MultipartUploadStatus progress={multipart.progress} paused={multipart.paused} onPause={multipart.pause} onResume={multipart.resume} onCancel={() => { void multipart.cancel().catch(e => setErr(msgOf(e))); }} />
+      {hint && !reading && <small className="c" style={{ display: 'block' }}>{hint}</small>}
+
+      <label className="lbl" htmlFor="paper-doi">DOI</label>
+      <input id="paper-doi" className="rh-doi-auto" value="" readOnly disabled placeholder="Generated automatically when you add the paper" />
+      <input placeholder="Title *" aria-label="Title" value={f.title} onChange={set('title')} />
+      <input placeholder="Author(s), separate with ;  e.g. Vaswani, A.; Shazeer, N." aria-label="Authors" value={f.author} onChange={set('author')} />
+      <div className="mrow">
+        <input placeholder="Year" aria-label="Year" inputMode="numeric" maxLength={4} value={f.year} onChange={set('year')} />
+        <Dropdown label="Journal or conference" value={f.venue} options={VENUE_OPTIONS} placeholder="Journal / Conference *" onChange={v => setF({ ...f, venue: v as 'Journal' | 'Conference' })} />
+      </div>
+      <FieldCombobox label="Field" value={f.field} groups={groups} placeholder="Field (choose from the list or type your own)" onChange={v => setF(cur => ({ ...cur, field: v }))} />
+      <label className="lbl" htmlFor="paper-keywords">Keywords (comma separated, max 8)</label>
+      <input id="paper-keywords" placeholder="transformers, survey, thesis" value={f.tags} onChange={set('tags')} />
+
       <Err e={err} />
-      <button className="pill" style={{ width: '100%' }} disabled={busy} onClick={create}>{busy ? 'Saving…' : createdId ? 'Retry attachment' : 'Add paper'}</button>
+      <button className="pill" style={{ width: '100%' }} disabled={busy || reading} onClick={create}>{busy ? 'Saving…' : createdId ? 'Retry attachment' : 'Add paper'}</button>
     </Modal>
   );
 }
@@ -253,48 +247,47 @@ function AddPaper({ fields, br, onClose, onDone }: { fields: string[]; br: Brows
 /* ---------- The page ---------- */
 export function Research(_props: { me?: any }) {
   const [mine, rl, loadErr] = useLoad('/items?kind=paper'), [fieldRows] = useLoad('/research-fields');
-  const [lq, setLq] = useState(''), [lfield, setLfield] = useState(''), [lyear, setLyear] = useState(''), [ljournal, setLjournal] = useState(''), [onlyFav, setOnlyFav] = useState(false);
-  const [lsort, setLsort] = useState<'added' | 'title' | 'newest' | 'oldest'>('added');
-  const [adding, setAdding] = useState(false), [open, setOpen] = useState<Paper | null>(null), [msg, setMsg] = useState('');
+  const [lq, setLq] = useState(''), [onlyFav, setOnlyFav] = useState(false);
+  const [by, setBy] = useState<SearchBy>('all'); // what the search bar looks at
+  const [adding, setAdding] = useState(false), [open, setOpen] = useState<Paper | null>(null), [renaming, setRenaming] = useState<Paper | null>(null), [msg, setMsg] = useState('');
 
   const papers: Paper[] = useMemo(() => L(mine), [mine]);
   const br = useFolderBrowser('paper', 'My Research Papers', papers, rl);
   const loading = mine === null; // useLoad starts at null: show "Loading" instead of flashing an empty library
-  const allFields: string[] = useMemo(() => L(fieldRows).map((x: { name: string }) => x.name), [fieldRows]);
-  const libFields = [...new Set(papers.map(p => p.field || 'General'))].sort();
-  const years = [...new Set(papers.flatMap(p => p.year === null ? [] : [p.year]))].sort((a, b) => b - a);
-  const journals = [...new Set(papers.flatMap(p => p.publication_name?.trim() ? [p.publication_name.trim()] : []))].sort((a, b) => a.localeCompare(b));
+  const fieldGroups = useMemo(() => mergeFieldGroups(L(fieldRows).map((x: { name: string }) => x.name)), [fieldRows]);
   const favCount = papers.filter(p => p.is_favorite).length;
 
-  const searching = !!(lq.trim() || lfield || lyear || ljournal || onlyFav); // filters look across every folder, like searching in Google Drive
-  const clearFilters = () => { setLq(''); setLfield(''); setLyear(''); setLjournal(''); setOnlyFav(false); };
+  const searching = !!(lq.trim() || by === 'recent' || onlyFav); // filters look across every folder, like searching in Google Drive
+  const clearFilters = () => { setLq(''); setBy('all'); setOnlyFav(false); };
   const shown = useMemo(() => {
     const q = lq.trim().toLowerCase();
-    const list = papers.filter(p =>
-      (!q || [p.title, p.author, p.publication_name, p.field, p.doi, p.year?.toString(), ...p.tags].filter(Boolean).join(' ').toLowerCase().includes(q))
-      && (!lfield || (p.field || 'General') === lfield)
-      && (!lyear || String(p.year ?? '') === lyear)
-      && (!ljournal || p.publication_name?.trim() === ljournal)
-      && (!onlyFav || p.is_favorite));
-    const yr = (p: Paper, empty: number) => p.year ?? empty;
-    return list.sort((a, b) =>
-      lsort === 'title' ? a.title.localeCompare(b.title)
-        : lsort === 'newest' ? yr(b, -1) - yr(a, -1)
-          : lsort === 'oldest' ? yr(a, 9999) - yr(b, 9999)
-            : new Date(b.added_at).getTime() - new Date(a.added_at).getTime());
-  }, [papers, lq, lfield, lyear, ljournal, onlyFav, lsort]);
+    const haystack = (p: Paper): string => {
+      switch (by) {
+        case 'title': return p.title;
+        case 'author': return p.author;
+        case 'keywords': return p.tags.join(' ');
+        case 'year': return p.year?.toString() ?? '';
+        case 'journal': return p.publication_name ?? '';
+        default: return [p.title, p.author, p.publication_name, p.field, p.doi, p.year?.toString(), ...p.tags].filter(Boolean).join(' ');
+      }
+    };
+    const list = papers.filter(p => (!q || haystack(p).toLowerCase().includes(q)) && (!onlyFav || p.is_favorite));
+    list.sort((a, b) => new Date(b.added_at).getTime() - new Date(a.added_at).getTime()); // newest added first, always
+    return by === 'recent' && !q ? list.slice(0, 10) : list; // "Recently added" with nothing typed = the 10 latest papers
+  }, [papers, lq, by, onlyFav]);
   const visible = searching ? shown : shown.filter(p => (p.folder_id ?? null) === br.curId); // otherwise only what is in the open folder
   const tiles = br.visibleFolders(lq, searching);
   const exportList = searching ? shown : shown.filter(p => br.within(p.folder_id)); // this folder and everything below it
 
   const patch = async (p: Paper, body: Record<string, unknown>) => { try { await api('/items/' + p.id, { method: 'PATCH', body }); rl(); } catch (e) { setMsg(msgOf(e)); } };
+  const remove = async (p: Paper) => { try { if (await deleteItem(p)) { setMsg(''); br.refresh(); } } catch (e) { setMsg(msgOf(e)); } };
   const exportBib = () => {
     const url = URL.createObjectURL(new Blob([bibtexAll(exportList)], { type: 'text/plain' }));
     const a = document.createElement('a'); a.href = url; a.download = 'studypath-library.bib'; a.click(); URL.revokeObjectURL(url);
   };
 
   return (
-        <div>
+    <div>
       {br.curId === null || searching ? (
         <div className="page-head">
           <h1>Research Hub</h1>
@@ -305,16 +298,11 @@ export function Research(_props: { me?: any }) {
       <Err e={msg} />
 
       <div className="toolbar">
-        <div className="search"><input aria-label="Filter your library" value={lq} placeholder="Search title, author, keywords, journal, year or DOI" onChange={e => setLq(e.target.value)} /><span aria-hidden="true">🔍</span></div>
-        <select className="rh-year" aria-label="Filter by year" value={lyear} onChange={e => setLyear(e.target.value)}>
-          <option value="">Any year</option>{years.map(year => <option key={year} value={year}>{year}</option>)}
-        </select>
-        <select className="rh-journal" aria-label="Filter by journal or conference" value={ljournal} onChange={e => setLjournal(e.target.value)}>
-          <option value="">Any journal / conference</option>{journals.map(journal => <option key={journal} value={journal}>{journal}</option>)}
-        </select>
-        <select className="rh-sort" value={lsort} aria-label="Sort" onChange={e => setLsort(e.target.value as typeof lsort)}>
-          <option value="added">Recently added</option><option value="title">Title A–Z</option><option value="newest">Year: newest</option><option value="oldest">Year: oldest</option>
-        </select>
+        <div className="search rh-searchbar">
+          <Dropdown variant="bare" label="Search by" value={by} options={SEARCH_OPTIONS} onChange={v => setBy(v as SearchBy)} />
+          <input aria-label="Search your library" value={lq} inputMode={by === 'year' ? 'numeric' : undefined} placeholder={SEARCH_BY.find(o => o.id === by)?.hint} onChange={e => setLq(e.target.value)} />
+          <span aria-hidden="true">🔍</span>
+        </div>
         <button className="pill sm" onClick={() => setAdding(true)}>＋ Add paper</button>
         <button className="pill alt sm" onClick={br.openNew}>📁 New folder</button>
         <button className="pill alt sm" disabled={!exportList.length} title="Download the papers in this folder (and its subfolders), or the search results, as a BibTeX file" onClick={exportBib}>⬇ Export .bib</button>
@@ -324,23 +312,23 @@ export function Research(_props: { me?: any }) {
         <button aria-pressed={!onlyFav} className={'chip' + (!onlyFav ? ' on' : '')} onClick={() => setOnlyFav(false)}>All<i>{loading ? '–' : papers.length}</i></button>
         <button aria-pressed={onlyFav} className={'chip' + (onlyFav ? ' on' : '')} onClick={() => setOnlyFav(true)}>★ Favourites<i>{loading ? '–' : favCount}</i></button>
       </div>
-      {libFields.length > 1 && <div className="chips">
-        <button className={'chip' + (!lfield ? ' on' : '')} onClick={() => setLfield('')}>All fields</button>
-        {libFields.map(x => <button key={x} className={'chip' + (lfield === x ? ' on' : '')} onClick={() => setLfield(lfield === x ? '' : x)}>{x}</button>)}
-      </div>}
 
       {searching ? <div className="fd-search" role="status">Search results from all folders · <button className="x" onClick={clearFilters}>✕ clear</button></div> : <Crumbs br={br} />}
       <LoadError e={loadErr || br.loadError} onRetry={() => { rl(); br.reloadFolders(); }} />
       {loading && <p className="c" role="status">Loading your library…</p>}
       <FolderTiles br={br} list={tiles} />
-      {!loading && !loadErr && papers.length === 0 && br.folders.length === 0 && <div className="card empty"><h3>Your library is empty</h3><p>Add a paper by hand, or paste its DOI and let StudyPath fill in the details. Make folders to keep similar papers together.</p><button className="pill" onClick={() => setAdding(true)}>＋ Add your first paper</button> <button className="pill alt" onClick={br.openNew}>📁 New folder</button></div>}
+      {!loading && !loadErr && papers.length === 0 && br.folders.length === 0 && <div className="card empty"><h3>Your library is empty</h3><p>Upload a paper and StudyPath fills in its title, authors and year. Make folders to keep similar papers together.</p><button className="pill" onClick={() => setAdding(true)}>＋ Add your first paper</button> <button className="pill alt" onClick={br.openNew}>📁 New folder</button></div>}
       {!loading && !searching && br.curId !== null && visible.length === 0 && tiles.length === 0 && <div className="card fd-empty"><h3>This folder is empty</h3><p>Add a paper here, or drag papers and folders into it.</p></div>}
       {searching && visible.length === 0 && tiles.length === 0 && papers.length > 0 && <p className="c">No papers match these filters.</p>}
-      {visible.map(p => <PaperCard key={p.id} p={p}
+      {visible.map(p => <ResourceCard key={p.id} id={p.id} title={p.title} meta={metaLine(p)}
         where={searching ? <LocationChip br={br} id={p.folder_id} onOpen={() => { clearFilters(); br.open(p.folder_id); }} /> : undefined}
-        onOpen={() => setOpen(p)} onRead={() => openMyFile(p.id).catch(e => setMsg(msgOf(e)))} onPatch={body => patch(p, body)} />)}
+        chips={<>{p.field && <span className="badge field">{p.field}</span>}{p.tags.map(t => <span key={t} className="tag">#{t}</span>)}<DoiLink doi={p.doi} /></>}
+        hasFile={p.has_file} fileStatus={p.file_status} favourite={p.is_favorite}
+        onFavourite={() => patch(p, { is_favorite: !p.is_favorite })} onRead={() => openMyFile(p.id).catch(e => setMsg(msgOf(e)))}
+        onDetails={() => setOpen(p)} onEdit={() => setRenaming(p)} onDelete={() => { void remove(p); }} />)}
 
-      {adding && <AddPaper fields={allFields} br={br} onClose={() => setAdding(false)} onDone={note => { setMsg(note ?? ''); rl(); }} />}
+      {adding && <AddPaper groups={fieldGroups} br={br} onClose={() => setAdding(false)} onDone={note => { setMsg(note ?? ''); rl(); }} />}
+      {renaming && <RenameItem key={renaming.id} id={renaming.id} title={renaming.title} noun="paper" onClose={() => setRenaming(null)} onDone={br.refresh} />}
       {open && <PaperModal key={open.id} p={open} br={br} onClose={() => setOpen(null)} onChanged={br.refresh} />}
     </div>
   );

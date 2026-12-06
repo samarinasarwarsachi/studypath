@@ -1,3 +1,4 @@
+// PATH: StudyPath/frontend/src/shared.tsx  (replace the whole file with this)
 import React, { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { api, logout, useLoad } from './api';
@@ -70,10 +71,30 @@ export const mimeFor = (name?: string, mime?: string) => (mime && mime !== 'appl
 /** Show any signed file URL in the in-app viewer. */
 export const viewFile = (f: ViewerFile) => window.dispatchEvent(new CustomEvent<ViewerFile>(VIEW_EVENT, { detail: f }));
 
+type FileLink = { url: string; name?: string; mime?: string };
+/* The signed file link is kept for one minute (it is valid for 15), so hovering "Open & read" and then clicking it
+   needs only one request, and opening the same file again is instant. */
+const fileLinks = new Map<number, { at: number; link: Promise<FileLink> }>();
+const FILE_LINK_MS = 60_000;
+const fileLinkOf = (itemId: number): Promise<FileLink> => {
+  const hit = fileLinks.get(itemId);
+  if (hit && Date.now() - hit.at < FILE_LINK_MS) return hit.link;
+  const link = api<FileLink>(`/items/${itemId}/file`);
+  fileLinks.set(itemId, { at: Date.now(), link });
+  link.catch(() => fileLinks.delete(itemId));
+  return link;
+};
+/** Get everything ready before the click: the PDF viewer code and the file link. Called when the pointer reaches "Open & read". */
+export const prefetchMyFile = (itemId: number) => {
+  void import('./PdfReader').catch(() => { /* it will load again when the viewer opens */ });
+  void fileLinkOf(itemId).catch(() => { /* the real click shows the error */ });
+};
+
 /** Open the file I saved with a book or paper. It opens in the in-app viewer (no new tab, so nothing can be blocked). */
 export async function openMyFile(itemId: number) {
-  const f = await api<{ url: string; name?: string; mime?: string }>(`/items/${itemId}/file`);
-  if (!f?.url) throw new Error('The file is temporarily unavailable. Please try again.');
+  void import('./PdfReader').catch(() => { /* it will load again when the viewer opens */ }); // start loading the PDF viewer while the file link is being fetched
+  const f = await fileLinkOf(itemId);
+  if (!f?.url) { fileLinks.delete(itemId); throw new Error('The file is temporarily unavailable. Please try again.'); }
   viewFile({ url: f.url, name: f.name || 'File', mime: f.mime });
 }
 
@@ -81,6 +102,14 @@ export function FileViewerHost() {
   const [file, setFile] = useState<ViewerFile | null>(null);
   const [src, setSrc] = useState('');          // what the viewer shows (a local blob when possible)
   const [state, setState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
+
+  useEffect(() => {
+    // Load the PDF viewer code while the app is idle, so the first PDF opens without waiting for it.
+    const warm = () => { void import('./PdfReader').catch(() => { /* retried when a PDF is opened */ }); };
+    const idle = (window as any).requestIdleCallback as undefined | ((cb: () => void) => number);
+    const handle = idle ? idle(warm) : window.setTimeout(warm, 1500);
+    return () => { if (idle) (window as any).cancelIdleCallback?.(handle); else window.clearTimeout(handle); };
+  }, []);
 
   useEffect(() => {
     const on = (e: Event) => setFile((e as CustomEvent<ViewerFile>).detail);
@@ -92,6 +121,12 @@ export function FileViewerHost() {
     if (!file) { setSrc(''); setState('idle'); return; }
     let live = true, blobUrl = '';
     const type = mimeFor(file.name, file.mime);
+    if (type === 'application/pdf') {
+      // The PDF viewer downloads the file itself and shows the first pages while the rest is still arriving,
+      // so there is no need to download the whole file here first.
+      setSrc(file.url); setState('ready');
+      return;
+    }
     setState('loading'); setSrc('');
     (async () => {
       try {
@@ -130,10 +165,9 @@ export function FileViewerHost() {
           <button className="fv__x" aria-label="Close viewer" onClick={() => setFile(null)}>✕</button>
         </div>
         <div className="fv__body">
-          {state === 'loading' && <p className="c fv__msg">Loading file…</p>}
           {state === 'ready' && canShow && isImg && <img className="fv__img" src={src} alt={file.name} />}
           {state === 'ready' && isPdf && (
-            <React.Suspense fallback={<p className="c fv__msg" role="status">Loading PDF viewer…</p>}>
+            <React.Suspense fallback={null}>
               <PdfReader src={src || file.url} fileName={file.name} />
             </React.Suspense>
           )}

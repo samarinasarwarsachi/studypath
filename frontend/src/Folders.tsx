@@ -1,8 +1,10 @@
+// PATH: StudyPath/frontend/src/Folders.tsx  (replace the whole file with this)
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api, useLoad } from './api';
 import { Err, L, Modal, msgOf } from './shared';
 import './folders.css';
+import { Dropdown, type DropdownOption } from './Dropdown';
 
 /* Drive-style folders for Books and Research papers. Written once here and used by both pages.
    - Folders are private, can sit inside each other, and hold only books (Books page) or only papers (Research page).
@@ -14,7 +16,7 @@ import './folders.css';
 export type Kind = 'book' | 'paper';
 export type Folder = { id: number; parent_id: number | null; name: string };
 type Dragged = { t: 'item' | 'folder'; id: number };
-type Held = { id: number; folder_id: number | null };
+type Held = { id: number; folder_id: number | null; title?: string };
 
 /* ---------- Pure helpers ---------- */
 
@@ -56,20 +58,44 @@ export const initials = (name: string) => name.split(/\s+/).filter(Boolean).slic
 /* ---------- Drag and drop ---------- */
 
 const DRAG = 'application/x-studypath-drag';
+const DRAGGING_CLASS = 'sp-dragging';
+/** What is being dragged right now. Kept here as well as in the browser's dataTransfer, because some browsers hide
+ *  custom data during dragover and the card that was dragged is removed from the page as soon as it is dropped. */
+let activeDrag: Dragged | null = null;
+const endDrag = () => { activeDrag = null; document.body.classList.remove(DRAGGING_CLASS); };
+if (typeof window !== 'undefined') {
+  window.addEventListener('dragend', endDrag, true);
+  window.addEventListener('drop', () => { setTimeout(endDrag, 0); }, true); // after the folder's own drop handler has run
+}
+const isOurDrag = (e: React.DragEvent) => activeDrag !== null || Array.from(e.dataTransfer.types).includes(DRAG);
+
 export const dragProps = (d: Dragged) => ({
   draggable: true,
-  onDragStart: (e: React.DragEvent) => { e.dataTransfer.setData(DRAG, JSON.stringify(d)); e.dataTransfer.effectAllowed = 'move'; },
+  onDragStart: (e: React.DragEvent) => {
+    e.dataTransfer.setData(DRAG, JSON.stringify(d));
+    e.dataTransfer.effectAllowed = 'move';
+    activeDrag = d;
+    // While dragging, buttons inside folders must not swallow the drop (the CSS in folders.css does that). Added a moment
+    // later, because changing the page inside dragstart can make the browser cancel the drag.
+    setTimeout(() => { if (activeDrag) document.body.classList.add(DRAGGING_CLASS); }, 0);
+  },
+  onDragEnd: endDrag,
 });
 function useDropTarget(onDrop: (d: Dragged) => void) {
   const [over, setOver] = useState(false);
+  const accept = (e: React.DragEvent) => { if (isOurDrag(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; setOver(true); } };
   return {
     over,
     props: {
-      onDragOver: (e: React.DragEvent) => { if (e.dataTransfer.types.includes(DRAG)) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; setOver(true); } },
+      onDragEnter: accept,
+      onDragOver: accept,
       onDragLeave: (e: React.DragEvent) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false); },
       onDrop: (e: React.DragEvent) => {
         e.preventDefault(); setOver(false);
-        try { onDrop(JSON.parse(e.dataTransfer.getData(DRAG)) as Dragged); } catch { /* not one of our items */ }
+        let d: Dragged | null = activeDrag;
+        try { const raw = e.dataTransfer.getData(DRAG); if (raw) d = JSON.parse(raw) as Dragged; } catch { /* use activeDrag */ }
+        if (d) onDrop(d);
+        endDrag();
       },
     },
   };
@@ -124,6 +150,8 @@ export function useFolderBrowser(kind: Kind, rootLabel: string, items: Held[], r
     curId, trail, open: (id: number | null) => setCur(id), counts,
     msg, setMsg, dialog, openNew: () => setDialog({}), openEdit: (folder: Folder) => setDialog({ folder }), closeDialog: () => setDialog(null),
     drop, removeFolder,
+    /** Books / papers sitting directly in a folder (used by the folder details dialog). */
+    itemsIn: (id: number) => items.filter(i => (i.folder_id ?? null) === id),
     /** "Algorithms / Semester 3" for a folder id (empty for the top level). */
     where: (id: number | null) => pathOf(map, id).map(f => f.name).join(' / '),
     /** Is this item in the folder I am looking at, or in any folder below it? (the top level contains everything) */
@@ -140,16 +168,16 @@ export type Browser = ReturnType<typeof useFolderBrowser>;
 
 /* ---------- Pieces ---------- */
 
-/** A drop-down of the folders (indented like a tree). Used when moving a book, paper or folder. */
-export function FolderSelect({ folders, value, onChange, rootLabel, exclude, label }:
-  { folders: Folder[]; value: number | null; onChange: (id: number | null) => void; rootLabel: string; exclude?: Set<number>; label: string }) {
-  const rows = useMemo(() => flattenFolders(folders).filter(r => !exclude?.has(r.id)), [folders, exclude]);
-  return (
-    <select className="fd-sel" aria-label={label} value={value === null ? '' : String(value)} onChange={e => onChange(e.target.value ? Number(e.target.value) : null)}>
-      <option value="">{'📚 ' + rootLabel}</option>
-      {rows.map(r => <option key={r.id} value={r.id}>{'\u00a0\u00a0\u00a0'.repeat(r.depth) + '📁 ' + r.name}</option>)}
-    </select>
-  );
+/** A drop-down of the folders (indented like a tree). Used when moving a book, paper or folder.
+ *  It opens under the field, shows every folder, ticks the current one, and can be opened again to change it.
+ *  allowRoot=false hides the top-level entry, so an item always has to live inside a real folder. */
+export function FolderSelect({ folders, value, onChange, rootLabel, exclude, label, allowRoot = true }:
+  { folders: Folder[]; value: number | null; onChange: (id: number | null) => void; rootLabel: string; exclude?: Set<number>; label: string; allowRoot?: boolean }) {
+  const options = useMemo<DropdownOption[]>(() => [
+    ...(allowRoot ? [{ value: '', label: '📚 ' + rootLabel }] : []),
+    ...flattenFolders(folders).filter(r => !exclude?.has(r.id)).map(r => ({ value: String(r.id), label: '📁 ' + r.name, indent: r.depth })),
+  ], [folders, exclude, rootLabel, allowRoot]);
+  return <Dropdown label={label} value={value === null ? '' : String(value)} options={options} placeholder="Choose a folder…" onChange={v => onChange(v ? Number(v) : null)} />;
 }
 
 /** Small "where is it" chip on a card (shown in search results, which look across every folder). */
@@ -159,7 +187,12 @@ export const LocationChip = ({ br, id, onOpen }: { br: Browser; id: number | nul
 
 function Crumb({ label, current, onOpen, onDrop }: { label: string; current: boolean; onOpen: () => void; onDrop: (d: Dragged) => void }) {
   const dt = useDropTarget(onDrop);
-  return <button className={'fd-crumb' + (current ? ' cur' : '') + (dt.over ? ' over' : '')} aria-current={current ? 'page' : undefined} onClick={onOpen} {...dt.props}>{label}</button>;
+  // The wrapper is the drop target (not the button), because browsers do not always deliver drops to a <button>.
+  return (
+    <div className={'fd-crumbwrap' + (dt.over ? ' over' : '')} {...dt.props}>
+      <button className={'fd-crumb' + (current ? ' cur' : '')} aria-current={current ? 'page' : undefined} onClick={onOpen}>{label}</button>
+    </div>
+  );
 }
 
 /** "My Books › Algorithms › Semester 3". Every name opens that folder and accepts dropped items. */
@@ -255,12 +288,17 @@ export function FolderHero({ br }: { br: Browser }) {
   );
 }
 
-/** New folder / edit folder (rename and move) dialog. */
+/** New folder / edit folder dialog.
+ *  New folder: just a name. It is created inside the folder you are looking at (or at the top level).
+ *  Edit folder: rename, move, and see which books / papers are inside. */
 function FolderDialog({ br }: { br: Browser }) {
   const f = br.dialog?.folder;
   const [name, setName] = useState(f?.name ?? ''), [parent, setParent] = useState<number | null>(f ? f.parent_id : br.curId);
   const [err, setErr] = useState(''), [busy, setBusy] = useState(false);
   const exclude = useMemo(() => (f ? new Set([f.id, ...descendantIds(br.folders, f.id)]) : undefined), []);
+  const noun = br.kind === 'book' ? 'book' : 'paper';
+  const inside = f ? br.itemsIn(f.id) : [];
+  const subfolders = f ? (br.counts.get(f.id)?.folders ?? 0) : 0;
 
   const save = async () => {
     const clean = name.trim().replace(/\s+/g, ' ');
@@ -270,7 +308,6 @@ function FolderDialog({ br }: { br: Browser }) {
       if (f) await api('/folders/' + f.id, { method: 'PATCH', body: { name: clean, parent_id: parent } });
       else await api('/folders', { method: 'POST', body: { kind: br.kind, name: clean, parent_id: parent } });
       br.refresh();
-      if (!f && parent !== br.curId) br.open(parent); // created somewhere else: go and show it
       br.closeDialog();
     } catch (e) { setErr(msgOf(e)); }
     setBusy(false);
@@ -282,8 +319,19 @@ function FolderDialog({ br }: { br: Browser }) {
       <label className="fd-lbl">Name</label>
       <input autoFocus value={name} maxLength={80} placeholder={br.kind === 'book' ? 'e.g. Algorithms, Semester 3' : 'e.g. Transformers, Thesis reading'} aria-label="Folder name"
         onChange={e => setName(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') save(); }} />
-      <label className="fd-lbl">{f ? 'Location' : 'Create inside'}</label>
-      <FolderSelect folders={br.folders} value={parent} onChange={setParent} rootLabel={br.rootLabel} exclude={exclude} label={f ? 'Move folder to' : 'Create folder inside'} />
+      {f && (
+        <>
+          <label className="fd-lbl">Location</label>
+          <FolderSelect folders={br.folders} value={parent} onChange={setParent} rootLabel="Top level" exclude={exclude} label="Move folder to" />
+          <label className="fd-lbl">Inside this folder</label>
+          <div className="fd-contents">
+            <b>{inside.length} {noun}{inside.length === 1 ? '' : 's'}{subfolders > 0 ? ` · ${subfolders} subfolder${subfolders === 1 ? '' : 's'}` : ''}</b>
+            {inside.length > 0
+              ? <ol className="fd-list">{inside.map(i => <li key={i.id} title={i.title}>{i.title || 'Untitled'}</li>)}</ol>
+              : <small>Nothing in this folder yet.</small>}
+          </div>
+        </>
+      )}
       <Err e={err} />
       <button className="pill" style={{ width: '100%' }} disabled={busy} onClick={save}>{busy ? 'Saving…' : f ? 'Save folder' : 'Create folder'}</button>
     </Modal>

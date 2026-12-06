@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'; // used to build the unique auto-generated DOI
 import { Router } from 'express';
 import { one, rows, query, tx } from '../db.js';
 import { wrap, bad, notFound, HttpError } from '../middleware/errors.js';
@@ -145,7 +146,8 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
   // ---- My Books / My Research Papers (FR-23, FR-24)
   r.get('/items', wrap(async (req, res) => {
     res.json(await rows(
-      `select r.id, r.type as kind, r.title, coalesce(r.author,'') as author, f.name as field,
+      // CHANGED: title is my own custom name for the item when I set one, otherwise the shared catalogue title
+      `select r.id, r.type as kind, coalesce(ur.custom_title, r.title) as title, coalesce(r.author,'') as author, f.name as field,
               r.publication_name, r.year, r.doi, (ur.file_id is not null) as has_file, ur.file_id,
               attached_file.status as file_status, ur.added_at,
               ur.reading_status, ur.notes, ur.tags, ur.is_favorite, ur.folder_id
@@ -155,7 +157,7 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
          left join files attached_file on attached_file.id = ur.file_id
               and attached_file.owner_id = ur.user_id and attached_file.deleted_at is null
         where ur.user_id = $1 and r.type = $2
-        order by f.name nulls last, r.title`, [req.user.id, kindOf(req.query.kind)]));
+        order by f.name nulls last, coalesce(ur.custom_title, r.title)`, [req.user.id, kindOf(req.query.kind)]));
   }));
 
   r.post('/items', wrap(async (req, res) => {
@@ -166,7 +168,7 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
     const field = kind === 'paper' ? v.str(req.body.field ?? '', { name: 'Field', max: 80 }) : '';
     const publication = kind === 'paper' ? v.str(req.body.publication_name ?? '', { name: 'Publication', max: 200 }) : '';
     const year = kind === 'paper' ? yearOf(req.body.year) : null;
-    const doi = kind === 'paper' ? doiOf(req.body.doi) : null;
+    let doi = kind === 'paper' ? doiOf(req.body.doi) : null; // CHANGED: let (was const) so a DOI can be generated below
     const tags = tagsOf(req.body.tags);
 
     const item = await tx(async t => {
@@ -178,6 +180,15 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
       }
       // Same DOI = same paper, even if the title was typed differently: reuse the catalogue row and fill what it lacks.
       let resourceId: number | null = null;
+      // CHANGED: DOIs are never typed by the user: each new paper gets its own unique one in real DOI format:
+      //   10.<prefix>/<suffix>, e.g. 10.5555/sp.2026.7f3a9c1b
+      // 10.5555 is Crossref's test prefix, so these can never clash with a real registered paper's DOI.
+      if (kind === 'paper' && !doi) {
+        for (let attempt = 0; attempt < 5 && !doi; attempt++) {
+          const candidate = `10.5555/sp.${year ?? 'na'}.${randomBytes(4).toString('hex')}`;
+          if (!(await t.one('select 1 from resources where lower(doi) = lower($1) limit 1', [candidate]))) doi = candidate;
+        }
+      }
       if (doi) {
         resourceId = (await t.one('select id from resources where type = $1 and lower(doi) = lower($2) limit 1', [kind, doi]))?.id ?? null;
         if (resourceId) {
@@ -214,6 +225,8 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
       if (typeof b.is_favorite !== 'boolean') bad('is_favorite must be true or false');
       add('is_favorite', b.is_favorite);
     }
+    // CHANGED: "Edit name" - my own name for it; other members still see the shared title
+    if (b.title !== undefined) add('custom_title', v.str(b.title, { name: 'Title', min: 1, max: 300 }).replace(/\s+/g, ' '));
     if (b.tags !== undefined) add('tags', tagsOf(b.tags), '::text[]');
     if (b.notes !== undefined) add('notes', v.str(b.notes ?? '', { name: 'Notes', max: 4000 }) || null);
     if (b.folder_id !== undefined) { // move to a folder, or back to the top level with folder_id: null

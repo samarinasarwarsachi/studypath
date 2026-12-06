@@ -1,15 +1,17 @@
+/* PATH: StudyPath/frontend/src/research.css  (replace the whole file with this) */
 /* Research hub (Research.tsx). Reuses .tier, .bar and .stats from resources.css */
 .rh-sub{margin:-4px 0 14px;opacity:.85}
 .rh-prog small{display:block;text-align:right}
 
 .toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;width:100%;margin:12px 0}
-.toolbar .search{flex:1 1 260px;min-width:0;max-width:none;width:auto;margin:0}
+.toolbar .search{flex:1 1 320px;min-width:0;max-width:none;width:auto;margin:0}
 .toolbar select{flex:0 0 auto;width:auto;min-width:0;max-width:none;margin:0;padding:12px 40px 12px 18px;height:48px}
-.toolbar select.rh-year{width:128px}
-.toolbar select.rh-journal{width:230px}
-.toolbar select.rh-sort{width:168px}
 .toolbar .pill{margin:0;white-space:nowrap;height:48px;display:inline-flex;align-items:center}
-@media (max-width:760px){.toolbar .search{flex:1 1 100%}.toolbar select.rh-year,.toolbar select.rh-journal,.toolbar select.rh-sort{flex:1 1 180px;width:auto;max-width:100%}}
+
+/* One search bar with a "search by" list inside it (left) */
+.toolbar .search.rh-searchbar{padding:0 20px 0 6px;gap:8px}
+.toolbar .rh-searchbar input{min-width:0}
+@media (max-width:760px){.toolbar .search.rh-searchbar{flex:1 1 100%}.toolbar .rh-searchbar .dd.bare .dd-trigger{max-width:140px}}
 
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
 .chip{border:1px solid var(--sp-accent-mid);background:var(--sp-bubble);color:var(--ink);font:inherit;font-size:12.5px;font-weight:700;padding:7px 15px;border-radius:999px;cursor:pointer;transition:transform .18s cubic-bezier(.22,1,.36,1),background .15s ease,border-color .15s ease}
@@ -40,7 +42,8 @@
 
 .cite{white-space:pre-wrap;word-break:break-word;background:var(--soft);border:1px solid var(--line);border-radius:14px;padding:12px 14px;font:12.5px/1.55 ui-monospace,Menlo,Consolas,monospace;margin:8px 0}
 .mrow{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.mrow input{margin:6px 0}
+.mrow input,.mrow select{margin:6px 0}
+.rh-doi-auto{opacity:.7;cursor:not-allowed}
 .empty{text-align:center;padding:34px 18px}
 .empty h3{text-align:center;margin-top:0}
 .lbl{display:block;font-size:12px;font-weight:800;opacity:.75;margin:10px 0 0;text-transform:uppercase;letter-spacing:.4px}

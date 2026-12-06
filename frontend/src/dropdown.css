@@ -1,0 +1,69 @@
+/* PATH: StudyPath/frontend/src/dropdown.css  (new file) */
+/* Custom dropdown, field combobox and the "⋯" action menu (Dropdown.tsx). Uses the app's own colour variables. */
+
+.dd{position:relative;min-width:0}
+.dd-trigger{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;margin:0;border:1.5px solid var(--line);border-radius:999px;background:var(--input-bg);color:var(--ink);font:inherit;font-weight:600;text-align:left;cursor:pointer;padding:12px 18px;transition:border-color .15s ease,box-shadow .15s ease,background .15s ease}
+.dd-trigger:hover:not(:disabled){border-color:var(--sp-accent-mid);background:var(--soft-hover)}
+.dd-trigger:focus-visible,.dd-trigger.open{outline:none;border-color:var(--sp-accent-strong);box-shadow:0 0 0 3px var(--sp-accent-soft)}
+.dd-trigger:disabled{opacity:.55;cursor:not-allowed}
+.dd-value{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dd-value.ph{opacity:.65;font-weight:500}
+.dd-chev{flex:none;color:var(--pill);transition:transform .15s ease}
+.dd-chev.up{transform:rotate(180deg)}
+
+/* in dialogs: full width, same height as the other inputs */
+.dd.field{margin:6px 0}
+/* in a toolbar: same height as the buttons next to it.
+   NOTE: the wrapper is called .dd-toolbar (NOT .pill) because the global .pill class is the solid blue button style,
+   which was drawing a blue pill behind the light dropdown. */
+.dd.dd-toolbar{flex:0 0 auto}
+/* same look as the "New folder" button (.pill.alt): light bubble, thin accent border, centred bold text */
+.dd.dd-toolbar .dd-trigger{height:48px;padding:0 22px;min-width:170px;justify-content:center;gap:10px;font-size:14px;font-weight:700;border:1px solid var(--sp-accent-mid);background:var(--sp-bubble);color:var(--ink);box-shadow:0 3px 8px rgba(0,60,90,.08),inset 0 1px 2px rgba(255,255,255,.35);transition:transform .18s cubic-bezier(.22,1,.36,1),box-shadow .18s ease,background .18s ease,border-color .18s ease}
+.dd.dd-toolbar .dd-trigger:hover:not(:disabled){background:var(--soft-hover);border-color:var(--sp-accent-strong);transform:translateY(-2px) scale(1.02)}
+.dd.dd-toolbar .dd-trigger:active:not(:disabled){transform:scale(.97)}
+.dd.dd-toolbar .dd-trigger.open,.dd.dd-toolbar .dd-trigger:focus-visible{border-color:var(--sp-accent-strong);box-shadow:0 0 0 3px var(--sp-accent-soft)}
+.dd.dd-toolbar .dd-value{flex:none}
+/* inside the search bar: no box of its own, just a divider on its right */
+.dd.bare{flex:0 0 auto}
+.dd.bare .dd-trigger{width:auto;max-width:190px;height:auto;padding:12px 12px 12px 14px;border:0;border-right:1px solid var(--line);border-radius:0;background:transparent;box-shadow:none;font-weight:700}
+.dd.bare .dd-trigger:hover:not(:disabled){background:transparent}
+.dd.bare .dd-trigger:focus-visible,.dd.bare .dd-trigger.open{box-shadow:none}
+
+/* the search bar styles every <span> inside it (.search span): keep the dropdown text normal */
+.search .dd-value{opacity:1;font-size:inherit}
+
+/* the floating list (drawn on <body>, so it is never cut off by a scrolling dialog) */
+.dd-menu{position:fixed;z-index:200;box-sizing:border-box;overflow-y:auto;padding:6px;background:var(--mbox);color:var(--ink);border:1px solid var(--line);border-radius:16px;box-shadow:0 16px 44px rgba(0,0,0,.28);scrollbar-width:thin;animation:ddIn .12s ease}
+@keyframes ddIn{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+.dd-opt{display:flex;align-items:center;gap:8px;padding:9px 12px 9px 12px;border-radius:10px;font-size:14px;font-weight:600;cursor:pointer;user-select:none}
+.dd-opt.act{background:var(--soft)}
+.dd-opt.on{color:var(--pill)}
+.dd-opt.new{font-weight:700;border-bottom:1px solid var(--line);border-radius:10px 10px 0 0;margin-bottom:4px}
+.dd-tick{flex:none;width:16px;text-align:center;font-weight:800;color:var(--pill)}
+.dd-text{min-width:0;overflow-wrap:anywhere}
+/* the "Search by" list: every option stays on ONE line (the list is made wide enough in Dropdown.tsx) */
+.dd-menu--wide .dd-text{white-space:nowrap;overflow-wrap:normal}
+.dd-group{padding:10px 12px 4px;font-size:11px;font-weight:800;letter-spacing:.5px;text-transform:uppercase;opacity:.6}
+.dd-empty{padding:12px;font-size:13px;opacity:.7}
+
+/* field box: an input with a chevron on the right */
+.fc{display:flex;align-items:center}
+.fc .fc-input{margin:0;padding-right:44px;border-radius:999px;padding-left:18px}
+.fc .fc-chev{position:absolute;right:6px;top:50%;transform:translateY(-50%);display:grid;place-items:center;width:34px;height:34px;margin:0;padding:0;border:0;border-radius:50%;background:transparent;color:var(--pill);cursor:pointer}
+.fc .fc-chev:hover{background:var(--soft)}
+/* the plain inputs in dialogs are pill-shaped like the other dropdowns */
+.mbox .dd.field .dd-trigger{border-radius:999px}
+
+/* "⋯" button on a card and its small menu.
+   NOTE: the wrapper is called .action-menu (NOT .am) because .am in styles.css is the full-screen sign-in popup overlay,
+   which was drawing a dark square behind the "⋯" button. */
+.action-menu{position:relative;flex:none}
+.am-trigger{display:grid;place-items:center;width:34px;height:34px;margin:0;padding:0;border:1px solid var(--sp-accent-mid);border-radius:50%;background:var(--sp-bubble);color:var(--ink);font:inherit;font-size:20px;font-weight:800;line-height:1;cursor:pointer;transition:background .15s ease,border-color .15s ease,transform .15s ease}
+.am-trigger:hover,.am-trigger.open,.am-trigger:focus-visible{background:var(--soft-hover);border-color:var(--sp-accent-strong);outline:none;transform:scale(1.05)}
+.am-menu{display:flex;flex-direction:column;gap:2px;min-width:150px}
+.am-item{border:0;background:transparent;color:inherit;text-align:left;font:inherit;font-size:13.5px;font-weight:600;padding:9px 12px;border-radius:10px;cursor:pointer;transition:background .12s ease}
+.am-item:hover,.am-item:focus-visible{background:var(--soft);outline:none}
+.am-item.danger{color:var(--sp-danger);border-top:1px solid var(--line);border-radius:0 0 10px 10px;margin-top:2px;padding-top:10px}
+.am-item.danger:hover{background:var(--sp-danger-soft)}
+
+@media (max-width:760px){.dd.dd-toolbar .dd-trigger{min-width:0;width:100%}.dd.dd-toolbar{flex:1 1 150px}}
