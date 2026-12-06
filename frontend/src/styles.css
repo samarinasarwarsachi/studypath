@@ -1993,6 +1993,7 @@ a.card:hover {
   cursor: pointer;
   transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
 }
+
 .playlist-card:hover {
   transform: translateY(-2px);
   border-color: var(--sp-accent-mid);
