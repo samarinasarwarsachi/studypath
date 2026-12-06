@@ -438,6 +438,63 @@
   height: 19px;
 }
 
+.appnav-confirm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(5, 15, 22, 0.58);
+  backdrop-filter: blur(8px);
+}
+.appnav-confirm {
+  width: min(400px, 100%);
+  padding: 24px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--mbox);
+  color: var(--ink);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.38);
+}
+.appnav-confirm h2 {
+  margin: 0 0 8px;
+  font-size: 20px;
+}
+.appnav-confirm p {
+  margin: 0;
+  color: var(--ink2);
+  line-height: 1.5;
+}
+.appnav-confirm__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 9px;
+  margin-top: 22px;
+}
+.appnav-confirm__actions button {
+  min-height: 40px;
+  padding: 0 16px;
+  border-radius: 10px;
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+}
+.appnav-confirm__cancel {
+  border: 1px solid var(--line);
+  background: var(--soft);
+  color: var(--ink);
+}
+.appnav-confirm__logout {
+  border: 1px solid #ef4444;
+  background: #ef4444;
+  color: #fff;
+}
+.appnav-confirm__actions button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .appnav,
   .appnav__backdrop {

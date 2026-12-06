@@ -30,7 +30,7 @@ export const config = Object.freeze({
     url: env.DATABASE_URL || '',
     ssl: bool(env.DATABASE_SSL, true),
     sslCa: resolveDatabaseSslCa(env.DATABASE_SSL_CA),
-    poolMax: num(env.DB_POOL_MAX, 10),
+    poolMax: num(env.DB_POOL_MAX, 3),
     statementTimeoutMs: num(env.DB_STATEMENT_TIMEOUT_MS, 15000),
   }),
 

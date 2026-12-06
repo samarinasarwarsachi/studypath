@@ -532,10 +532,16 @@ export async function processStorageAccountCleanup(auth = authService): Promise<
 
 const every = (ms, name, fn) => {
   const run = () => fn().then(n => n && console.log(JSON.stringify({ event: `job.${name}.processed`, count: n })))
-    .catch(error => console.error(JSON.stringify({
-      event: `job.${name}.failed`,
-      error: error instanceof Error ? error.name : 'unknown',
-    })));
+    .catch(error => {
+      const details: { error: string; errorType?: string; code?: string } = {
+        error: error instanceof Error ? error.message.slice(0, 500) : 'Unknown job error',
+      };
+      if (error instanceof Error) {
+        details.errorType = error.name;
+        if ('code' in error && typeof error.code === 'string') details.code = error.code;
+      }
+      console.error(JSON.stringify({ event: `job.${name}.failed`, ...details }));
+    });
   const t = setInterval(run, ms); t.unref(); timers.push(t);
   setTimeout(run, 15_000).unref();
 };

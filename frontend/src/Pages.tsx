@@ -459,9 +459,9 @@ export function Profile({ me, setMe }: { me: any; setMe: (profile: any) => void 
               value={f.status || 'Studying'}
               onChange={e => setF({ ...f, status: e.target.value })}
             >
-              <option>Studying</option>
-              <option>Busy</option>
+              
               <option>Open For Research</option>
+              <option>Not Open For Research</option>
             </select>
           </label>
 

@@ -664,21 +664,23 @@ export default function AuthModal({
         )}
 
         {mode === 'verify' && (
-          <>
-            <div className="am__verify-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none">
-                <rect x="3" y="5" width="18" height="14" rx="3" />
-                <path d="m4 7 8 6 8-6" />
-                <path d="m15.5 15.5 1.5 1.5 3-3" />
-              </svg>
-            </div>
-            <h2 className="am__verify-title">Check your email</h2>
-            <p className="am__verify-intro">
-              If eligible, a verification code has been sent to your email. Existing accounts should sign in.
-            </p>
-            <div className="am__verify-divider" />
-            <h3 className="am__verify-section-title">Enter verification code</h3>
-          </>
+          lockSeconds <= 0 && (
+            <>
+              <div className="am__verify-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none">
+                  <rect x="3" y="5" width="18" height="14" rx="3" />
+                  <path d="m4 7 8 6 8-6" />
+                  <path d="m15.5 15.5 1.5 1.5 3-3" />
+                </svg>
+              </div>
+              <h2 className="am__verify-title">Check your email</h2>
+              <p className="am__verify-intro">
+                If eligible, a verification code has been sent to your email. Existing accounts should sign in.
+              </p>
+              <div className="am__verify-divider" />
+              <h3 className="am__verify-section-title">Enter verification code</h3>
+            </>
+          )
         )}
 
         {(mode === 'in' || mode === 'up') && (
@@ -723,7 +725,7 @@ export default function AuthModal({
             />
           )}
 
-          {mode !== 'verify' && mode !== 'reset-link' && (
+          {lockSeconds <= 0 && mode !== 'verify' && mode !== 'reset-link' && (
             <input
               ref={mode === 'up' ? null : firstField}
               type="email"
@@ -737,14 +739,14 @@ export default function AuthModal({
             />
           )}
 
-          {(mode === 'in' || mode === 'up' || mode === 'reset' || mode === 'reset-link') &&
+          {lockSeconds <= 0 && (mode === 'in' || mode === 'up' || mode === 'reset' || mode === 'reset-link') &&
             passwordInput(
               'password',
               mode === 'in' ? 'Password' : mode === 'reset-link' ? 'New password' : 'Create password',
               mode === 'in' ? 'current-password' : 'new-password'
             )}
 
-          {(mode === 'up' || mode === 'reset' || mode === 'reset-link') && (
+          {lockSeconds <= 0 && (mode === 'up' || mode === 'reset' || mode === 'reset-link') && (
             <>
               <div
                 id="password-requirements"
@@ -782,14 +784,14 @@ export default function AuthModal({
             </>
           )}
 
-          {(mode === 'up' || mode === 'reset' || mode === 'reset-link') &&
+          {lockSeconds <= 0 && (mode === 'up' || mode === 'reset' || mode === 'reset-link') &&
             passwordInput(
               'confirm',
               'Confirm password',
               'new-password'
             )}
 
-          {mode === 'verify' ? (
+          {mode === 'verify' && lockSeconds > 0 ? null : mode === 'verify' ? (
             <div className="am__otp-inputs" role="group" aria-label="6-digit verification code">
               {otpDigits.map((digit, index) => (
                 <input
@@ -810,7 +812,7 @@ export default function AuthModal({
                 />
               ))}
             </div>
-          ) : mode === 'reset' ? (
+          ) : mode === 'reset' && lockSeconds <= 0 ? (
             <input
               placeholder="6-digit code"
               aria-label="6-digit verification or recovery code"
@@ -834,13 +836,13 @@ export default function AuthModal({
             />
           ) : null}
 
-          {mode === 'verify' && (
+          {mode === 'verify' && lockSeconds <= 0 && (
             <p className="am__verify-helper">Enter the 6-digit code sent to your inbox.</p>
           )}
 
-          {mode === 'verify' && er && <p className="err am__otp-error" role="alert">{er}</p>}
+          {mode === 'verify' && lockSeconds <= 0 && er && <p className="err am__otp-error" role="alert">{er}</p>}
 
-          {mode === 'verify' && (
+          {mode === 'verify' && lockSeconds <= 0 && (
             expiresAt === null
               ? <p className="am__verify-expiry-hint" role="status">Code expiry is enforced by Supabase when you verify.</p>
               : seconds === 0
@@ -849,30 +851,35 @@ export default function AuthModal({
           )}
 
           {lockSeconds > 0 && (
-            <p className="err" role="alert">
-              Verification temporarily locked. Please wait {Math.floor(lockSeconds / 60)}:
-              {String(lockSeconds % 60).padStart(2, '0')}. Receiving a new code does not remove the lock.
-            </p>
+            <div className="am__lock-card" role="alert" aria-live="assertive">
+              <strong>Too many attempts</strong>
+              <b>Temporarily locked</b>
+              <span>
+                Please wait {Math.floor(lockSeconds / 60)}:
+                {String(lockSeconds % 60).padStart(2, '0')} before trying again.
+              </span>
+            </div>
           )}
 
-          {mode !== 'verify' && er && <p className="err" role="alert">{er}</p>}
-          {mode !== 'verify' && info && <p className="c" role="status">{info}</p>}
-          <button
-            type="submit"
-            className="pill am__submit"
-            disabled={
-              busy
-              || (mode === 'verify' && (
-                otpDigits.some(digit => !digit)
-                || (expiresAt !== null && seconds === 0)
-                || lockSeconds > 0
-              ))
-              || (mode === 'reset' && ((f.code || '').length !== 6 || lockSeconds > 0))
-            }
-            aria-busy={busy}
-          >
-            {busy ? <><span className="am__button-spinner" aria-hidden="true" />Processing…</> : submitLabel}
-          </button>
+          {lockSeconds <= 0 && mode !== 'verify' && er && <p className="err" role="alert">{er}</p>}
+          {lockSeconds <= 0 && mode !== 'verify' && info && <p className="c" role="status">{info}</p>}
+          {lockSeconds <= 0 && (
+            <button
+              type="submit"
+              className="pill am__submit"
+              disabled={
+                busy
+                || (mode === 'verify' && (
+                  otpDigits.some(digit => !digit)
+                  || (expiresAt !== null && seconds === 0)
+                ))
+                || (mode === 'reset' && (f.code || '').length !== 6)
+              }
+              aria-busy={busy}
+            >
+              {busy ? <><span className="am__button-spinner" aria-hidden="true" />Processing…</> : submitLabel}
+            </button>
+          )}
         </form>}
 
         {mode === 'in' && (
@@ -899,7 +906,7 @@ export default function AuthModal({
           </p>
         )}
 
-        {mode === 'verify' && (
+        {mode === 'verify' && lockSeconds <= 0 && (
           <section className="am__verify-resend" aria-label="Resend verification code">
             <p>Didn't receive a code?</p>
             <button

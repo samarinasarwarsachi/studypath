@@ -77,6 +77,8 @@ export default function AppNav({
   onLogout: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [logoutOpen, setLogoutOpen] = useState(false);
+  const [logoutBusy, setLogoutBusy] = useState(false);
   const location = useLocation();
   const closeRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLButtonElement>(null);
@@ -85,6 +87,21 @@ export default function AppNav({
   useEffect(() => {
     setOpen(false);
   }, [location.pathname]);
+
+  useEffect(() => {
+    if (!logoutOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !logoutBusy) setLogoutOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [logoutOpen, logoutBusy]);
+
+  const confirmLogout = async () => {
+    if (logoutBusy) return;
+    setLogoutBusy(true);
+    await onLogout();
+  };
 
     /* Esc closes, lock background scroll, and focus moves in/out like a proper dialog */
   useEffect(() => {
@@ -187,7 +204,7 @@ export default function AppNav({
           <button
             type="button"
             className="appbar__icon appbar__logout"
-            onClick={onLogout}
+            onClick={() => setLogoutOpen(true)}
             title="Sign out"
             aria-label="Sign out"
           >
@@ -256,7 +273,7 @@ export default function AppNav({
           <button
             type="button"
             className="appnav__logout"
-            onClick={onLogout}
+            onClick={() => setLogoutOpen(true)}
             title="Sign out"
             aria-label="Sign out"
           >
@@ -264,6 +281,28 @@ export default function AppNav({
           </button>
         </div>
       </aside>
+      {logoutOpen && (
+        <div
+          className="appnav-confirm-backdrop"
+          role="presentation"
+          onMouseDown={event => {
+            if (event.target === event.currentTarget && !logoutBusy) setLogoutOpen(false);
+          }}
+        >
+          <div className="appnav-confirm" role="alertdialog" aria-modal="true" aria-labelledby="logout-title">
+            <h2 id="logout-title">Log out of StudyPath?</h2>
+            <p>You will need to sign in again to access your account.</p>
+            <div className="appnav-confirm__actions">
+              <button type="button" className="appnav-confirm__cancel" onClick={() => setLogoutOpen(false)} disabled={logoutBusy}>
+                Cancel
+              </button>
+              <button type="button" className="appnav-confirm__logout" onClick={confirmLogout} disabled={logoutBusy}>
+                {logoutBusy ? "Signing out…" : "Log out"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 }
