@@ -1529,6 +1529,7 @@ a.card:hover {
   display: flex;
   align-items: center;
   justify-content: space-between;
+
   gap: 24px;
   padding: 20px 34px;
   margin: 8px 0 28px;
@@ -1553,6 +1554,7 @@ a.card:hover {
   max-width: 560px;
 }
 .home-hero__meta { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+
 .home-streak,
 .home-hero__meta .pill {
   display: inline-flex;
@@ -1572,6 +1574,7 @@ a.card:hover {
   background: var(--sp-accent-soft);
   color: var(--ink);
 }
+
 .home-hero__art {
   position: relative;
   flex: none;
@@ -1833,7 +1836,7 @@ a.card:hover {
   .home-hero { flex-direction: column; text-align: center; padding: 24px 18px; }
   .home-hero__body p { margin-left: auto; margin-right: auto; }
   .home-hero__meta { justify-content: center; }
-    .home-hero__art { order: -1; margin-right: 0; }
+  .home-hero__art { order: -1; margin-right: 0; }
   .home-flow__track { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
   .home-flow__track::before { display: none; }
   .home-courses { grid-template-columns: repeat(2, minmax(0, 1fr)); }
