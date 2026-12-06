@@ -102,6 +102,8 @@ export function FileViewerHost() {
   const [file, setFile] = useState<ViewerFile | null>(null);
   const [src, setSrc] = useState('');          // what the viewer shows (a local blob when possible)
   const [state, setState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const busy = React.useRef(false);                // stops a double click from starting two downloads
+  const [note, setNote] = useState('');
 
   useEffect(() => {
     // Load the PDF viewer code while the app is idle, so the first PDF opens without waiting for it.
@@ -151,6 +153,28 @@ export function FileViewerHost() {
     return () => { document.removeEventListener('keydown', onKey); document.body.style.overflow = prev; };
   }, [file]);
 
+  useEffect(() => { setNote(''); busy.current = false; }, [file]);
+
+  /** PDF: Download / New tab give the PDF WITH my highlights, pen lines and text boxes. */
+  const exportPdf = async (mode: 'download' | 'tab') => {
+    if (!file || busy.current) return;
+    const popup = mode === 'tab' ? window.open('', '_blank') : null;   // opened now, while the click still counts
+    busy.current = true; setNote('');
+    try {
+      const { buildPdfBlob, saveBlob } = await import('./PdfReader');
+      const blob = await buildPdfBlob(file.url, file.name);
+      if (mode === 'download') saveBlob(blob, file.name);
+      else {
+        const url = URL.createObjectURL(blob);
+        if (popup) popup.location.href = url; else window.open(url, '_blank');
+        setTimeout(() => URL.revokeObjectURL(url), 5 * 60_000);
+      }
+    } catch (e) {
+      popup?.close();
+      setNote(e instanceof Error ? e.message : 'The PDF could not be prepared. Please try again.');
+    } finally { busy.current = false; }
+  };
+
   if (!file) return null;
   const type = mimeFor(file.name, file.mime);
   const isImg = type.startsWith('image/'), isPdf = type === 'application/pdf', isText = type === 'text/plain';
@@ -160,10 +184,16 @@ export function FileViewerHost() {
       <div className="fv__panel">
         <div className="fv__bar">
           <b className="fv__name" title={file.name}>{file.name}</b>
-          <a className="pill sm" href={src || file.url} download={file.name}>⬇ Download</a>
-          <a className="pill alt sm" href={file.url} target="_blank" rel="noopener noreferrer">↗ New tab</a>
+          {isPdf ? <>
+            <button type="button" className="pill sm" onClick={() => exportPdf('download')}>⬇ Download</button>
+            <button type="button" className="pill alt sm" onClick={() => exportPdf('tab')}>↗ New tab</button>
+          </> : <>
+            <a className="pill sm" href={src || file.url} download={file.name}>⬇ Download</a>
+            <a className="pill alt sm" href={file.url} target="_blank" rel="noopener noreferrer">↗ New tab</a>
+          </>}
           <button className="fv__x" aria-label="Close viewer" onClick={() => setFile(null)}>✕</button>
         </div>
+        {note && <p className="err" role="alert" style={{ margin: 0, padding: '8px 14px' }}>{note}</p>}
         <div className="fv__body">
           {state === 'ready' && canShow && isImg && <img className="fv__img" src={src} alt={file.name} />}
           {state === 'ready' && isPdf && (
