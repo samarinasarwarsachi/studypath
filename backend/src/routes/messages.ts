@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { one, rows, query, tx } from '../db.js';
 import { wrap, bad, notFound } from '../middleware/errors.js';
-import { upload, saveUpload, discardFile, inspectUpload } from '../services/files.js';
+import { upload, saveUpload, discardFile, inspectUpload, copyFileForUser } from '../services/files.js';
 import { notify, notifyNewMessage } from '../services/notify.js';
 import { decrypt, encrypt } from '../services/crypto.js';
 import { createFileDeliveryUrl } from '../services/storage-delivery.js';
@@ -89,6 +89,7 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
   r.get('/inbox', wrap(async (req, res) => {
     res.json(await rows(
       `select pr.partner_id, u.username, m.body, (m.file_id is not null) as attachment, m.share_kind, m.created_at,
+              (m.sender_id = $1) as mine,
               (m.sender_id <> $1 and m.created_at > coalesce(
                  case when c.user_low_id = $1 then c.last_read_low_at else c.last_read_high_at end, '-infinity')) as unread
          from conversations c
@@ -190,6 +191,8 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
         ? await createFileDeliveryUrl({ id: file_id, storage_key, storage_provider, original_name, mime_type }, req.user.id, storage)
         : null,
       attachment_name: original_name ?? null,
+      attachment_file_id: file_id ?? null, // lets the app ask for a fresh link when a signed link has expired
+      attachment_mime: mime_type ?? null,
     }))));
   }));
 
@@ -257,6 +260,41 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
     } catch (err) { await discardFile({ db, storage, fileRow }); throw err; }
   }));
 
+  // ---- Share a book / research paper from MY OWN library (a PDF I already uploaded to Books or Research) in a chat.
+  r.post('/messages/:uid/share-item', limit({ max: 60, key: byUser }), wrap(async (req, res) => {
+    const other = v.uuid(req.params.uid, 'user id');
+    if (other === req.user.id) bad('You cannot message yourself');
+    const resourceId = v.id(req.body.resource_id, 'resource id');
+    const caption = v.str(req.body.body ?? '', { name: 'Message', max: REQUEST_MAX_CHARS });
+    if (!(await one(`select 1 from users where id = $1 and status = 'active'`, [other]))) notFound('User');
+    if (await isBlocked({ one }, req.user.id, other)) bad('Not allowed', 403);
+
+    const item = await one(
+      `select r.type, f.id as file_id, f.mime_type
+         from user_resources ur
+         join resources r on r.id = ur.resource_id
+         join files f on f.id = ur.file_id and f.deleted_at is null and f.status = 'ready'
+        where ur.user_id = $1 and ur.resource_id = $2`, [req.user.id, resourceId]);
+    if (!item) bad('This item has no stored file in your library yet. Open it in Books or Research and upload the PDF first.', 404);
+    if (item.mime_type !== 'application/pdf') bad('Only PDF files can be shared from your library');
+    const shareKind = item.type === 'book' ? 'book' : 'paper';
+
+    const msg = await tx(async t => {
+      const { conv, isRequest, accepted } = await openConversation(t, req.user.id, other);
+      const m = await t.one(
+        `insert into messages(conversation_id, sender_id, body, file_id, share_kind) values ($1,$2,$3,$4,$5)
+         returning id, sender_id, body, share_kind, created_at`, [conv.id, req.user.id, caption || null, item.file_id, shareKind]);
+      await t.query(
+        `update conversations set last_message_at = $2, ${conv.user_low_id === req.user.id ? 'last_read_low_at' : 'last_read_high_at'} = $2 where id = $1`,
+        [conv.id, m.created_at]);
+      if (isRequest) await notify(t, { userId: other, actorId: req.user.id, type: 'new_message', message: `${req.user.username} sent you a message request`, messageId: m.id });
+      else if (accepted) await notify(t, { userId: other, actorId: req.user.id, type: 'new_message', message: `${req.user.username} accepted your message request and replied`, messageId: m.id });
+      else await notifyNewMessage(t, { userId: other, actorId: req.user.id, messageId: m.id, username: req.user.username });
+      return { ...m, status: conv.status };
+    });
+    res.status(201).json(msg);
+  }));
+
   // ---- Share one of MY OWN notes in a chat (a text note is sent as text, an uploaded PDF note as the PDF itself).
   r.post('/messages/:uid/share-note', limit({ max: 60, key: byUser }), wrap(async (req, res) => {
     const other = v.uuid(req.params.uid, 'user id');
@@ -322,6 +360,22 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
     if (m.file_id && !m.original_name) bad('The file is no longer available', 410);
     const baseName = m.original_name ? String(m.original_name).replace(/\.pdf$/i, '') : '';
 
+    // The shared file belongs to the SENDER. Saving gives me my OWN copy (owned by me), so it shows up in my library,
+    // opens in the reader, and is still there if the sender deletes theirs. If the copy cannot be made
+    // (an unreadable or very large object) I keep a reference to the original instead.
+    let myFileId: number | null = m.file_id;
+    if (m.file_id) {
+      const src = await one(
+        `select id, owner_id, storage_key, storage_provider, original_name, mime_type
+           from files where id = $1 and deleted_at is null and status = 'ready'`, [m.file_id]);
+      if (!src) bad('The file is no longer available', 410);
+      if (src.owner_id === req.user.id) myFileId = src.id;
+      else {
+        const copy = await copyFileForUser({ db: { one, query }, storage, source: src, userId: req.user.id, idempotencyKey: `message-save-${m.id}` });
+        myFileId = copy ? copy.id : src.id;
+      }
+    }
+
     if (m.share_kind === 'book') {
       if (!m.file_id) bad('There is no file to save');
       const title = v.str(req.body.title || baseName, { name: 'Title', min: 1, max: 300 }).replace(/\s+/g, ' ');
@@ -333,19 +387,22 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
            returning id`, [title, author || null])).id;
         await t.query(
           `insert into user_resources(user_id, resource_id, file_id) values ($1,$2,$3)
-           on conflict (user_id, resource_id) do update set file_id = coalesce(user_resources.file_id, excluded.file_id)`,
-          [req.user.id, rid, m.file_id]);
+           on conflict (user_id, resource_id) do update set file_id = case
+             when user_resources.file_id is null
+               or not exists (select 1 from files f where f.id = user_resources.file_id and f.owner_id = $1 and f.deleted_at is null)
+             then excluded.file_id else user_resources.file_id end`,
+          [req.user.id, rid, myFileId]);
         return rid;
       });
       return res.json({ ok: true, kind: 'book', id: resourceId, title });
     }
 
     // share_kind === 'note'
-    if (!m.file_id && !m.body) bad('There is nothing to save');
+    if (!myFileId && !m.body) bad('There is nothing to save');
     const collection = v.str(req.body.collection || 'Shared Notes', { name: 'Collection', min: 1, max: 30 }).replace(/\s+/g, ' ');
     const title = v.str(req.body.title || baseName, { name: 'Title', max: 150 });
-    if (m.file_id && await one(
-      `select 1 from notes n join note_collections c on c.id = n.collection_id where c.user_id = $1 and n.file_id = $2`, [req.user.id, m.file_id])) {
+    if (myFileId && await one(
+      `select 1 from notes n join note_collections c on c.id = n.collection_id where c.user_id = $1 and n.file_id = $2`, [req.user.id, myFileId])) {
       bad('This note is already saved in your Notes', 409);
     }
     const note = await tx(async t => {
@@ -357,7 +414,7 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
       return t.one(
         `insert into notes(collection_id, file_id, title, lecture_no, paper, paper_color, content)
          values ($1,$2,$3,$4,'plain'::paper_type,'#FFFFFF',$5) returning id, title`,
-        [col.id, m.file_id, title || `Lecture_${n}`, n, m.file_id ? null : encrypt(textToHtml(m.body), req.user.id)]);
+        [col.id, myFileId, title || `Lecture_${n}`, n, myFileId ? null : encrypt(textToHtml(m.body), req.user.id)]);
     });
     res.json({ ok: true, kind: 'note', id: note.id, title: note.title, collection });
   }));

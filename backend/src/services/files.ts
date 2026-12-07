@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import multer from 'multer';
 import { config } from '../config.js';
 import { bad } from '../middleware/errors.js';
+import { getStorageAdapter } from './storage.js';
 
 /** Legacy routes remain memory-buffered and capped; larger files use the multipart storage API. */
 export const upload = multer({
@@ -180,4 +181,44 @@ export async function discardFile({ db, storage, fileRow }) {
       ).catch(() => {});
     }
   }
+}
+
+/** Reads a stored object fully into memory (only for files within the buffered limit). Returns null when it cannot be read. */
+async function readStoredFile(source: { storage_key: string; storage_provider: 'supabase' | 'r2' | 'b2' }): Promise<Buffer | null> {
+  const max = config.limits.maxBufferedFileBytes;
+  try {
+    const stream = await getStorageAdapter(source.storage_provider).getObjectStream(source.storage_key);
+    const chunks: Buffer[] = [];
+    let total = 0;
+    for await (const chunk of stream) {
+      const part = Buffer.from(chunk);
+      total += part.byteLength;
+      if (total > max) return null; // too big to copy here: the caller keeps a reference instead
+      chunks.push(part);
+    }
+    return total > 0 ? Buffer.concat(chunks) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Gives `userId` their OWN copy of a file that someone else sent them (a book, a PDF note ...).
+ * The copy is a normal `files` row owned by that user, so it shows up in their library, can be opened by the PDF reader,
+ * and it survives even if the sender later deletes the original.
+ * Returns the new files row, or null when the original cannot be copied (then the caller keeps a reference to it).
+ * Real storage errors (for example "storage full") are thrown so the user sees them.
+ */
+export async function copyFileForUser({ db, storage, source, userId, idempotencyKey }) {
+  const buffer = await readStoredFile(source);
+  if (!buffer) return null;
+  const file = {
+    buffer,
+    size: buffer.byteLength,
+    // multer hands over names decoded as latin1, and inspectUpload converts them back to utf8
+    originalname: Buffer.from(String(source.original_name || 'file.pdf'), 'utf8').toString('latin1'),
+  };
+  let copy = await saveUpload({ db, storage, userId, file, idempotencyKey });
+  if (copy?.deleted_at) copy = await saveUpload({ db, storage, userId, file, idempotencyKey: `${idempotencyKey}-${Date.now()}` });
+  return copy;
 }

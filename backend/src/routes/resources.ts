@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'; // used to build the unique auto-gene
 import { Router } from 'express';
 import { one, rows, query, tx } from '../db.js';
 import { wrap, bad, notFound, HttpError } from '../middleware/errors.js';
-import { upload, saveUpload, discardFile } from '../services/files.js';
+import { upload, saveUpload, discardFile, copyFileForUser } from '../services/files.js';
 import { createFileDeliveryUrl } from '../services/storage-delivery.js';
 import { notify } from '../services/notify.js';
 import { scoreRequest } from '../services/membership.js';
@@ -155,7 +155,7 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
          join resources r on r.id = ur.resource_id
          left join research_fields f on f.id = r.field_id
          left join files attached_file on attached_file.id = ur.file_id
-              and attached_file.owner_id = ur.user_id and attached_file.deleted_at is null
+              and attached_file.deleted_at is null
         where ur.user_id = $1 and r.type = $2
         order by f.name nulls last, coalesce(ur.custom_title, r.title)`, [req.user.id, kindOf(req.query.kind)]));
   }));
@@ -501,15 +501,28 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
   }));
 
   // ---- Requester saves the received file into their own collection (FR-30, UC-09)
-  r.post('/requests/:id/save', wrap(async (req, res) => {
+  // The requester gets their OWN copy of the file, so it stays in their library even if the sender deletes theirs.
+  r.post('/requests/:id/save', limit({ max: 60, key: byUser }), wrap(async (req, res) => {
     const id = v.id(req.params.id);
+    const src = await one(
+      `select f.id, f.owner_id, f.storage_key, f.storage_provider, f.original_name, f.mime_type
+         from resource_requests rr
+         join messages m on m.id = rr.delivered_message_id
+         join files f on f.id = m.file_id and f.deleted_at is null and f.status = 'ready'
+        where rr.id = $1 and rr.requester_id = $2 and rr.status in ('sent','fulfilled')`, [id, req.user.id]);
+    if (!src) bad('Nothing to save yet', 409);
+    let fileId = src.id;
+    if (src.owner_id !== req.user.id) {
+      const copy = await copyFileForUser({ db: { one, query }, storage, source: src, userId: req.user.id, idempotencyKey: `request-save-${id}` });
+      if (copy) fileId = copy.id;
+    }
     const row = await one(
       `insert into user_resources(user_id, resource_id, file_id, source_request_id)
-       select rr.requester_id, rr.resource_id, m.file_id, rr.id
-         from resource_requests rr join messages m on m.id = rr.delivered_message_id
-        where rr.id = $1 and rr.requester_id = $2 and rr.status in ('sent','fulfilled') and m.file_id is not null
+       select rr.requester_id, rr.resource_id, $3, rr.id
+         from resource_requests rr
+        where rr.id = $1 and rr.requester_id = $2 and rr.status in ('sent','fulfilled')
        on conflict (user_id, resource_id) do update set file_id = excluded.file_id, source_request_id = excluded.source_request_id
-       returning resource_id`, [id, req.user.id]);
+       returning resource_id`, [id, req.user.id, fileId]);
     if (!row) bad('Nothing to save yet', 409);
     res.json({ ok: true });
   }));

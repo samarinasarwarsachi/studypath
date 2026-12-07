@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import {
   api,
@@ -26,15 +26,17 @@ import {
 import "./messages.css";
 
 /* =====================================================================================
-   Messages  (two panes: conversations / requests on the left, the open chat on the right)
+   Messages  (two panes: chats / requests on the left, the open chat on the right)
    Routes: /messages  and  /messages/:uid
 
    How it works
    1. Find a member by WHAT THEY HAVE (a book name, a research topic, a paper), not by username.
       Only members whose profile is open (resource sharing on) are listed.
    2. Press "Message" to send them a MESSAGE REQUEST (one short message, optionally with a file or one of your notes).
-   3. They see it under Requests > To me and can Accept or Decline. After they accept, both can chat,
+   3. They see it under Requests > Received and can Accept or Decline. After they accept, both can chat,
       and share PDFs, files and personal notes.
+
+   Backend (unchanged): backend/src/routes/messages.ts
    ===================================================================================== */
 
 const IMAGE_EXT = ["png", "jpg", "jpeg", "gif", "webp"];
@@ -70,7 +72,30 @@ const dayLabel = (d: string) => {
   });
 };
 
-const Avatar = ({ n, size = 46 }: { n?: string; size?: number }) => (
+/* ---- small inline icons for the controls ---- */
+const ICONS: Record<string, string> = {
+  search:
+    "M11 4a7 7 0 1 0 4.2 12.6l4.1 4.1 1.4-1.4-4.1-4.1A7 7 0 0 0 11 4Zm0 2a5 5 0 1 1 0 10 5 5 0 0 1 0-10Z",
+  plus: "M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6V5Z",
+  send: "M3.4 20.4 21 12 3.4 3.6 3.3 10l12.6 2-12.6 2 .1 6.4Z",
+  more: "M6 10.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Zm6 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Zm6 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Z",
+  back: "M14.7 5.3 8 12l6.7 6.7 1.4-1.4L10.8 12l5.3-5.3-1.4-1.4Z",
+  close:
+    "M6.4 5 12 10.6 17.6 5 19 6.4 13.4 12 19 17.6 17.6 19 12 13.4 6.4 19 5 17.6 10.6 12 5 6.4 6.4 5Z",
+};
+const Ic = ({ n, s = 20 }: { n: string; s?: number }) => (
+  <svg
+    width={s}
+    height={s}
+    viewBox="0 0 24 24"
+    fill="currentColor"
+    aria-hidden="true"
+  >
+    <path d={ICONS[n]} />
+  </svg>
+);
+
+const Avatar = ({ n, size = 44 }: { n?: string; size?: number }) => (
   <div
     className="av"
     style={{ width: size, height: size, fontSize: Math.round(size * 0.4) }}
@@ -80,6 +105,164 @@ const Avatar = ({ n, size = 46 }: { n?: string; size?: number }) => (
   </div>
 );
 
+/** Closes a popup menu when the user clicks outside it or presses Escape. */
+function useDismiss(open: boolean, onClose: () => void) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const down = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) onClose();
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    document.addEventListener("mousedown", down);
+    document.addEventListener("keydown", key);
+    return () => {
+      document.removeEventListener("mousedown", down);
+      document.removeEventListener("keydown", key);
+    };
+  }, [open]);
+  return ref;
+}
+
+/* ---- Messenger-style helpers ------------------------------------------------------------------------- */
+
+/** True on phones / tablets (touch keyboard): there, Enter makes a new line and the round button sends, like Messenger. */
+const isTouchDevice = () =>
+  typeof window !== "undefined" &&
+  !!window.matchMedia &&
+  window.matchMedia("(pointer: coarse)").matches;
+
+/** Keeps the open chat exactly as tall as the visible area, so when the on-screen keyboard opens the message box rides
+ *  on top of the keyboard (like Messenger) instead of being hidden behind it. Sets --m-vh / --m-vt on <html>. */
+function useKeyboardInset(active: boolean) {
+  useLayoutEffect(() => {
+    const vv = window.visualViewport;
+    const root = document.documentElement;
+    if (!active || !vv) return;
+    const sync = () => {
+      root.style.setProperty("--m-vh", Math.round(vv.height) + "px");
+      root.style.setProperty("--m-vt", Math.round(vv.offsetTop) + "px");
+    };
+    sync();
+    vv.addEventListener("resize", sync);
+    vv.addEventListener("scroll", sync);
+    return () => {
+      vv.removeEventListener("resize", sync);
+      vv.removeEventListener("scroll", sync);
+      root.style.removeProperty("--m-vh");
+      root.style.removeProperty("--m-vt");
+    };
+  }, [active]);
+}
+
+/** A fresh signed link for a file that was sent in the chat. Links expire after about 15 minutes,
+ *  so anything that opens a file asks for a new one instead of trusting the link that was loaded earlier. */
+async function freshAttachmentLink(m: any): Promise<string> {
+  if (m.attachment_file_id) {
+    try {
+      const r = await api<{ url?: string }>(
+        "/storage/files/" + m.attachment_file_id + "/download",
+      );
+      if (r?.url) return r.url;
+    } catch {
+      /* fall back to the link that came with the message */
+    }
+  }
+  return m.attachment;
+}
+
+/** Open a chat file in the in-app viewer (PDF reader with highlights / pen / text boxes, image viewer ...). */
+async function openAttachment(m: any, flash?: (k: "ok" | "err", t: string) => void) {
+  const name = m.attachment_name || "File";
+  try {
+    const url = await freshAttachmentLink(m);
+    if (!url) throw new Error("The file is not available.");
+    viewFile({ url, name, mime: mimeFor(name, m.attachment_mime) });
+  } catch (e) {
+    flash?.("err", msgOf(e));
+  }
+}
+
+/* Images in a chat are downloaded ONCE and then shown from memory. (Before, every 4-second refresh produced a new signed
+   link for every picture, so the browser re-downloaded them all the time; sooner or later one request failed and the
+   picture turned into a broken icon.) */
+const imageCache = new Map<string, string>(); // file id -> blob: URL, kept for the whole session
+const imageJobs = new Map<string, Promise<string>>();
+function loadChatImage(key: string, m: any): Promise<string> {
+  const hit = imageCache.get(key);
+  if (hit) return Promise.resolve(hit);
+  const running = imageJobs.get(key);
+  if (running) return running;
+  const job = (async () => {
+    let url: string = m.attachment;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const obj = URL.createObjectURL(await res.blob());
+        imageCache.set(key, obj);
+        return obj;
+      } catch {
+        await new Promise((ok) => setTimeout(ok, 700 * (attempt + 1)));
+        url = await freshAttachmentLink(m); // the old link may have expired: ask for a new one
+      }
+    }
+    throw new Error("Image could not be loaded");
+  })().finally(() => imageJobs.delete(key));
+  imageJobs.set(key, job);
+  return job;
+}
+
+function ChatImage({ m, onOpen }: { m: any; onOpen: () => void }) {
+  const key = String(m.attachment_file_id ?? "m" + m.id);
+  const [src, setSrc] = useState<string>(imageCache.get(key) || "");
+  const [failed, setFailed] = useState(false);
+  const first = useRef<string>(m.attachment); // never changes, so the picture is not reloaded by every refresh
+  const load = () => {
+    setFailed(false);
+    loadChatImage(key, m)
+      .then(setSrc)
+      .catch(() => {
+        setSrc("");
+        setFailed(true);
+      });
+  };
+  useEffect(() => {
+    if (!imageCache.has(key)) load();
+    else setSrc(imageCache.get(key)!);
+  }, [key]);
+  if (failed)
+    return (
+      <button className="m-bub__file" onClick={load}>
+        <span>🖼️</span>
+        <span className="m-bub__fname">{m.attachment_name || "Image"}</span>
+        <small>Tap to retry</small>
+      </button>
+    );
+  return src ? (
+    <img
+      className="m-bub__img"
+      src={src}
+      alt={m.attachment_name || "Image"}
+      onClick={onOpen}
+      onError={() => {
+        imageCache.delete(key);
+        load();
+      }}
+    />
+  ) : (
+    <div className="m-bub__img m-bub__img--wait" aria-label="Loading picture" />
+  );
+}
+
+/** Messenger puts a small time label between messages that are far apart in time. */
+const GAP_MS = 15 * 60 * 1000;
+const clock = (d: string) =>
+  new Date(d).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+const stamp = (d: string) => `${dayLabel(d)}, ${clock(d)}`;
+
 /* ---- what a shared message is: decides which options the receiver sees ---- */
 type ShareKind = "book" | "note" | "paper";
 const SHARE_LABEL: Record<ShareKind, string> = {
@@ -87,8 +270,29 @@ const SHARE_LABEL: Record<ShareKind, string> = {
   note: "📝 Notes",
   paper: "🔬 Research paper · read only",
 };
+const SHARE_ICON: Record<ShareKind, string> = {
+  book: "📕",
+  note: "📝",
+  paper: "🔬",
+};
 const isPdfName = (n?: string) => extOfName(n) === "pdf";
 const stripPdf = (n?: string) => String(n || "").replace(/\.pdf$/i, "");
+
+/** One-line preview of a message (used in the chat list and in request cards). */
+const previewOf = (x: any): string =>
+  x.share_kind
+    ? x.share_kind === "note" && !x.attachment
+      ? "📝 Shared a note"
+      : `${SHARE_ICON[x.share_kind as ShareKind]} Shared ${
+          x.share_kind === "book"
+            ? "a book"
+            : x.share_kind === "paper"
+              ? "a research paper"
+              : "a PDF note"
+        }`
+    : x.attachment
+      ? "📎 Sent an attachment"
+      : x.body || "";
 
 /** Card shown inside a bubble for a shared PDF / note.
  *  Book  -> Read + Save to Books      Notes -> Read + Save to Notes      Research paper -> Read only (nothing else) */
@@ -113,13 +317,7 @@ function ShareBox({ m, mine }: { m: any; mine: boolean }) {
     [author, setAuthor] = useState(""),
     [collection, setCollection] = useState("Shared Notes");
 
-  const read = () =>
-    m.attachment &&
-    viewFile({
-      url: m.attachment,
-      name: name || "File",
-      mime: "application/pdf",
-    });
+  const read = () => openAttachment({ ...m, attachment_mime: "application/pdf" });
   const save = async () => {
     setBusy(true);
     setErr("");
@@ -141,29 +339,32 @@ function ShareBox({ m, mine }: { m: any; mine: boolean }) {
   };
 
   return (
-    <div className={"share share--" + kind}>
-      <div className="share__top">
+    <div className={"m-share m-share--" + kind}>
+      <div className="m-share__top">
         <b>{isText ? "📝 Personal note" : SHARE_LABEL[kind]}</b>
-        {hasFile && <span className="share__file">{name}</span>}
+        {hasFile && <span className="m-share__file">{name}</span>}
       </div>
       {isText && m.body && (
         <>
-          <div className={"share__preview" + (more ? " open" : "")}>
+          <div className={"m-share__preview" + (more ? " open" : "")}>
             {m.body}
           </div>
           {String(m.body).length > 220 && (
-            <button className="share__more" onClick={() => setMore((x) => !x)}>
+            <button
+              className="m-share__more"
+              onClick={() => setMore((x) => !x)}
+            >
               {more ? "Show less" : "Show the whole note"}
             </button>
           )}
         </>
       )}
       {kind === "paper" && (
-        <small className="share__ro">
+        <small className="m-share__ro">
           🔒 Read only. It cannot be saved, downloaded or changed.
         </small>
       )}
-      <div className="share__acts">
+      <div className="m-share__acts">
         {hasFile && !m.sending && (
           <button className="pill sm" onClick={read} disabled={!m.attachment}>
             📖 Read
@@ -181,7 +382,7 @@ function ShareBox({ m, mine }: { m: any; mine: boolean }) {
         )}
         {done && (
           <>
-            <span className="share__ok">
+            <span className="m-share__ok">
               ✓ Saved to{" "}
               {done.to === "book" ? "Books" : `Notes (${done.collection})`}
             </span>
@@ -195,7 +396,7 @@ function ShareBox({ m, mine }: { m: any; mine: boolean }) {
         )}
       </div>
       {open && !done && (
-        <div className="share__form">
+        <div className="m-share__form">
           <label>
             {kind === "book" ? "Book title" : "Note title"}
             <input
@@ -229,7 +430,7 @@ function ShareBox({ m, mine }: { m: any; mine: boolean }) {
             </label>
           )}
           <Err e={err} />
-          <div className="share__acts">
+          <div className="m-share__acts">
             <button
               className="pill sm"
               disabled={busy || (kind === "book" && !title.trim())}
@@ -267,7 +468,7 @@ function RateBar({
   const given: string | null = done || m.request_rating || null;
   if (given)
     return (
-      <small className={"rate rate--done " + given}>
+      <small className={"m-rate m-rate--done " + given}>
         {given === "right"
           ? "👍 You rated this: right resource"
           : "👎 You rated this: wrong resource"}
@@ -298,9 +499,9 @@ function RateBar({
     setBusy(false);
   };
   return (
-    <div className="rate">
+    <div className="m-rate">
       <small>Was this the resource you asked for?</small>
-      <div className="share__acts">
+      <div className="m-share__acts">
         <button className="pill sm" disabled={busy} onClick={() => rate(true)}>
           👍 Right resource
         </button>
@@ -320,9 +521,11 @@ function RateBar({
 function NotePicker({
   onClose,
   onPick,
+  onDevice,
 }: {
   onClose: () => void;
   onPick: (note: any) => Promise<void>;
+  onDevice: () => void;
 }) {
   const [notes] = useLoad("/notes");
   const [q, setQ] = useState(""),
@@ -345,9 +548,12 @@ function NotePicker({
   return (
     <Modal onClose={onClose} label="Share one of your notes">
       <h3>Share one of your notes</h3>
+      <button className="pill alt sm m-device" onClick={onDevice}>
+        📁 Choose a PDF from this device
+      </button>
       <small className="c fd-hint">
-        A written note is sent as text. An uploaded PDF note is sent as the PDF.
-        Your original note is not changed.
+        Or pick one of your notes. A written note is sent as text. An uploaded
+        PDF note is sent as the PDF. Your original note is not changed.
       </small>
       <input
         value={q}
@@ -355,7 +561,7 @@ function NotePicker({
         aria-label="Search your notes"
         onChange={(e) => setQ(e.target.value)}
       />
-      <div className="pick">
+      <div className="m-pick">
         {notes === null && <p className="c">Loading your notes…</p>}
         {notes !== null && list.length === 0 && (
           <p className="c">
@@ -365,8 +571,8 @@ function NotePicker({
           </p>
         )}
         {list.map((n) => (
-          <div className="pick__row" key={n.id}>
-            <div className="pick__main">
+          <div className="m-pick__row" key={n.id}>
+            <div className="m-pick__main">
               <b title={n.title}>
                 {n.has_file ? "📕" : "📝"} {n.title}
               </b>
@@ -381,6 +587,86 @@ function NotePicker({
               onClick={() => pick(n)}
             >
               {busyId === n.id ? "Sharing…" : "Share"}
+            </button>
+          </div>
+        ))}
+      </div>
+    </Modal>
+  );
+}
+
+/** Pick a Book or Research paper from MY OWN library (only items that have a PDF stored), or choose a PDF from this device. */
+function LibraryPicker({
+  kind,
+  onClose,
+  onPick,
+  onDevice,
+}: {
+  kind: "book" | "paper";
+  onClose: () => void;
+  onPick: (item: any) => Promise<void>;
+  onDevice: () => void;
+}) {
+  const [items] = useLoad("/items?kind=" + kind);
+  const [q, setQ] = useState(""),
+    [busyId, setBusyId] = useState<number | null>(null);
+  const all = L(items);
+  const ready = all.filter((x) => x.has_file && x.file_status === "ready");
+  const list = ready.filter(
+    (x) =>
+      !q.trim() ||
+      `${x.title} ${x.author || ""}`.toLowerCase().includes(q.trim().toLowerCase()),
+  );
+  const noun = kind === "book" ? "book" : "research paper";
+  const pick = async (x: any) => {
+    setBusyId(x.id);
+    try {
+      await onPick(x);
+    } finally {
+      setBusyId(null);
+    }
+  };
+  return (
+    <Modal onClose={onClose} label={`Share a ${noun}`}>
+      <h3>{kind === "book" ? "Share a book" : "Share a research paper"}</h3>
+      <button className="pill alt sm m-device" onClick={onDevice}>
+        📁 Choose a PDF from this device
+      </button>
+      <small className="c fd-hint">
+        Or share one from your own library. {kind === "paper" ? "The receiver can only read it." : "The receiver can read it and save it to their Books."}
+      </small>
+      <input
+        value={q}
+        placeholder={kind === "book" ? "Search your books" : "Search your papers"}
+        aria-label="Search your library"
+        onChange={(e) => setQ(e.target.value)}
+      />
+      <div className="m-pick">
+        {items === null && <p className="c">Loading your library…</p>}
+        {items !== null && ready.length === 0 && (
+          <p className="c">
+            {all.length === 0
+              ? `You have no ${noun}s yet.`
+              : `None of your ${noun}s has a PDF stored yet. Open it in ${kind === "book" ? "Books" : "Research"} and upload the PDF first.`}
+          </p>
+        )}
+        {items !== null && ready.length > 0 && list.length === 0 && (
+          <p className="c">Nothing matches.</p>
+        )}
+        {list.map((x) => (
+          <div className="m-pick__row" key={x.id}>
+            <div className="m-pick__main">
+              <b title={x.title}>
+                {kind === "book" ? "📕" : "🔬"} {x.title}
+              </b>
+              <small>{[x.author, x.field, x.year].filter(Boolean).join(" · ") || "PDF"}</small>
+            </div>
+            <button
+              className="pill sm"
+              disabled={busyId !== null}
+              onClick={() => pick(x)}
+            >
+              {busyId === x.id ? "Sharing…" : "Share"}
             </button>
           </div>
         ))}
@@ -410,6 +696,29 @@ type ConvState = {
   connected: boolean;
 };
 
+/** A compact status strip at the top of a chat (request sent / wants to connect / declined ...). */
+function Notice({
+  tone,
+  title,
+  text,
+  children,
+}: {
+  tone: "info" | "ask" | "no";
+  title: string;
+  text: string;
+  children?: React.ReactNode;
+}) {
+  return (
+    <div className={"m-notice m-notice--" + tone}>
+      <div className="m-notice__t">
+        <b>{title}</b>
+        <small>{text}</small>
+      </div>
+      {children && <div className="m-notice__a">{children}</div>}
+    </div>
+  );
+}
+
 /* ------------------------------------------------------------------ chat pane */
 function Thread({
   me,
@@ -438,12 +747,15 @@ function Thread({
   const [menu, setMenu] = useState(false),
     [kind, setKind] = useState<ShareKind | null>(null),
     [shareMenu, setShareMenu] = useState(false),
-    [picking, setPicking] = useState(false);
+    [picking, setPicking] = useState(false),
+    [lib, setLib] = useState<null | "book" | "paper">(null); // "share a book / paper from my library" window
   const fileRef = useRef<HTMLInputElement>(null),
     pickKind = useRef<ShareKind | null>(null); // ONE hidden file picker, reused for every share option
   const boxRef = useRef<HTMLDivElement>(null),
     taRef = useRef<HTMLTextAreaElement>(null),
     stick = useRef(true);
+  const menuRef = useDismiss(menu, () => setMenu(false)),
+    shareRef = useDismiss(shareMenu, () => setShareMenu(false));
 
   // convRaw is null while loading and [] if the request failed (then the server still enforces the rules)
   const cs: ConvState | null =
@@ -465,8 +777,10 @@ function Thread({
     onChanged();
   };
 
+  // Poll for new messages every 4 s, but only while this browser tab is visible.
   useEffect(() => {
     const i = setInterval(() => {
+      if (document.hidden) return;
       reload();
       reloadConv();
     }, 4000);
@@ -481,6 +795,7 @@ function Thread({
     setMenu(false);
     setShareMenu(false);
     setPicking(false);
+    setLib(null);
     stick.current = true;
     const t = setTimeout(onChanged, 700); // opening a chat marks it as read on the server; refresh the unread dots
     return () => clearTimeout(t);
@@ -537,6 +852,7 @@ function Thread({
     try {
       if (f) {
         if (f.size > 20 * 1024 * 1024) {
+          // big file: multipart upload straight to storage, then attach it to the message by file_id
           const category: MultipartCategory =
             k === "paper"
               ? "paper"
@@ -564,6 +880,7 @@ function Thread({
             },
           });
         } else {
+          // small file: sent together with the message as multipart/form-data
           const form = new FormData();
           form.append("file", f);
           if (body) form.append("body", body);
@@ -616,6 +933,30 @@ function Thread({
     }
   };
 
+  // share a book / research paper that is already in MY library (no upload needed)
+  const shareItem = async (item: any) => {
+    setErr("");
+    try {
+      await api(`/messages/${uid}/share-item`, {
+        method: "POST",
+        body: { resource_id: item.id, body: text.trim() },
+      });
+      setText("");
+      setLib(null);
+      stick.current = true;
+      requestAnimationFrame(grow);
+      await refreshThread();
+      if (isNew)
+        flash(
+          "ok",
+          `Message request sent to ${name}. You can chat once they accept.`,
+        );
+    } catch (e) {
+      setLib(null);
+      setErr(msgOf(e));
+    }
+  };
+
   const answer = async (action: "accept" | "decline" | "cancel") => {
     if (
       action === "decline" &&
@@ -659,6 +1000,8 @@ function Thread({
   const choose = (k: ShareKind | null) => {
     pickKind.current = k;
     setShareMenu(false);
+    setLib(null);
+    setPicking(false);
     const el = fileRef.current;
     if (!el) return;
     el.accept = k ? "application/pdf,.pdf" : "";
@@ -710,58 +1053,89 @@ function Thread({
   const attachment = (m: any) => {
     if (m.sending && m.attachment_name)
       return (
-        <div className="bub__file">
+        <div className="m-bub__file">
           📎 {m.attachment_name} <small>sending…</small>
         </div>
       );
     if (!m.attachment)
       return m.attachment_name ? (
-        <div className="bub__file">
+        <div className="m-bub__file">
           📎 {m.attachment_name} <small>unavailable</small>
         </div>
       ) : null;
     const nm = m.attachment_name || "Attachment",
       ext = extOfName(nm);
     if (IMAGE_EXT.includes(ext)) {
-      return (
-        <img
-          className="bub__img"
-          src={m.attachment}
-          alt={nm}
-          loading="lazy"
-          onClick={() =>
-            viewFile({ url: m.attachment, name: nm, mime: mimeFor(nm) })
-          }
-        />
-      );
+      return <ChatImage m={m} onOpen={() => openAttachment(m, flash)} />;
     }
     return (
-      <button
-        className="bub__file"
-        onClick={() =>
-          viewFile({ url: m.attachment, name: nm, mime: mimeFor(nm) })
-        }
-      >
+      <button className="m-bub__file" onClick={() => openAttachment(m, flash)}>
         <span>{ext === "pdf" ? "📕" : "📎"}</span>
-        <span className="bub__fname">{nm}</span>
-        <small>View</small>
+        <span className="m-bub__fname">{nm}</span>
+        <small>{ext === "pdf" ? "Read" : "View"}</small>
       </button>
     );
   };
 
+  const shareItems: Array<
+    | "sep"
+    | { icon: string; title: string; sub: string; run: () => void }
+  > = [
+    {
+      icon: "📕",
+      title: "Book (PDF)",
+      sub: "From my Books or this device",
+      run: () => {
+        setShareMenu(false);
+        setLib("book");
+      },
+    },
+    {
+      icon: "🔬",
+      title: "Research paper (PDF)",
+      sub: "From my Research or this device · read only",
+      run: () => {
+        setShareMenu(false);
+        setLib("paper");
+      },
+    },
+    {
+      icon: "📒",
+      title: "Notes",
+      sub: "One of my notes, or a PDF from this device",
+      run: () => {
+        setShareMenu(false);
+        setPicking(true);
+      },
+    },
+    {
+      icon: "✍️",
+      title: "Write a text note",
+      sub: "Receiver can save it to Notes",
+      run: shareText,
+    },
+    "sep",
+    {
+      icon: "🖼️",
+      title: "Photo or other file",
+      sub: "Sent as a normal attachment",
+      run: () => choose(null),
+    },
+  ];
+
   let lastDay = "";
   return (
     <>
-      <header className="thread__head">
+      <header className="m-thread__head">
         <button
-          className="thread__back ci"
+          className="m-iconbtn m-thread__back"
           aria-label="Back to conversations"
           onClick={onBack}
         >
-          ‹
+          <Ic n="back" />
         </button>
-        <Avatar n={name} size={44} />
-        <div className="thread__who">
+        <Avatar n={name} size={42} />
+        <div className="m-thread__who">
           <b>{name}</b>
           <small>
             {waiting
@@ -773,19 +1147,28 @@ function Thread({
                   : "Study partner"}
           </small>
         </div>
-        <div className="thread__menu">
+        <div className="m-pop" ref={menuRef}>
           <button
-            className="pill alt sm"
+            className="m-iconbtn"
+            aria-label="More options"
             aria-haspopup="menu"
             aria-expanded={menu}
             onClick={() => setMenu((m) => !m)}
           >
-            ⋯ More
+            <Ic n="more" />
           </button>
           {menu && (
-            <div className="thread__pop" role="menu">
-              <button role="menuitem" onClick={block}>
-                🚫 Block {name}
+            <div className="m-menu m-menu--down" role="menu">
+              <button
+                className="m-menu__item m-menu__item--danger"
+                role="menuitem"
+                onClick={block}
+              >
+                <span className="m-menu__ic">🚫</span>
+                <span className="m-menu__tx">
+                  <b>Block {name}</b>
+                  <small>You will not be able to message each other</small>
+                </span>
               </button>
             </div>
           )}
@@ -793,80 +1176,60 @@ function Thread({
       </header>
 
       {isNew && (
-        <div className="dmbanner">
-          <div>
-            <b>Send {name} a message request</b>
-            <small>
-              They will see it under Requests and can accept or decline. Once
-              they accept you can chat and share files and notes. You can attach
-              one file or note to your request.
-            </small>
-          </div>
-        </div>
+        <Notice
+          tone="info"
+          title={`Send ${name} a message request`}
+          text="They can accept or decline. Once they accept you can chat and share files and notes. You can attach one file or note to your request."
+        />
       )}
       {waiting && (
-        <div className="dmbanner">
-          <div>
-            <b>Request sent</b>
-            <small>
-              Waiting for {name} to accept. You can write again once they do.
-            </small>
-          </div>
-          <div className="dmbanner__acts">
-            <button className="pill alt sm" onClick={() => answer("cancel")}>
-              Cancel request
-            </button>
-          </div>
-        </div>
+        <Notice
+          tone="info"
+          title="Request sent"
+          text={`Waiting for ${name} to accept. You can write again once they do.`}
+        >
+          <button className="pill alt sm" onClick={() => answer("cancel")}>
+            Cancel request
+          </button>
+        </Notice>
       )}
       {askedMe && (
-        <div className="dmbanner dmbanner--ask">
-          <div>
-            <b>{name} wants to connect with you</b>
-            <small>
-              Accept to reply, share files and notes. Decline if you do not know
-              them.
-            </small>
-          </div>
-          <div className="dmbanner__acts">
-            <button className="pill sm" onClick={() => answer("accept")}>
-              ✓ Accept
-            </button>
-            <button className="pill alt sm" onClick={() => answer("decline")}>
-              Decline
-            </button>
-          </div>
-        </div>
+        <Notice
+          tone="ask"
+          title={`${name} wants to connect with you`}
+          text="Accept to reply and share files or notes. Decline if you do not know them."
+        >
+          <button className="pill sm" onClick={() => answer("accept")}>
+            ✓ Accept
+          </button>
+          <button className="pill alt sm" onClick={() => answer("decline")}>
+            Decline
+          </button>
+        </Notice>
       )}
       {iWasDeclined && (
-        <div className="dmbanner dmbanner--no">
-          <div>
-            <b>Not accepted</b>
-            <small>
-              {name} did not accept your message request, so you cannot send
-              more messages.
-            </small>
-          </div>
-        </div>
+        <Notice
+          tone="no"
+          title="Not accepted"
+          text={`${name} did not accept your message request, so you cannot send more messages.`}
+        />
       )}
       {iDeclined && (
-        <div className="dmbanner dmbanner--no">
-          <div>
-            <b>You declined this request</b>
-            <small>Changed your mind? Accept it to start chatting.</small>
-          </div>
-          <div className="dmbanner__acts">
-            <button className="pill sm" onClick={() => answer("accept")}>
-              ✓ Accept
-            </button>
-          </div>
-        </div>
+        <Notice
+          tone="no"
+          title="You declined this request"
+          text="Changed your mind? Accept it to start chatting."
+        >
+          <button className="pill sm" onClick={() => answer("accept")}>
+            ✓ Accept
+          </button>
+        </Notice>
       )}
 
-      <div className="thread__body" ref={boxRef} onScroll={onScroll}>
-        {msgs === null && <p className="c thread__hint">Loading messages…</p>}
+      <div className="m-thread__body" ref={boxRef} onScroll={onScroll}>
+        {msgs === null && <p className="c m-thread__hint">Loading messages…</p>}
         {msgs !== null && list.length === 0 && (
-          <div className="thread__empty">
+          <div className="m-thread__empty">
             <div>👋</div>
             <b>
               {isNew ? `Introduce yourself to ${name}` : `Say hello to ${name}`}
@@ -880,30 +1243,44 @@ function Thread({
         )}
         {list.map((m, i) => {
           const mine = m.sender_id === me?.id,
-            k = dayKey(m.created_at),
-            showDay = k !== lastDay;
-          lastDay = k;
-          const prev = list[i - 1],
-            grouped = !showDay && prev && prev.sender_id === m.sender_id;
+            prev = list[i - 1],
+            next = list[i + 1];
+          const newDay = !prev || dayKey(prev.created_at) !== dayKey(m.created_at);
+          const farFromPrev =
+            !prev ||
+            new Date(m.created_at).getTime() - new Date(prev.created_at).getTime() > GAP_MS;
+          const near = (a: any, b: any) =>
+            !!a &&
+            !!b &&
+            a.sender_id === b.sender_id &&
+            dayKey(a.created_at) === dayKey(b.created_at) &&
+            Math.abs(new Date(b.created_at).getTime() - new Date(a.created_at).getTime()) <= GAP_MS;
+          const withPrev = near(prev, m) && !farFromPrev,
+            withNext = near(m, next);
+          const isLastOfMine =
+            mine && !list.slice(i + 1).some((x) => x.sender_id === me?.id);
           const textNote = m.share_kind === "note" && !m.attachment_name; // its text is shown inside the note card
           return (
             <React.Fragment key={m.id}>
-              {showDay && (
-                <div className="daysep">
-                  <span>{dayLabel(m.created_at)}</span>
+              {farFromPrev && (
+                <div className="m-daysep">
+                  <span>{newDay ? stamp(m.created_at) : clock(m.created_at)}</span>
                 </div>
               )}
               <div
                 className={
-                  "bub" +
+                  "m-bub" +
                   (mine ? " me" : "") +
-                  (grouped ? " grouped" : "") +
-                  (m.sending ? " sending" : "")
+                  (withPrev ? " g-prev" : "") +
+                  (withNext ? " g-next" : "") +
+                  (m.sending ? " sending" : "") +
+                  (m.share_kind || m.attachment ? " rich" : "")
                 }
+                title={new Date(m.created_at).toLocaleString()}
               >
                 {m.share_kind ? <ShareBox m={m} mine={mine} /> : attachment(m)}
                 {m.body && !textNote && (
-                  <div className="bub__text">{m.body}</div>
+                  <div className="m-bub__text">{m.body}</div>
                 )}
                 {!mine && (
                   <RateBar
@@ -915,18 +1292,19 @@ function Thread({
                     flash={flash}
                   />
                 )}
-                <small className="bub__time">
-                  {timeOf(m.created_at)}
-                  {mine && (m.sending ? " · sending" : " · ✓")}
-                </small>
               </div>
+              {isLastOfMine && (
+                <small className="m-status">
+                  {m.sending ? "Sending…" : "✓ Sent · " + clock(m.created_at)}
+                </small>
+              )}
             </React.Fragment>
           );
         })}
       </div>
 
       {canWrite ? (
-        <footer className="composer">
+        <footer className="m-composer">
           <Err e={err} />
           <MultipartUploadStatus
             progress={multipart.progress}
@@ -938,7 +1316,7 @@ function Thread({
             }}
           />
           {(file || kind) && (
-            <div className={"composer__file" + (kind ? " share--" + kind : "")}>
+            <div className={"m-attached" + (kind ? " m-share--" + kind : "")}>
               <span>
                 {kind ? SHARE_LABEL[kind].split(" · ")[0] + " " : "📎 "}
                 {file
@@ -947,53 +1325,42 @@ function Thread({
               </span>
               {file && <small>{(file.size / 1024 / 1024).toFixed(2)} MB</small>}
               <button aria-label="Remove attachment" onClick={clearShare}>
-                ✕
+                <Ic n="close" s={16} />
               </button>
             </div>
           )}
-          <div className="composer__row">
-            <div className="composer__share">
+          <div className="m-composer__box">
+            <div className="m-pop" ref={shareRef}>
               <button
-                className="composer__attach"
+                className="m-iconbtn m-iconbtn--plus"
                 aria-haspopup="menu"
                 aria-expanded={shareMenu}
+                aria-label="Share a file or one of your notes"
                 title="Share a file or one of your notes"
                 onClick={() => setShareMenu((o) => !o)}
               >
-                ＋
+                <Ic n="plus" s={24} />
               </button>
               {shareMenu && (
-                <div className="composer__pop" role="menu">
-                  <div className="composer__poph">My notes</div>
-                  <button
-                    role="menuitem"
-                    onClick={() => {
-                      setShareMenu(false);
-                      setPicking(true);
-                    }}
-                  >
-                    📒 One of my notes{" "}
-                    <small>text or PDF from your Notes</small>
-                  </button>
-                  <div className="composer__poph">Share a PDF</div>
-                  <button role="menuitem" onClick={() => choose("book")}>
-                    📕 Book <small>receiver can save to Books</small>
-                  </button>
-                  <button role="menuitem" onClick={() => choose("note")}>
-                    📝 Notes PDF <small>receiver can save to Notes</small>
-                  </button>
-                  <button role="menuitem" onClick={() => choose("paper")}>
-                    🔬 Research paper <small>read only</small>
-                  </button>
-                  <div className="composer__poph">Share text</div>
-                  <button role="menuitem" onClick={shareText}>
-                    ✍️ Write a text note{" "}
-                    <small>receiver can save it to Notes</small>
-                  </button>
-                  <div className="composer__poph">Other</div>
-                  <button role="menuitem" onClick={() => choose(null)}>
-                    🖼️ Image / other file
-                  </button>
+                <div className="m-menu m-menu--up" role="menu">
+                  {shareItems.map((it, i) =>
+                    it === "sep" ? (
+                      <div className="m-menu__sep" key={"s" + i} />
+                    ) : (
+                      <button
+                        key={it.title}
+                        className="m-menu__item"
+                        role="menuitem"
+                        onClick={it.run}
+                      >
+                        <span className="m-menu__ic">{it.icon}</span>
+                        <span className="m-menu__tx">
+                          <b>{it.title}</b>
+                          <small>{it.sub}</small>
+                        </span>
+                      </button>
+                    ),
+                  )}
                 </div>
               )}
               <input
@@ -1004,46 +1371,70 @@ function Thread({
                 onChange={onFileChosen}
               />
             </div>
-            <textarea
-              ref={taRef}
-              rows={1}
-              value={text}
-              maxLength={limit}
-              placeholder={
-                isNew
-                  ? `Write a short message request to ${name}…`
-                  : kind === "note" && !file
-                    ? "Write the text note to share…"
-                    : `Message ${name}…  (Enter to send, Shift+Enter for a new line)`
-              }
-              onChange={(e) => {
-                setText(e.target.value);
-                grow();
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  send();
+            <div className="m-field">
+              <textarea
+                ref={taRef}
+                rows={1}
+                value={text}
+                maxLength={limit}
+                enterKeyHint="send"
+                autoComplete="off"
+                autoCorrect="on"
+                autoCapitalize="sentences"
+                spellCheck
+                aria-label={`Message ${name}`}
+                placeholder={
+                  isNew
+                    ? `Write a short request to ${name}…`
+                    : kind === "note" && !file
+                      ? "Write the text note to share…"
+                      : "Aa"
                 }
-              }}
-            />
+                onChange={(e) => {
+                  setText(e.target.value);
+                  grow();
+                }}
+                onFocus={() => {
+                  // when the keyboard opens, keep the newest message in view (like Messenger)
+                  stick.current = true;
+                  setTimeout(() => {
+                    const b = boxRef.current;
+                    if (b) b.scrollTop = b.scrollHeight;
+                  }, 250);
+                }}
+                onKeyDown={(e) => {
+                  // computer: Enter sends, Shift+Enter = new line.  phone / tablet: Enter = new line, the round button sends.
+                  if (
+                    e.key === "Enter" &&
+                    !e.shiftKey &&
+                    !e.nativeEvent.isComposing &&
+                    !isTouchDevice()
+                  ) {
+                    e.preventDefault();
+                    send();
+                  }
+                }}
+              />
+            </div>
             <button
-              className="pill"
+              className="m-send"
+              aria-label={isNew ? "Send request" : "Send message"}
+              title={isNew ? "Send request" : "Send"}
               disabled={busy || (!text.trim() && !file)}
+              onMouseDown={(e) => e.preventDefault()} // keep the keyboard open when the button is pressed
               onClick={send}
             >
-              {isNew ? "Send request ➤" : "Send ➤"}
+              <Ic n="send" s={20} />
             </button>
           </div>
           {isNew && (
-            <small className="composer__count">
-              {text.length}/{REQUEST_MAX} · only one message until {name}{" "}
-              accepts
+            <small className="m-composer__hint">
+              {`${text.length}/${REQUEST_MAX} · only one message until ${name} accepts`}
             </small>
           )}
         </footer>
       ) : (
-        <footer className="composer composer--locked">
+        <footer className="m-composer m-composer--locked">
           {cs === null
             ? "Loading…"
             : askedMe
@@ -1057,7 +1448,19 @@ function Thread({
       )}
 
       {picking && (
-        <NotePicker onClose={() => setPicking(false)} onPick={shareNote} />
+        <NotePicker
+          onClose={() => setPicking(false)}
+          onPick={shareNote}
+          onDevice={() => choose("note")}
+        />
+      )}
+      {lib && (
+        <LibraryPicker
+          kind={lib}
+          onClose={() => setLib(null)}
+          onPick={shareItem}
+          onDevice={() => choose(lib)}
+        />
       )}
     </>
   );
@@ -1079,13 +1482,29 @@ type Holder = {
   accuracy_pct?: number | null;
 };
 
+/** One row of the Requests list: a message request ("dm") or a book / paper file request ("file"). */
+type ReqRow = {
+  key: string;
+  kind: "dm" | "file";
+  open: boolean;
+  at: string;
+  x: any;
+};
+
+const STEPS: Array<[string, string, string]> = [
+  ["🔍", "Search", "Type a book, paper or research topic to find members who have it."],
+  ["✉️", "Send a request", "Introduce yourself in one short message. They accept or decline."],
+  ["💬", "Chat and share", "Once accepted, chat and share PDFs, files and your notes."],
+];
+
 export function Messages({ me }: { me: any }) {
   const { uid } = useParams(),
     nav = useNavigate(),
     { state } = useLocation() as { state: any };
   const [tab, setTab] = useState<"chats" | "requests">("chats"),
     [dir, setDir] = useState<"to" | "from">("to"),
-    [flt, setFlt] = useState<"all" | "open" | "done">("all");
+    [showClosed, setShowClosed] = useState(false);
+  useKeyboardInset(!!uid); // the open chat follows the on-screen keyboard
   const [inbox, reloadInbox] = useLoad("/inbox"),
     [toMe, rt] = useLoad("/requests?dir=to"),
     [fromMe, rf] = useLoad("/requests?dir=from");
@@ -1116,7 +1535,9 @@ export function Messages({ me }: { me: any }) {
     rdf();
   };
   useEffect(() => {
-    const i = setInterval(refreshAll, 8000);
+    const i = setInterval(() => {
+      if (!document.hidden) refreshAll();
+    }, 8000);
     return () => {
       clearInterval(i);
       clearTimeout(noteTimer.current);
@@ -1228,27 +1649,58 @@ export function Messages({ me }: { me: any }) {
     fromList = L(fromMe),
     dmToList = L(dmTo),
     dmFromList = L(dmFrom);
-  const needsMe =
+  const toCount =
     dmToList.length +
     toList.filter((x) => x.status === "pending" || x.status === "accepted")
-      .length +
-    fromList.filter((x) => x.status === "sent").length;
-  const reqList = (dir === "to" ? toList : fromList).filter(
-    (x) =>
-      flt === "all" ||
-      (flt === "open"
-        ? OPEN_STATUS.includes(x.status)
-        : !OPEN_STATUS.includes(x.status)),
-  );
-  const dmList = (dir === "to" ? dmToList : dmFromList).filter(
-    (x) =>
-      flt === "all" ||
-      (flt === "open" ? x.status === "pending" : x.status !== "pending"),
-  );
+      .length;
+  const fromCount = fromList.filter((x) => x.status === "sent").length;
+  const needsMe = toCount + fromCount;
+
+  // ONE list for message requests and file requests: open ones first, finished ones tucked away under "Closed".
+  const allRows: ReqRow[] = [
+    ...(dir === "to" ? dmToList : dmFromList).map(
+      (x): ReqRow => ({
+        key: "dm" + x.peer_id,
+        kind: "dm",
+        open: x.status === "pending",
+        at: x.created_at,
+        x,
+      }),
+    ),
+    ...(dir === "to" ? toList : fromList).map(
+      (x): ReqRow => ({
+        key: "f" + x.id,
+        kind: "file",
+        open: OPEN_STATUS.includes(x.status),
+        at: x.created_at,
+        x,
+      }),
+    ),
+  ].sort((a, b) => +new Date(b.at) - +new Date(a.at));
+  const openRows = allRows.filter((r) => r.open),
+    closedRows = allRows.filter((r) => !r.open);
+  const reqLoading = (dir === "to" ? dmTo : dmFrom) === null || (dir === "to" ? toMe : fromMe) === null;
 
   const openChat = (id: string, name: string) => {
     setQ("");
     nav("/messages/" + id, { state: { name } });
+  };
+
+  /* ---- shared runner for request actions ---- */
+  const run = async (
+    id: number | string,
+    job: () => Promise<unknown>,
+    ok: string,
+  ) => {
+    setBusyId(id);
+    try {
+      await job();
+      flash("ok", ok);
+      refreshAll();
+    } catch (e) {
+      flash("err", msgOf(e));
+    }
+    setBusyId(null);
   };
 
   /* ---- message request actions ---- */
@@ -1270,21 +1722,6 @@ export function Messages({ me }: { me: any }) {
     });
 
   /* ---- file request actions ---- */
-  const run = async (
-    id: number | string,
-    job: () => Promise<unknown>,
-    ok: string,
-  ) => {
-    setBusyId(id);
-    try {
-      await job();
-      flash("ok", ok);
-      refreshAll();
-    } catch (e) {
-      flash("err", msgOf(e));
-    }
-    setBusyId(null);
-  };
   const act = (id: number | string, action: string, ok: string) =>
     run(
       id,
@@ -1331,54 +1768,29 @@ export function Messages({ me }: { me: any }) {
       `File request sent to ${h.username}. Track it under Requests.`,
     );
 
-  const dmPreview = (x: any) =>
-    x.share_kind
-      ? x.share_kind === "note" && !x.attachment
-        ? "📝 Shared a personal note"
-        : SHARE_LABEL[x.share_kind as ShareKind].split(" · ")[0] +
-          " Shared a file"
-      : x.attachment
-        ? "📎 Sent an attachment"
-        : x.body;
-
+  /* ---- one open message request ---- */
   const renderDm = (x: any) => {
     const off = busyId === "dm" + x.peer_id,
-      mine = dir === "to";
+      received = dir === "to";
     return (
-      <article className="req" key={"dm" + x.peer_id}>
-        <div className="req__top">
-          <Avatar n={x.username} size={40} />
-          <div className="req__main">
-            <div className="req__line">
+      <article className="m-req" key={"dm" + x.peer_id}>
+        <div className="m-req__top">
+          <Avatar n={x.username} size={38} />
+          <div className="m-req__main">
+            <div className="m-req__line">
               <b>{x.username}</b>
               <small>{ago(x.created_at)}</small>
             </div>
-            <div className="req__title">💬 {dmPreview(x)}</div>
+            <div className="m-req__title">💬 {previewOf(x)}</div>
           </div>
-          <span
-            className={
-              "chip s-" + (x.status === "declined" ? "declined" : "pending")
-            }
-          >
-            {x.status === "declined"
-              ? "Not accepted"
-              : mine
-                ? "Wants to connect"
-                : "Waiting"}
+        </div>
+        <div className="m-req__meta">
+          <span className="chip s-pending">
+            {received ? "Message request" : "Waiting for reply"}
           </span>
         </div>
-        <p className="req__hint">
-          {mine &&
-            `${x.username} sent you a message request. Accept to reply and share files or notes.`}
-          {!mine &&
-            x.status === "pending" &&
-            `Waiting for ${x.username} to accept your message request.`}
-          {!mine &&
-            x.status === "declined" &&
-            `${x.username} did not accept your message request.`}
-        </p>
-        <div className="req__actions">
-          {mine && (
+        <div className="m-req__actions">
+          {received ? (
             <>
               <button
                 className="pill sm"
@@ -1394,72 +1806,70 @@ export function Messages({ me }: { me: any }) {
               >
                 Decline
               </button>
+              <button
+                className="m-link"
+                onClick={() => openChat(x.peer_id, x.username)}
+              >
+                Read message
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                className="pill alt sm"
+                disabled={off}
+                onClick={() => answerDm(x, "cancel")}
+              >
+                Cancel request
+              </button>
+              <button
+                className="m-link"
+                onClick={() => openChat(x.peer_id, x.username)}
+              >
+                Open
+              </button>
             </>
           )}
-          {!mine && x.status === "pending" && (
-            <button
-              className="pill alt sm"
-              disabled={off}
-              onClick={() => answerDm(x, "cancel")}
-            >
-              Cancel request
-            </button>
-          )}
-          <button
-            className="pill alt sm"
-            onClick={() => openChat(x.peer_id, x.username)}
-          >
-            👁 {mine ? "Read message" : "Open"}
-          </button>
         </div>
       </article>
     );
   };
 
+  /* ---- one open file request (book / research paper) ---- */
   const renderReq = (x: any) => {
     const off = busyId === x.id,
-      mine = dir === "to";
+      received = dir === "to";
+    const hint = received
+      ? x.status === "pending"
+        ? `Asking you to share this ${x.kind === "book" ? "book" : "paper"}.`
+        : x.status === "accepted"
+          ? "You accepted. Now send the file."
+          : "File delivered. Waiting for their rating."
+      : x.status === "pending"
+        ? `Waiting for ${x.username} to reply.`
+        : x.status === "accepted"
+          ? `${x.username} accepted. The file is on its way.`
+          : "You received the file. Save it, then rate it in the chat.";
     return (
-      <article className="req" key={x.id}>
-        <div className="req__top">
-          <Avatar n={x.username} size={40} />
-          <div className="req__main">
-            <div className="req__line">
+      <article className="m-req" key={"f" + x.id}>
+        <div className="m-req__top">
+          <Avatar n={x.username} size={38} />
+          <div className="m-req__main">
+            <div className="m-req__line">
               <b>{x.username}</b>
               <small>{ago(x.created_at)}</small>
             </div>
-            <div className="req__title">
+            <div className="m-req__title" title={x.title}>
               {x.kind === "book" ? "📖" : "📄"} {x.title}
             </div>
           </div>
-          <span className={"chip s-" + x.status}>{statusLabel(x.status)}</span>
         </div>
-        <p className="req__hint">
-          {mine &&
-            x.status === "pending" &&
-            `${x.username} is asking you to share this ${x.kind === "book" ? "book" : "paper"}.`}
-          {mine &&
-            x.status === "accepted" &&
-            "You accepted. Now send the file."}
-          {mine &&
-            x.status === "sent" &&
-            "File delivered. Waiting for their rating."}
-          {!mine &&
-            x.status === "pending" &&
-            `Waiting for ${x.username} to reply.`}
-          {!mine &&
-            x.status === "accepted" &&
-            `${x.username} accepted. The file is on its way.`}
-          {!mine &&
-            x.status === "sent" &&
-            "You received the file. Save it, then rate it in the chat."}
-          {!OPEN_STATUS.includes(x.status) &&
-            (x.rating
-              ? `Rated: ${String(x.rating).replace(/_/g, " ")}.`
-              : "This request is closed.")}
-        </p>
-        <div className="req__actions">
-          {mine && x.status === "pending" && (
+        <div className="m-req__meta">
+          <span className={"chip s-" + x.status}>{statusLabel(x.status)}</span>
+          <span className="m-req__hint">{hint}</span>
+        </div>
+        <div className="m-req__actions">
+          {received && x.status === "pending" && (
             <>
               <button
                 className="pill sm"
@@ -1477,7 +1887,7 @@ export function Messages({ me }: { me: any }) {
               </button>
             </>
           )}
-          {mine && x.status === "accepted" && (
+          {received && x.status === "accepted" && (
             <>
               {x.has_stored_file && (
                 <button
@@ -1499,7 +1909,7 @@ export function Messages({ me }: { me: any }) {
               </label>
             </>
           )}
-          {!mine && (x.status === "pending" || x.status === "accepted") && (
+          {!received && (x.status === "pending" || x.status === "accepted") && (
             <button
               className="pill alt sm"
               disabled={off}
@@ -1508,7 +1918,7 @@ export function Messages({ me }: { me: any }) {
               Cancel request
             </button>
           )}
-          {!mine && x.status === "sent" && (
+          {!received && x.status === "sent" && (
             <>
               <button
                 className="pill sm"
@@ -1518,7 +1928,7 @@ export function Messages({ me }: { me: any }) {
                 Save
               </button>
               <button
-                className="pill sm"
+                className="pill alt sm"
                 onClick={() => openChat(x.peer_id, x.username)}
               >
                 ⭐ Rate in chat
@@ -1526,7 +1936,7 @@ export function Messages({ me }: { me: any }) {
             </>
           )}
           <button
-            className="pill alt sm"
+            className="m-link"
             onClick={() => openChat(x.peer_id, x.username)}
           >
             💬 Message
@@ -1536,29 +1946,60 @@ export function Messages({ me }: { me: any }) {
     );
   };
 
+  /* ---- one finished request: a single quiet line ---- */
+  const renderClosed = (r: ReqRow) => {
+    const x = r.x;
+    const label =
+      r.kind === "dm"
+        ? "Not accepted"
+        : x.rating
+          ? "Rated " + String(x.rating).replace(/_/g, " ")
+          : statusLabel(x.status);
+    const title =
+      r.kind === "dm"
+        ? previewOf(x)
+        : (x.kind === "book" ? "📖 " : "📄 ") + x.title;
+    return (
+      <button
+        key={r.key}
+        className="m-closed"
+        onClick={() => openChat(x.peer_id, x.username)}
+      >
+        <Avatar n={x.username} size={30} />
+        <span className="m-closed__t">
+          <b>{x.username}</b>
+          <small>{title}</small>
+        </span>
+        <span
+          className={
+            "chip s-" +
+            (r.kind === "dm" || x.status === "rejected" ? "declined" : x.status)
+          }
+        >
+          {label}
+        </span>
+      </button>
+    );
+  };
+
   const contactRow = (c: { id: string; username: string; chat?: any }) => (
     <button
       key={c.id}
       className={
-        "crow" + (c.id === uid ? " on" : "") + (c.chat?.unread ? " unread" : "")
+        "m-crow" + (c.id === uid ? " on" : "") + (c.chat?.unread ? " unread" : "")
       }
+      aria-current={c.id === uid ? "true" : undefined}
       onClick={() => openChat(c.id, c.username)}
     >
       <Avatar n={c.username} />
-      <div className="crow__m">
-        <div className="crow__l">
+      <div className="m-crow__m">
+        <div className="m-crow__l">
           <b>{c.username}</b>
           {c.chat && <small>{ago(c.chat.created_at)}</small>}
         </div>
-        <div className="crow__p">
+        <div className="m-crow__p">
           {c.chat
-            ? c.chat.share_kind
-              ? SHARE_LABEL[c.chat.share_kind as ShareKind].split(" · ")[0] +
-                " Shared " +
-                (c.chat.attachment ? "a PDF" : "a text note")
-              : c.chat.attachment
-                ? "📎 Sent an attachment"
-                : c.chat.body
+            ? (c.chat.mine ? "You: " : "") + previewOf(c.chat)
             : "Connected · tap to message"}
         </div>
       </div>
@@ -1569,40 +2010,40 @@ export function Messages({ me }: { me: any }) {
   const itemMeta = (h: Holder) =>
     [h.author, h.field, h.publication_name, h.year].filter(Boolean).join(" · ");
 
+  const focusSearch = () => {
+    setTab("chats");
+    searchRef.current?.focus();
+  };
+
   return (
-    <div className="msgs-wrap">
-      <div className="msgs-head">
+    <div className="m-wrap">
+      <div className="m-head">
         <h1>Messages</h1>
-        <div className="msgs-stats">
+        <div className="m-head__stats">
           <span className="chip">
             {contacts.length} connection{contacts.length === 1 ? "" : "s"}
           </span>
           {unreadCount > 0 && (
             <span className="chip s-pending">{unreadCount} unread</span>
           )}
-          {needsMe > 0 && (
-            <span className="chip s-accepted">
-              {needsMe} request{needsMe === 1 ? "" : "s"} need you
-            </span>
-          )}
         </div>
       </div>
 
       {note && (
-        <div className={"toast " + note.k} role="status">
+        <div className={"m-toast " + note.k} role="status">
           {note.t}
         </div>
       )}
 
-      <section className={"msgs" + (uid ? " has-thread" : "")}>
+      <section className={"m-grid" + (uid ? " has-thread" : "")}>
         {/* ---------------- left column ---------------- */}
-        <aside className="msgs__list">
-          <div className="msgs__search">
-            <span aria-hidden="true">🔍</span>
+        <aside className="m-side">
+          <div className="m-search">
+            <Ic n="search" s={18} />
             <input
               ref={searchRef}
               value={q}
-              placeholder="Find members by book, paper or research topic"
+              placeholder="Find members by book, paper or topic"
               onChange={(e) => {
                 setQ(e.target.value);
                 setTab("chats");
@@ -1611,141 +2052,135 @@ export function Messages({ me }: { me: any }) {
             />
             {q && (
               <button aria-label="Clear search" onClick={() => setQ("")}>
-                ✕
+                <Ic n="close" s={16} />
               </button>
             )}
           </div>
-          {term && (
-            <div className="kindchips" role="group" aria-label="What to search">
-              {(
-                [
-                  ["all", "All"],
-                  ["book", "📖 Books"],
-                  ["paper", "📄 Research papers"],
-                ] as const
-              ).map(([k, l]) => (
-                <button
-                  key={k}
-                  aria-pressed={kindF === k}
-                  className={kindF === k ? "on" : ""}
-                  onClick={() => setKindF(k)}
-                >
-                  {l}
-                </button>
-              ))}
-            </div>
-          )}
 
-          <div className="msgs__tabs" role="tablist">
-            <button
-              role="tab"
-              aria-selected={tab === "chats"}
-              className={tab === "chats" ? "on" : ""}
-              onClick={() => setTab("chats")}
-            >
-              💬 Inbox{unreadCount > 0 && <b>{unreadCount}</b>}
-            </button>
-            <button
-              role="tab"
-              aria-selected={tab === "requests"}
-              className={tab === "requests" ? "on" : ""}
-              onClick={() => setTab("requests")}
-            >
-              📚 Requests{needsMe > 0 && <b>{needsMe}</b>}
-            </button>
-          </div>
-
-          <div className="msgs__scroll">
-            {tab === "chats" && (
-              <>
-                {term ? (
-                  <div className="grp">
-                    <div className="grp__t">
-                      {term.length < 2
-                        ? "Keep typing…"
-                        : searching
-                          ? "Searching books & papers…"
-                          : `Members who have “${term}”`}
-                    </div>
-                    {term.length >= 2 && !searching && owners.length === 0 && (
-                      <p className="grp__e">
-                        No member with an open profile has a matching{" "}
-                        {kindF === "book"
-                          ? "book"
-                          : kindF === "paper"
-                            ? "research paper"
-                            : "book or research paper"}
-                        . Try another title, author, topic or keyword.
-                      </p>
-                    )}
-                    {owners.map((o) => (
-                      <div className="hold" key={o.owner_id}>
-                        <div className="hold__top">
-                          <Avatar n={o.username} size={38} />
-                          <div className="hold__who">
-                            <b>{o.username}</b>
-                            <span>
-                              <TierBadge name={o.tier} />
-                              <Reliability pct={o.pct} rated={o.rated} />
-                            </span>
-                          </div>
-                          <button
-                            className="pill sm"
-                            style={{ margin: 0 }}
-                            title={
-                              contactMap.has(o.owner_id)
-                                ? "Open chat"
-                                : "Send a message request"
-                            }
-                            onClick={() => openChat(o.owner_id, o.username)}
-                          >
-                            {contactMap.has(o.owner_id)
-                              ? "💬 Chat"
-                              : "✉️ Message"}
-                          </button>
-                        </div>
-                        <div className="hold__items">
-                          {o.items.map((h) => {
-                            const st = reqs.statusOf(h.resource_id, h.owner_id),
-                              key = "h" + h.kind + h.resource_id + h.owner_id;
-                            return (
-                              <div className="hold__item" key={key}>
-                                <div className="hold__what" title={h.title}>
-                                  <span>
-                                    {h.kind === "book" ? "📖" : "📄"} {h.title}
-                                  </span>
-                                  {itemMeta(h) && <small>{itemMeta(h)}</small>}
-                                </div>
-                                <button
-                                  className="pill alt sm"
-                                  disabled={!!st || busyId === key}
-                                  onClick={() => requestItem(h)}
-                                >
-                                  {st ? REQ_LABEL[st] : "Request file"}
-                                </button>
-                              </div>
-                            );
-                          })}
-                        </div>
+          {term ? (
+            /* ---- search mode: only the results are shown ---- */
+            <>
+              <div className="m-kinds" role="group" aria-label="What to search">
+                {(
+                  [
+                    ["all", "All"],
+                    ["book", "📖 Books"],
+                    ["paper", "📄 Papers"],
+                  ] as const
+                ).map(([k, l]) => (
+                  <button
+                    key={k}
+                    aria-pressed={kindF === k}
+                    className={kindF === k ? "on" : ""}
+                    onClick={() => setKindF(k)}
+                  >
+                    {l}
+                  </button>
+                ))}
+              </div>
+              <div className="m-scroll">
+                <div className="m-label">
+                  {term.length < 2
+                    ? "Keep typing…"
+                    : searching
+                      ? "Searching books and papers…"
+                      : `Members who have “${term}”`}
+                </div>
+                {term.length >= 2 && !searching && owners.length === 0 && (
+                  <p className="m-note">
+                    No member with an open profile has a matching{" "}
+                    {kindF === "book"
+                      ? "book"
+                      : kindF === "paper"
+                        ? "research paper"
+                        : "book or research paper"}
+                    . Try another title, author, topic or keyword.
+                  </p>
+                )}
+                {owners.map((o) => (
+                  <div className="m-hold" key={o.owner_id}>
+                    <div className="m-hold__top">
+                      <Avatar n={o.username} size={38} />
+                      <div className="m-hold__who">
+                        <b>{o.username}</b>
+                        <span>
+                          <TierBadge name={o.tier} />
+                          <Reliability pct={o.pct} rated={o.rated} />
+                        </span>
                       </div>
-                    ))}
+                      <button
+                        className="pill sm"
+                        title={
+                          contactMap.has(o.owner_id)
+                            ? "Open chat"
+                            : "Send a message request"
+                        }
+                        onClick={() => openChat(o.owner_id, o.username)}
+                      >
+                        {contactMap.has(o.owner_id) ? "💬 Chat" : "✉️ Message"}
+                      </button>
+                    </div>
+                    <div className="m-hold__items">
+                      {o.items.map((h) => {
+                        const st = reqs.statusOf(h.resource_id, h.owner_id),
+                          key = "h" + h.kind + h.resource_id + h.owner_id;
+                        return (
+                          <div className="m-hold__item" key={key}>
+                            <div className="m-hold__what" title={h.title}>
+                              <span>
+                                {h.kind === "book" ? "📖" : "📄"} {h.title}
+                              </span>
+                              {itemMeta(h) && <small>{itemMeta(h)}</small>}
+                            </div>
+                            <button
+                              className="pill alt sm"
+                              disabled={!!st || busyId === key}
+                              onClick={() => requestItem(h)}
+                            >
+                              {st ? REQ_LABEL[st] : "Request file"}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
-                ) : (
+                ))}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="m-tabs" role="tablist">
+                <button
+                  role="tab"
+                  aria-selected={tab === "chats"}
+                  className={tab === "chats" ? "on" : ""}
+                  onClick={() => setTab("chats")}
+                >
+                  Chats{unreadCount > 0 && <b>{unreadCount}</b>}
+                </button>
+                <button
+                  role="tab"
+                  aria-selected={tab === "requests"}
+                  className={tab === "requests" ? "on" : ""}
+                  onClick={() => setTab("requests")}
+                >
+                  Requests{needsMe > 0 && <b>{needsMe}</b>}
+                </button>
+              </div>
+
+              <div className="m-scroll">
+                {tab === "chats" && (
                   <>
-                    {inbox === null && <p className="grp__e">Loading…</p>}
+                    {inbox === null && <p className="m-note">Loading…</p>}
                     {inbox !== null && contacts.length === 0 && (
                       <div className="empty">
                         <div>💬</div>
                         <b>No chats yet</b>
                         <p>
-                          Search a book, paper or research topic to find members
-                          who have it. Send them a message request, and chat
-                          once they accept.
+                          Search for a book or topic above to find members, then
+                          send a message request.
                         </p>
-                        <button
-                          className="pill sm"
-                          onClick={() => searchRef.current?.focus()}
-                        >
+                        <button className="pill sm" onClick={focusSearch}>
                           Find members
                         </button>
                       </div>
@@ -1758,94 +2193,75 @@ export function Messages({ me }: { me: any }) {
                       }),
                     )}
                     {chatOnly.length > 0 && (
-                      <div className="grp">
-                        <div className="grp__t">Connected members</div>
+                      <>
+                        <div className="m-label">Connected members</div>
                         {chatOnly.map(contactRow)}
-                      </div>
+                      </>
                     )}
                   </>
                 )}
-              </>
-            )}
 
-            {tab === "requests" && (
-              <>
-                <div className="cap2">
-                  <button
-                    className={dir === "to" ? "on" : ""}
-                    onClick={() => setDir("to")}
-                  >
-                    To me{" "}
-                    <b>
-                      {dmToList.length +
-                        toList.filter(
-                          (x) =>
-                            x.status === "pending" || x.status === "accepted",
-                        ).length || ""}
-                    </b>
-                  </button>
-                  <button
-                    className={dir === "from" ? "on" : ""}
-                    onClick={() => setDir("from")}
-                  >
-                    From me{" "}
-                    <b>
-                      {fromList.filter((x) => x.status === "sent").length || ""}
-                    </b>
-                  </button>
-                </div>
-                <div className="filters">
-                  {(
-                    [
-                      ["all", "All"],
-                      ["open", "Open"],
-                      ["done", "Closed"],
-                    ] as const
-                  ).map(([k, l]) => (
-                    <button
-                      key={k}
-                      className={flt === k ? "on" : ""}
-                      onClick={() => setFlt(k)}
-                    >
-                      {l}
-                    </button>
-                  ))}
-                </div>
+                {tab === "requests" && (
+                  <>
+                    <div className="m-seg">
+                      <button
+                        className={dir === "to" ? "on" : ""}
+                        onClick={() => setDir("to")}
+                      >
+                        Received{toCount > 0 && <b>{toCount}</b>}
+                      </button>
+                      <button
+                        className={dir === "from" ? "on" : ""}
+                        onClick={() => setDir("from")}
+                      >
+                        Sent{fromCount > 0 && <b>{fromCount}</b>}
+                      </button>
+                    </div>
 
-                <div className="grp__t">Message requests</div>
-                {(dir === "to" ? dmTo : dmFrom) === null && (
-                  <p className="grp__e">Loading…</p>
+                    {reqLoading && <p className="m-note">Loading…</p>}
+                    {!reqLoading && allRows.length === 0 && (
+                      <div className="empty">
+                        <div>📭</div>
+                        <b>
+                          {dir === "to" ? "Nothing waiting for you" : "No requests sent"}
+                        </b>
+                        <p>
+                          {dir === "to"
+                            ? "Message requests and requests for your books and papers show up here."
+                            : "Find a member by book or topic to send a message or file request."}
+                        </p>
+                        {dir === "from" && (
+                          <button className="pill sm" onClick={focusSearch}>
+                            Find members
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    {openRows.map((r) =>
+                      r.kind === "dm" ? renderDm(r.x) : renderReq(r.x),
+                    )}
+                    {closedRows.length > 0 && (
+                      <>
+                        <button
+                          className="m-fold"
+                          aria-expanded={showClosed}
+                          onClick={() => setShowClosed((s) => !s)}
+                        >
+                          <span>Closed ({closedRows.length})</span>
+                          <span aria-hidden="true">{showClosed ? "▴" : "▾"}</span>
+                        </button>
+                        {showClosed && closedRows.map(renderClosed)}
+                      </>
+                    )}
+                  </>
                 )}
-                {dmList.length === 0 &&
-                  (dir === "to" ? dmTo : dmFrom) !== null && (
-                    <p className="grp__e">
-                      {dir === "to"
-                        ? "No one is waiting for you to accept a message."
-                        : "You have no waiting message requests. Find a member by book or topic to send one."}
-                    </p>
-                  )}
-                {dmList.map(renderDm)}
-
-                <div className="grp__t">File requests</div>
-                {(dir === "to" ? toMe : fromMe) === null && (
-                  <p className="grp__e">Loading…</p>
-                )}
-                {reqList.length === 0 &&
-                  (dir === "to" ? toMe : fromMe) !== null && (
-                    <p className="grp__e">
-                      {dir === "to"
-                        ? "When someone asks for a book or paper you hold, it appears here."
-                        : "Search a book or paper above to find members who have it, then request the file."}
-                    </p>
-                  )}
-                {reqList.map(renderReq)}
-              </>
-            )}
-          </div>
+              </div>
+            </>
+          )}
         </aside>
 
         {/* ---------------- right column ---------------- */}
-        <main className="msgs__main">
+        <main className="m-main">
           {uid ? (
             <Thread
               key={uid}
@@ -1857,58 +2273,44 @@ export function Messages({ me }: { me: any }) {
               flash={flash}
             />
           ) : (
-            <div className="welcome">
-              <div className="welcome__art">✈️</div>
+            <div className="m-welcome">
+              <div className="m-welcome__art">✈️</div>
               <h2>Your study conversations</h2>
-              <p>
-                Search a book or research topic to find members who have it,
-                then send them a message request.
-              </p>
-              <div className="welcome__cards">
-                <div>
-                  <b>{contacts.length}</b>
-                  <span>Connections</span>
-                </div>
-                <div>
-                  <b>{unreadCount}</b>
-                  <span>Unread</span>
-                </div>
-                <div>
-                  <b>{needsMe}</b>
-                  <span>Requests need you</span>
-                </div>
-              </div>
-              <div className="welcome__btns">
+              <p>Find classmates through the books and papers they have.</p>
+              {needsMe > 0 && (
                 <button
-                  className="pill"
+                  className="m-welcome__alert"
                   onClick={() => {
-                    setTab("chats");
-                    searchRef.current?.focus();
+                    setDir(toCount > 0 ? "to" : "from");
+                    setTab("requests");
                   }}
                 >
-                  🔍 Find members
+                  <b>
+                    {needsMe} request{needsMe === 1 ? "" : "s"} need
+                    {needsMe === 1 ? "s" : ""} you
+                  </b>
+                  <span>Review →</span>
                 </button>
-                <button className="pill alt" onClick={() => setTab("requests")}>
-                  📚 View requests
-                </button>
-              </div>
-              <ul className="welcome__tips">
-                <li>
-                  Search by a book name, a paper title or a research topic.
-                  Usernames are not searchable.
-                </li>
-                <li>
-                  Only members whose profile is open (resource sharing on) can
-                  be found.
-                </li>
-                <li>
-                  Send a short message request. The other person accepts it,
-                  then you can both chat.
-                </li>
-                <li>
-                  Use the ＋ button to share files, PDFs and your own notes.
-                </li>
-              </ul>
+              )}
+              <ol className="m-steps">
+                {STEPS.map(([ic, t, d], i) => (
+                  <li key={t}>
+                    <span className="m-steps__n">{i + 1}</span>
+                    <span className="m-steps__ic" aria-hidden="true">
+                      {ic}
+                    </span>
+                    <b>{t}</b>
+                    <small>{d}</small>
+                  </li>
+                ))}
+              </ol>
+              <button className="pill" onClick={focusSearch}>
+                🔍 Find members
+              </button>
+              <small className="m-welcome__foot">
+                Only members whose profile is open (resource sharing on) can be
+                found. Usernames are not searchable.
+              </small>
             </div>
           )}
         </main>

@@ -67,7 +67,8 @@ export async function deleteItem(it: { id: number; title: string; has_file: bool
   if (!window.confirm(`Delete "${it.title}"?${it.file_id ? '\n\nIts stored file is deleted too. This cannot be undone.' : ''}`)) return false;
   if (it.file_id) {
     if (it.has_file) await api(`/items/${it.id}/file`, { method: 'DELETE' });
-    await api(`/storage/files/${it.file_id}`, { method: 'DELETE' });
+    // A file that someone else shared with me and I could not copy is not mine to delete; unlinking it above is enough.
+    try { await api(`/storage/files/${it.file_id}`, { method: 'DELETE' }); } catch { /* not my file, or already gone */ }
   }
   await api('/items/' + it.id, { method: 'DELETE' });
   return true;
