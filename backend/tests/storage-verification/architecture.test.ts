@@ -83,3 +83,33 @@ test('legacy 20 MB limit is preserved in runtime validation', async () => {
   assert.match(config, /maxBufferedFileBytes: 20 \* 1024 \* 1024/);
   assert.match(files, /inspectUpload/);
 });
+
+test('normal deletion uses the atomic provider failure transition', async () => {
+  const source = await text('backend/src/jobs/index.ts');
+
+  const start = source.indexOf('export async function processNormalDeletions(');
+  const end = source.indexOf('export async function processOrphanDeletions(', start);
+
+  assert.notEqual(start, -1, 'processNormalDeletions must exist');
+  assert.notEqual(end, -1, 'processOrphanDeletions must exist');
+
+  const deletionFunction = source.slice(start, end);
+
+  assert.match(
+    deletionFunction,
+    /record_provider_confirmed_failure/,
+    'normal deletion must use the atomic provider failure transition',
+  );
+
+  assert.doesNotMatch(
+    deletionFunction,
+    /retry_provider_queue\s*\(\s*['"]deletion['"]/,
+    'normal deletion must not call the separate deletion retry RPC',
+  );
+
+  assert.match(
+    deletionFunction,
+    /failure transition failed/,
+    'failure-transition errors must be logged',
+  );
+});

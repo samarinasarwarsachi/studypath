@@ -83,7 +83,9 @@ export async function abortCancelledMultipartUploads(
   return processMultipartAbortQueue(abortMultipartUpload);
 }
 
-export async function processNormalDeletions(deleteObject: StorageObjectDeleter = deleteStorageObject): Promise<number> {
+export async function processNormalDeletions(
+  deleteObject: StorageObjectDeleter = deleteStorageObject,
+): Promise<number> {
   const outboxes = await rows(`
     select id
       from public.storage_deletion_outbox
@@ -93,22 +95,41 @@ export async function processNormalDeletions(deleteObject: StorageObjectDeleter 
      order by created_at
      limit 20
   `);
+
   let processed = 0;
+
   for (const outbox of outboxes) {
-    let claim: { provider_operation_id: string; provider_attempt_id: string; lease_generation: number; lease_token: string } | null = null;
+    let claim: {
+      provider_operation_id: string;
+      provider_attempt_id: string;
+      lease_generation: number;
+      lease_token: string;
+    } | null = null;
+
     try {
       claim = await one(
         'select * from public.claim_normal_deletion($1,$2,$3)',
         [outbox.id, storageWorkerId, 300],
-      ) as { provider_operation_id: string; provider_attempt_id: string; lease_generation: number; lease_token: string } | null;
+      ) as {
+        provider_operation_id: string;
+        provider_attempt_id: string;
+        lease_generation: number;
+        lease_token: string;
+      } | null;
+
       if (!claim) continue;
 
-      const deletion = await one(`
-        select provider, object_key
-          from public.storage_deletion_outbox
-         where id=$1
-      `, [outbox.id]);
+      const deletion = await one(
+        `
+          select provider, object_key
+            from public.storage_deletion_outbox
+           where id=$1
+        `,
+        [outbox.id],
+      );
+
       await deleteObject(deletion.provider, deletion.object_key);
+
       await query(
         `select public.record_provider_confirmed_success($1,$2,$3,$4,$5)`,
         [
@@ -119,6 +140,7 @@ export async function processNormalDeletions(deleteObject: StorageObjectDeleter 
           claim.lease_token,
         ],
       );
+
       await query(
         `select public.finalize_storage_file_deletion($1,$2,$3,$4,$5,$6)`,
         [
@@ -130,38 +152,40 @@ export async function processNormalDeletions(deleteObject: StorageObjectDeleter 
           claim.lease_token,
         ],
       );
+
       processed++;
     } catch (error) {
       const message = error instanceof Error ? error.message : 'unknown';
+
       if (claim) {
-        await query(
-          `select public.record_provider_confirmed_failure($1,$2,$3,$4,$5,$6)`,
-          [
-            claim.provider_operation_id,
-            claim.provider_attempt_id,
-            message.slice(0, 1000),
-            storageWorkerId,
-            claim.lease_generation,
-            claim.lease_token,
-          ],
-        ).catch(() => undefined);
-        await query(
-          `select public.retry_provider_queue('deletion',$1,$2,$3,$4,$5)`,
-          [
-            outbox.id,
-            storageWorkerId,
-            claim.lease_generation,
-            claim.lease_token,
-            message.slice(0, 1000),
-          ],
-        ).catch(() => undefined);
+        try {
+          await query(
+            `select public.record_provider_confirmed_failure($1,$2,$3,$4,$5,$6)`,
+            [
+              claim.provider_operation_id,
+              claim.provider_attempt_id,
+              message.slice(0, 1000),
+              storageWorkerId,
+              claim.lease_generation,
+              claim.lease_token,
+            ],
+          );
+        } catch (failureError) {
+          console.error(
+            '[job:storage-deletion] failure transition failed:',
+            failureError instanceof Error
+              ? failureError.message
+              : failureError,
+          );
+        }
       }
+
       console.error('[job:storage-deletion] failed:', message);
     }
   }
+
   return processed;
 }
-
 export async function processOrphanDeletions(deleteObject: StorageObjectDeleter = deleteStorageObject): Promise<number> {
   const orphans = await rows(`
     select id
