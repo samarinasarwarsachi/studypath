@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
 import "./appnav.css";
+import lampImg from "./assets/lamp_final.png";
 
 /* ---------- tiny line-icon set (same look on every OS, unlike emoji) ---------- */
 const PATHS: Record<string, string[]> = {
@@ -226,8 +227,8 @@ export default function AppNav({
       >
         <div className="appnav__top">
           <Link to="/" className="appnav__brand">
-            <span className="appnav__mark">
-              <Icon name="assistant" />
+                        <span className="appnav__logo">
+              <img src={lampImg} alt="" />
             </span>
             <span>
               <strong>StudyPath</strong>

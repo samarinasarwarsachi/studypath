@@ -34,3 +34,53 @@ export const GUEST_COURSES = [
   { id: 5, title: 'Course 5' },
   { id: 6, title: 'Course 6' },
 ];
+
+/* ---------------------------------------------------------------------
+   LANDING PAGE (design "C": Switch on your study light)
+   --------------------------------------------------------------------- */
+export const HERO = {
+  title: 'Switch on your study light',
+  lead: 'Courses, questions, books and notes, in one calm place for late-night revision.',
+};
+
+export const ABOUT_LABEL = 'About us';
+export const FEATURES_HEADING = 'Explore With Us';
+
+export const FEATURES = [
+  {
+    id: 1,
+    icon: 'courses',
+    title: 'Courses',
+    text: 'Search across curated playlists and build your personal course collection.',
+  },
+  {
+    id: 2,
+    icon: 'notes',
+    title: 'Notes',
+    text: 'Create personal study notes and arrange them by course the way you prefer.',
+  },
+  {
+    id: 3,
+    icon: 'books',
+    title: 'Books',
+    text: 'Upload the books you own into your personal collection and read anytime.',
+  },
+  {
+    id: 4,
+    icon: 'research',
+    title: 'Research Paper',
+    text: 'Read journals, organize papers by topic, and keep your own research notes.',
+  },
+  {
+    id: 5,
+    icon: 'assistant',
+    title: 'AI Assistant',
+    text: 'Get fast, clear study assistance from our AI tutor whenever you need help.',
+  },
+  {
+    id: 6,
+    icon: 'messages',
+    title: 'Messaging',
+    text: 'Connect with study and research mates, chat together, and request resources.',
+  },
+];

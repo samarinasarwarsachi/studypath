@@ -228,20 +228,16 @@
   color: var(--ink2);
   font-size: 11px;
 }
-.appnav__mark {
-  display: grid;
-  place-items: center;
+.appnav__logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: none;
-  width: 34px;
-  height: 34px;
-  border: 1px solid color-mix(in srgb, var(--pill) 35%, transparent);
-  border-radius: 11px;
-  background: color-mix(in srgb, var(--pill) 12%, transparent);
-  color: var(--ink2);
 }
-.appnav__mark svg {
-  width: 18px;
-  height: 18px;
+.appnav__logo img {
+  width: 28px;
+  height: auto;
+  display: block;
 }
 .appnav__close {
   display: grid;
