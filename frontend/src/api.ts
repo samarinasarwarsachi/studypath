@@ -3,6 +3,7 @@ import React from 'react';
 import { getSupabaseClient, isSupabaseConfigured } from './authClient';
 import { LEGACY_RECOVERY_KEY, RECOVERY_SESSION_KEY } from './authRecovery';
 import { SIGNUP_OTP_SESSION_KEY } from './authOtp';
+import { API_BASE_URL } from './apiBase';
 
 export {
   CATEGORY_LIMITS,
@@ -100,7 +101,7 @@ const refreshOnce = async (): Promise<boolean> => {
     }
   }
 
-  const res = await fetch('/api/auth/refresh', {
+  const res = await fetch(`${API_BASE_URL}/auth/refresh`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ refresh_token: localStorage.refresh || '' }),
@@ -187,7 +188,7 @@ const requestApi = async <T>(
 
   if (body) h['Content-Type'] = 'application/json';
 
-  const res = await fetch('/api' + path, {
+  const res = await fetch(`${API_BASE_URL}${path}`, {
     method,
     headers: h,
     body: form || (body && JSON.stringify(body)),
@@ -221,7 +222,7 @@ export const logout = () => {
   if (token) {
     const revoke = async (attempt: number): Promise<void> => {
       try {
-        const res = await fetch('/api/auth/logout', {
+        const res = await fetch(`${API_BASE_URL}/auth/logout`, {
           method: 'POST',
           headers: { Authorization: 'Bearer ' + token },
         });
@@ -301,7 +302,7 @@ export async function streamAi(
   onResponse?: (status: number, durationMs: number) => void,
 ): Promise<any> {
   const requestStartedAt = performance.now();
-  const res = await fetch('/api/ai/stream', {
+  const res = await fetch(`${API_BASE_URL}/ai/stream`, {
     method: 'POST',
     signal,
     headers: {
