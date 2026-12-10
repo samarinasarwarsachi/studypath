@@ -1,3 +1,4 @@
+import { API_BASE_URL } from './apiBase';
 export type MultipartCategory =
   | 'textbook'
   | 'paper'
@@ -61,7 +62,7 @@ function authHeaders(extra: Record<string, string> = {}) {
 }
 
 async function requestJson<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const response = await fetch(`/api${path}`, options);
+  const response = await fetch(`${API_BASE_URL}${path}`, options);
   const body = await response.json().catch(() => ({}));
   if (!response.ok) throw new StorageRequestError(body.error || 'Storage request failed', response.status);
   return body as T;
