@@ -1398,7 +1398,16 @@ DECLARE
   lifecycle public.storage_object_lifecycle%ROWTYPE;
   quota public.storage_quotas%ROWTYPE;
   file public.files%ROWTYPE;
+  existing_movement public.storage_usage_movements%ROWTYPE;
+  normalized_sha256 TEXT;
+  movement_delta BIGINT;
 BEGIN
+  normalized_sha256 := lower(trim(p_sha256::text));
+  IF normalized_sha256 IS NULL
+     OR normalized_sha256 !~ '^[0-9a-f]{64}$' THEN
+    RAISE EXCEPTION 'Invalid SHA-256 checksum';
+  END IF;
+
   SELECT * INTO intent
   FROM public.storage_upload_intents
   WHERE id = p_intent_id
@@ -1433,14 +1442,18 @@ BEGIN
     RAISE EXCEPTION 'Upload metadata conflict';
   END IF;
 
+  PERFORM pg_advisory_xact_lock(
+    hashtext(normalized_sha256 || ':' || p_verified_size::text)
+  );
+
   INSERT INTO public.files(
     owner_id, original_name, storage_key, mime_type, size_bytes, sha256,
-    storage_provider, provider_object_id, upload_session_id, verified_at
+    status, storage_provider, provider_object_id, upload_session_id, verified_at
   )
   VALUES(
     intent.owner_id, p_original_name, intent.storage_key, p_mime_type,
-    p_verified_size, p_sha256, intent.provider, intent.storage_key,
-    intent.id, now()
+    p_verified_size, normalized_sha256, 'quarantined',
+    intent.provider, intent.storage_key, intent.id, now()
   )
   ON CONFLICT (storage_key) DO NOTHING
   RETURNING * INTO file;
@@ -1454,31 +1467,59 @@ BEGIN
      OR file.storage_provider IS DISTINCT FROM intent.provider
      OR file.size_bytes IS DISTINCT FROM p_verified_size
      OR file.upload_session_id IS DISTINCT FROM intent.id
+     OR file.sha256 IS NULL
+     OR lower(trim(file.sha256::text)) IS DISTINCT FROM normalized_sha256
+     OR file.status NOT IN ('ready','quarantined')
   THEN
     RAISE EXCEPTION 'Pre-existing file conflicts with upload intent';
   END IF;
 
-  UPDATE public.storage_quotas
-  SET reserved_bytes = GREATEST(reserved_bytes - intent.reserved_bytes, 0),
-      used_bytes = used_bytes + p_verified_size,
-      grandfathered_over_quota =
-        used_bytes + p_verified_size > quota_bytes,
-      updated_at = now()
-  WHERE user_id = intent.owner_id
-    AND NOT EXISTS (
-      SELECT 1 FROM public.storage_usage_movements
-      WHERE source_type='upload' AND source_id=intent.id::text
-    );
-
+  movement_delta := NULL;
   INSERT INTO public.storage_usage_movements(source_type, source_id, owner_id, delta_bytes)
   VALUES('upload', intent.id::text, intent.owner_id, p_verified_size)
-  ON CONFLICT (source_type, source_id) DO NOTHING;
+  ON CONFLICT (source_type, source_id) DO NOTHING
+  RETURNING delta_bytes INTO movement_delta;
+
+  IF movement_delta IS NULL THEN
+    SELECT *
+    INTO existing_movement
+    FROM public.storage_usage_movements
+    WHERE source_type = 'upload'
+      AND source_id = intent.id::text;
+    IF NOT FOUND
+       OR existing_movement.owner_id IS DISTINCT FROM intent.owner_id
+       OR existing_movement.delta_bytes IS DISTINCT FROM p_verified_size THEN
+      RAISE EXCEPTION 'Conflicting upload quota movement';
+    END IF;
+  ELSE
+    SELECT * INTO quota
+    FROM public.storage_quotas
+    WHERE user_id = intent.owner_id
+    FOR UPDATE;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'Storage quota row missing';
+    END IF;
+    IF quota.reserved_bytes < intent.reserved_bytes THEN
+      RAISE EXCEPTION 'Storage reservation accounting is inconsistent';
+    END IF;
+
+    UPDATE public.storage_quotas
+    SET reserved_bytes = reserved_bytes - intent.reserved_bytes,
+        used_bytes = used_bytes + movement_delta,
+        grandfathered_over_quota =
+          used_bytes + movement_delta > quota_bytes,
+        updated_at = now()
+    WHERE user_id = intent.owner_id;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'Storage quota row missing';
+    END IF;
+  END IF;
 
   UPDATE public.storage_upload_intents
   SET status='finalized',
       reservation_released=true,
       verified_size_bytes=p_verified_size,
-      sha256=p_sha256,
+      sha256=normalized_sha256,
       file_id=file.id,
       finalized_at=now(),
       updated_at=now()

@@ -54,6 +54,25 @@ export function inspectUpload(file) {
  */
 export async function saveUpload({ db, storage, userId, file, idempotencyKey = undefined }) {
   const info = inspectUpload(file);
+  const canonical = await db.one(
+    `select * from public.files
+      where sha256=$1
+        and size_bytes=$2
+        and status='ready'
+        and deleted_at is null
+      order by id limit 1`,
+    [info.sha256, file.size],
+  );
+  if (canonical) {
+    await db.query(
+      `insert into public.file_references(
+         file_id,user_id,reference_kind,source_id,display_name,mime_type
+       ) values($1,$2,'upload',NULL,$3,$4)
+       on conflict do nothing`,
+      [canonical.id, userId, info.cleanName, info.mime],
+    );
+    return canonical;
+  }
   const intentId = crypto.randomUUID();
   const replayKey = typeof idempotencyKey === 'string' && idempotencyKey.trim()
     ? idempotencyKey.trim().slice(0, 128)
@@ -79,14 +98,32 @@ export async function saveUpload({ db, storage, userId, file, idempotencyKey = u
   if (intent.status === 'finalized' && intent.file_id) {
     const existing = await db.one('select * from public.files where id = $1 and owner_id = $2', [intent.file_id, userId]);
     if (!existing) throw new Error('Finalized upload metadata is missing');
-    if (existing.status === 'quarantined') {
-      await db.query(
-        `update public.files set status='ready', sha256=$2, verified_at=now()
-         where id=$1 and owner_id=$3 and deleted_at is null`,
-        [existing.id, info.sha256, userId],
+    if (existing.deleted_at) {
+      const canonical = await db.one(
+        `select * from public.files
+         where sha256=$1 and size_bytes=$2
+           and status='ready' and deleted_at is null
+         order by id limit 1`,
+        [info.sha256, file.size],
       );
+      if (!canonical) throw new Error('Deduplicated upload canonical file is missing');
+      await db.query(
+        `update public.storage_upload_intents set file_id=$2, updated_at=now() where id=$1`,
+        [intent.id, canonical.id],
+      );
+      await db.query(
+        `insert into public.file_references(file_id,user_id,reference_kind,source_id,display_name,mime_type)
+         values($1,$2,'upload',$3,$4,$5) on conflict do nothing`,
+        [canonical.id, userId, intent.id, info.cleanName, info.mime],
+      );
+      return canonical;
+    }
+    if (existing.status === 'quarantined') {
       await db.query(`delete from public.storage_scan_jobs where file_id=$1`, [existing.id]).catch(() => undefined);
-      return await db.one(`select * from public.files where id=$1 and owner_id=$2`, [existing.id, userId]);
+      return await db.one(
+        `select * from public.resolve_global_file_deduplication($1,$2,$3,$4,$5,$6)`,
+        [existing.id, userId, info.sha256, intent.id, info.cleanName, info.mime],
+      );
     }
     return existing;
   }
@@ -148,26 +185,23 @@ export async function saveUpload({ db, storage, userId, file, idempotencyKey = u
       [intent.id, file.size, info.sha256, info.cleanName, info.mime],
     );
     await db.query(
-      `update public.files set status='ready', sha256=$2, verified_at=now()
-       where id=$1 and owner_id=$3 and deleted_at is null`,
-      [finalized.id, info.sha256, userId],
-    );
-    await db.query(
       `delete from public.storage_scan_jobs where file_id=$1`,
       [finalized.id],
     ).catch(() => undefined);
-    return await db.one(
-      `select * from public.files where id=$1 and owner_id=$2`,
-      [finalized.id, userId],
+    const resolved = await db.one(
+      `select * from public.resolve_global_file_deduplication($1,$2,$3,$4,$5,$6)`,
+      [finalized.id, userId, info.sha256, intent.id, info.cleanName, info.mime],
     );
+    return resolved;
   } catch (err) {
     await db.query(`select public.cancel_storage_upload($1)`, [intent.id]).catch(() => {});
     throw err;
   }
 }
 
-export async function discardFile({ db, storage, fileRow }) {
+export async function discardFile({ db, storage, fileRow, userId = undefined }) {
   if (!fileRow) return;
+  if (userId && fileRow.owner_id && fileRow.owner_id !== userId) return;
   if (fileRow.upload_session_id) {
     const canceled = await db.one(
       `select public.cancel_storage_upload($1) as canceled`,

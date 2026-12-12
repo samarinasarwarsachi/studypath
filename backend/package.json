@@ -24,7 +24,7 @@
     "test:storage:verify": "tsx --test --test-concurrency=1 tests/storage.test.ts tests/storage-verification/*.test.ts",
     "test:storage:unit": "tsx --test --test-concurrency=1 tests/storage.test.ts tests/storage-verification/architecture.test.ts tests/storage-verification/storage-health.test.ts",
     "test:storage:integration": "tsx --test --test-concurrency=1 tests/integration.test.ts",
-    "test:storage:database": "tsx --test --test-concurrency=1 tests/storage-verification/database.test.ts",
+    "test:storage:database": "tsx --test --test-concurrency=1 tests/storage-verification/database.test.ts tests/storage-deduplication.test.ts",
     "test:db-migrate": "tsx --test --test-concurrency=1 tests/db-migrate.test.ts",
     "test:storage:live": "tsx --test --test-concurrency=1 tests/storage-verification/live.test.ts"
   },

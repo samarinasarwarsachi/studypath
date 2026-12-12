@@ -533,21 +533,26 @@ export default function storageRoutes(_deps: AppDependencies) {
       throw error;
     }
     await query(
-      `update public.files set status='ready', sha256=$2, verified_at=now()
-       where id=$1 and owner_id=$3 and deleted_at is null`,
-      [file.id, validatedSha256, req.user.id],
-    );
-    await query(
       `delete from public.storage_scan_jobs where file_id=$1`,
       [file.id],
     ).catch(() => undefined);
+    file = await one(
+      `select * from public.resolve_global_file_deduplication($1,$2,$3,$4,$5,$6)`,
+      [file.id, req.user.id, validatedSha256, session.id, session.original_name, session.mime_type],
+    );
     await query(
       `update public.storage_upload_sessions
-       set state='finalized', updated_at=now()
+       set state='finalized', file_id=$3, updated_at=now()
        where id=$1 and user_id=$2`,
-      [session.id, req.user.id],
+      [session.id, req.user.id, file.id],
     );
-    res.json({ ok: true, fileId: file.id, state: 'available', uploadId: session.id });
+    res.json({
+      ok: true,
+      fileId: file.id,
+      state: 'available',
+      uploadId: session.id,
+      duplicate: file.id !== session.file_id,
+    });
   }));
 
   r.post('/storage/uploads/:id/abort', multipartLimit, wrap(async (req, res) => {

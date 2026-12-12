@@ -209,10 +209,7 @@ BEGIN
     FROM public.files AS f
     WHERE f.owner_id = p_user_id
       AND f.deleted_at IS NULL
-      AND EXISTS (
-        SELECT 1 FROM public.user_resources AS saved
-        WHERE saved.file_id = f.id AND saved.user_id <> p_user_id
-      )
+      AND public.file_has_protected_reference(f.id, p_user_id)
       AND NOT EXISTS (
         SELECT 1 FROM public.storage_deletion_outbox AS deletion
         WHERE deletion.provider = f.storage_provider
@@ -238,7 +235,9 @@ BEGIN
     RETURNING f.id
   )
   UPDATE public.storage_quotas AS quota
-  SET used_bytes = GREATEST(quota.used_bytes + quota_delta.delta_bytes, 0),
+  SET used_bytes = quota.used_bytes + quota_delta.delta_bytes,
+      grandfathered_over_quota =
+        quota.used_bytes + quota_delta.delta_bytes > quota.quota_bytes,
       updated_at = now()
   FROM quota_delta
   WHERE quota.user_id = p_user_id;

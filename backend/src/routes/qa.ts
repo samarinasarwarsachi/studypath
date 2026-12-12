@@ -40,7 +40,11 @@ export default function qaRoutes({ storage }: Pick<AppDependencies, 'storage'>) 
     if (req.body.file_id) {
       const fileId = v.id(req.body.file_id, 'file id');
       fileRow = await one(
-        `select * from files where id=$1 and owner_id=$2 and status='ready' and deleted_at is null`,
+        `select * from files f
+         where f.id=$1 and f.status='ready' and f.deleted_at is null
+           and (f.owner_id=$2 or exists (
+             select 1 from public.file_references r where r.file_id=f.id and r.user_id=$2
+           ))`,
         [fileId, req.user.id],
       );
       if (!fileRow) notFound('Ready file');
@@ -55,8 +59,15 @@ export default function qaRoutes({ storage }: Pick<AppDependencies, 'storage'>) 
       const q = await one(
         `insert into questions(playlist_id, author_id, attachment_file_id, title, body)
          values ($1,$2,$3,$4,$5) returning id`, [playlistId, req.user.id, fileRow?.id ?? null, title, body]);
+      if (fileRow?.id) {
+        await query(
+          `insert into public.file_references(file_id,user_id,reference_kind,source_id,display_name,mime_type)
+           values($1,$2,'question',$3,$4,$5) on conflict do nothing`,
+          [fileRow.id, req.user.id, q.id.toString(), fileRow.original_name, fileRow.mime_type],
+        );
+      }
       res.status(201).json(q);
-    } catch (err) { await discardFile({ db: { query }, storage, fileRow }); throw err; }
+    } catch (err) { await discardFile({ db: { query }, storage, fileRow, userId: req.user.id }); throw err; }
   }));
 
   r.get('/questions/:id', wrap(async (req, res) => {

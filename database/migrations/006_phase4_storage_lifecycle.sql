@@ -1123,7 +1123,7 @@ BEGIN
   UPDATE public.storage_object_lifecycle
   SET state = 'orphan_deletion',
       lease_owner = p_worker_id,
-      lease_generation = lease_generation + 1,
+      lease_generation = storage_object_lifecycle.lease_generation + 1,
       lease_token = gen_random_uuid(),
       lease_until = now() + make_interval(secs => p_lease_seconds),
       updated_at = now()
@@ -1223,11 +1223,11 @@ BEGIN
   SELECT
     op_id,
     attempt_id,
-    lease_generation,
-    lease_token
-  FROM public.storage_object_lifecycle
-  WHERE provider = o.provider
-    AND object_key = o.object_key;
+    l.lease_generation,
+    l.lease_token
+  FROM public.storage_object_lifecycle AS l
+  WHERE l.provider = o.provider
+    AND l.object_key = o.object_key;
 END;
 $$;
 
@@ -3352,7 +3352,7 @@ BEGIN
   UPDATE public.storage_object_lifecycle
   SET state = 'normal_deletion',
       lease_owner = p_worker_id,
-      lease_generation = lease_generation + 1,
+      lease_generation = storage_object_lifecycle.lease_generation + 1,
       lease_token = gen_random_uuid(),
       lease_until = now() + make_interval(secs => p_lease_seconds),
       updated_at = now()
@@ -3464,11 +3464,11 @@ BEGIN
   SELECT
     op_id,
     attempt_id,
-    lease_generation,
-    lease_token
-  FROM public.storage_object_lifecycle
-  WHERE provider = d.provider
-    AND object_key = d.object_key;
+    l.lease_generation,
+    l.lease_token
+  FROM public.storage_object_lifecycle AS l
+  WHERE l.provider = d.provider
+    AND l.object_key = d.object_key;
 END;
 $$;
 

@@ -262,7 +262,10 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
       const fileId = v.id(req.body.file_id, 'file id');
       fileRow = await one(
         `select id, owner_id, original_name, mime_type, storage_key, status, deleted_at, file_category
-           from files where id=$1 and owner_id=$2 and status='ready' and deleted_at is null`,
+           from files f where f.id=$1 and f.status='ready' and f.deleted_at is null
+             and (f.owner_id=$2 or exists (
+               select 1 from public.file_references r where r.file_id=f.id and r.user_id=$2
+             ))`,
         [fileId, req.user.id],
       );
       if (!fileRow) notFound('Ready file');
@@ -276,8 +279,13 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
     let done;
     try {
       done = await query('update user_resources set file_id = $3 where user_id = $1 and resource_id = $2', [req.user.id, resourceId, fileRow.id]);
-    } catch (err) { await discardFile({ db, storage, fileRow }); throw err; }
-    if (!done.rowCount) { await discardFile({ db, storage, fileRow }); notFound('Item'); } // deleted while uploading
+    } catch (err) { await discardFile({ db, storage, fileRow, userId: req.user.id }); throw err; }
+    if (!done.rowCount) { await discardFile({ db, storage, fileRow, userId: req.user.id }); notFound('Item'); } // deleted while uploading
+    await query(
+      `insert into public.file_references(file_id,user_id,reference_kind,source_id,display_name,mime_type)
+       values($1,$2,'library',$3,$4,$5) on conflict do nothing`,
+      [fileRow.id, req.user.id, resourceId.toString(), fileRow.original_name, fileRow.mime_type],
+    );
     res.json({ ok: true, has_file: true, fileId: fileRow.id, file_status: fileRow.status });
   }));
 
@@ -439,7 +447,11 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
         const fileId = v.id(req.body.file_id, 'file id');
         fileRow = await one(
           `select id, owner_id, original_name, storage_key, status, deleted_at
-             from files where id=$1 and owner_id=$2 and status='ready' and deleted_at is null`,
+             from files f
+            where f.id=$1 and f.status='ready' and f.deleted_at is null
+              and (f.owner_id=$2 or exists (
+                select 1 from public.file_references r where r.file_id=f.id and r.user_id=$2
+              ))`,
           [fileId, req.user.id],
         );
         if (!fileRow) notFound('Ready file');
@@ -459,7 +471,7 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
 
         if (!fileRow) {
           fileRow = await t.one(
-            `select f.id, f.storage_key from user_resources ur join files f on f.id = ur.file_id
+            `select f.id, f.storage_key, f.original_name, f.mime_type from user_resources ur join files f on f.id = ur.file_id
               and f.deleted_at is null and f.status = 'ready'
               where ur.user_id = $1 and ur.resource_id = $2`, [req.user.id, rr.resource_id]);
           if (!fileRow) bad('A valid file is required');
@@ -473,6 +485,13 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
         const msg = await t.one(
           `insert into messages(conversation_id, sender_id, body, file_id) values ($1,$2,$3,$4) returning id`,
           [conv.id, rr.owner_id, `Here is the file you requested: ${rr.title}`, fileRow.id]);
+        await t.query(
+          `insert into public.file_references(file_id,user_id,reference_kind,source_id,display_name,mime_type)
+           values($1,$2,'resource_request',$3,$4,$5),
+                 ($1,$6,'resource_request',$3,$4,$5)
+           on conflict do nothing`,
+          [fileRow.id, rr.owner_id, id.toString(), fileRow.original_name || null, fileRow.mime_type || null, rr.requester_id],
+        );
         await t.query('update conversations set last_message_at = now() where id = $1', [conv.id]);
         await t.query(`update resource_requests set status = 'sent', sent_at = now(), delivered_message_id = $2 where id = $1`, [id, msg.id]);
         await notify(t, {
@@ -481,7 +500,7 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
         });
       });
     } catch (err) {
-      if (fileIsNew) await discardFile({ db, storage, fileRow });
+      if (fileIsNew) await discardFile({ db, storage, fileRow, userId: req.user.id });
       throw err;
     }
     res.json({ ok: true });

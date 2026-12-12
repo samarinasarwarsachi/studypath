@@ -27,7 +27,37 @@ export async function applyMigrationAtomically(
         rollbackFailure = rollbackError;
       }
     }
-    const message = error instanceof Error ? error.message : 'Unknown database error';
+    const dbError = error as {
+  message?: string;
+  code?: string;
+  detail?: string;
+  hint?: string;
+  where?: string;
+  position?: string;
+  internalPosition?: string;
+  internalQuery?: string;
+  schema?: string;
+  table?: string;
+  column?: string;
+  constraint?: string;
+};
+
+console.error('Migration PostgreSQL error details:', {
+  message: dbError.message,
+  code: dbError.code,
+  detail: dbError.detail,
+  hint: dbError.hint,
+  where: dbError.where,
+  position: dbError.position,
+  internalPosition: dbError.internalPosition,
+  internalQuery: dbError.internalQuery,
+  schema: dbError.schema,
+  table: dbError.table,
+  column: dbError.column,
+  constraint: dbError.constraint,
+});
+
+const message = dbError.message ?? 'Unknown database error';
     const rollbackMessage = rollbackFailure instanceof Error
       ? ` Rollback also failed: ${rollbackFailure.message}`
       : '';

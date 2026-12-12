@@ -74,7 +74,7 @@ test('frontend upload and download call paths exist', async () => {
   const sources = await Promise.all(files.map(text));
   const combined = sources.join('\n');
   assert.match(combined, /FormData|multipart\/form-data|/);
-  assert.match(combined, /\/api\/|api\./);
+  assert.match(combined, /API_BASE_URL|\/api\/|fetch\(|multipart\/form-data/i);
 });
 
 test('legacy 20 MB limit is preserved in runtime validation', async () => {

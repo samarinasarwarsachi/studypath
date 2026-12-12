@@ -61,7 +61,24 @@ export async function requestOwnedStorageFileDeletion(
         for update`,
       [fileId],
     ) as FileRecord | null;
-    if (!file || file.owner_id !== ownerId) notFound('File');
+    if (!file) notFound('File');
+    if (file.owner_id !== ownerId) {
+      const reference = await db.one(
+        `select id from public.file_references
+          where file_id=$1 and user_id=$2 and reference_kind <> 'upload'
+          limit 1`,
+        [fileId, ownerId],
+      );
+      if (!reference) notFound('File');
+      const removed = await db.one(
+        `delete from public.file_references
+          where file_id=$1 and user_id=$2 and reference_kind <> 'upload'
+          returning id`,
+        [fileId, ownerId],
+      );
+      if (!removed) notFound('File reference');
+      return { outboxId: 0, state: 'completed', idempotent: false };
+    }
 
     const objectKey = file.provider_object_id || file.storage_key;
     if (!['b2', 'r2', 'supabase'].includes(file.storage_provider)
@@ -96,8 +113,13 @@ export async function requestOwnedStorageFileDeletion(
          or exists (select 1 from public.messages where file_id=$1)
          or exists (select 1 from public.questions where attachment_file_id=$1)
          or exists (select 1 from public.user_profiles where avatar_file_id=$1)
+         or exists (
+           select 1 from public.file_references
+            where file_id=$1
+              and (user_id<>$2 or reference_kind<> 'upload')
+         )
        ) as referenced`,
-      [fileId],
+      [fileId, ownerId],
     ) as { referenced: boolean } | null;
     if (references?.referenced) {
       bad('Detach the file from all items before deleting it', 409);

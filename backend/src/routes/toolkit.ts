@@ -186,7 +186,11 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
     if (req.body.file_id) {
       const fileId = v.id(req.body.file_id, 'file id');
       fileRow = await one(
-        `select *         from files where id=$1 and owner_id=$2 and status='ready' and deleted_at is null`,
+        `select * from files f
+         where f.id=$1 and f.status='ready' and f.deleted_at is null
+           and (f.owner_id=$2 or exists (
+             select 1 from public.file_references r where r.file_id=f.id and r.user_id=$2
+           ))`,
         [fileId, req.user.id],
       );
       if (!fileRow) notFound('Ready file');
@@ -201,8 +205,13 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
     }
     try {
       const note = await createNote({ userId: req.user.id, collection, paper: 'plain', color: '#FFFFFF', content: null, title: fileRow.original_name.slice(0, 150), fileId: fileRow.id });
+      await query(
+        `insert into public.file_references(file_id,user_id,reference_kind,source_id,display_name,mime_type)
+         values($1,$2,'note',$3,$4,$5) on conflict do nothing`,
+        [fileRow.id, req.user.id, note.id.toString(), fileRow.original_name, fileRow.mime_type],
+      );
       res.status(201).json({ id: note.id });
-    } catch (err) { await discardFile({ db, storage, fileRow }); throw err; }
+    } catch (err) { await discardFile({ db, storage, fileRow, userId: req.user.id }); throw err; }
   }));
 
   // ---------- Inline note images (images embedded in note content)
@@ -222,7 +231,11 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
       const fileId = v.id(req.body.file_id, 'file id');
       fileRow = await one(
         `select id, owner_id, mime_type, file_category, storage_key, storage_provider, original_name, status, deleted_at
-           from files where id=$1 and owner_id=$2 and status='ready' and deleted_at is null`,
+           from files f
+          where f.id=$1 and f.status='ready' and f.deleted_at is null
+            and (f.owner_id=$2 or exists (
+              select 1 from public.file_references r where r.file_id=f.id and r.user_id=$2
+            ))`,
         [fileId, req.user.id],
       );
       if (!fileRow || !IMAGE_MIMES.has(fileRow.mime_type)
@@ -235,6 +248,11 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
       }
       fileRow = await saveUpload({ db, storage, userId: req.user.id, file: req.file, idempotencyKey: req.headers['idempotency-key'] });
     }
+    await query(
+      `insert into public.file_references(file_id,user_id,reference_kind,source_id,display_name,mime_type)
+       values($1,$2,'note',$3,$4,$5) on conflict do nothing`,
+      [fileRow.id, req.user.id, `image:${fileRow.id}`, fileRow.original_name, fileRow.mime_type],
+    );
     const url = fileRow.status === 'ready' ? await createFileDeliveryUrl(fileRow, req.user.id, storage) : null;
     res.status(201).json({
       id: fileRow.id,

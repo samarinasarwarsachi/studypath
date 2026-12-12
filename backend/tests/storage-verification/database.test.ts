@@ -3,11 +3,20 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { assertDisposableTestDatabaseUrl, connectDisposableTestClient } from '../helpers/test-database-safety.js';
+import { normalizeMigrationSql } from '../../scripts/migration-sql.js';
 
 const databaseUrl = assertDisposableTestDatabaseUrl(process.env.TEST_DATABASE_URL);
 const skip = databaseUrl
   ? false
   : 'set TEST_DATABASE_URL to a disposable PostgreSQL database';
+const lifecycleCorrectionsUrl = new URL(
+  '../../../database/migrations/20261212_storage_lifecycle_claim_and_account_guard_corrections.sql',
+  import.meta.url,
+);
+const accountCleanupForwardCorrectionUrl = new URL(
+  '../../../database/migrations/20261213_account_cleanup_work_forward_correction.sql',
+  import.meta.url,
+);
 
 test('migration 008 is forward-only and uses the canonical 20 MiB limit', async () => {
   const migration = await readFile(
@@ -33,7 +42,7 @@ test('migration 009 preserves legacy oversized rows and blocks size increases', 
 });
 
 test('storage migration files are ordered and contain no placeholders', async () => {
-  const [six, seven, eight, nine, thirteen, fourteen, fifteen, sixteen, eighteen, accountCleanupGuard] = await Promise.all([
+  const [six, seven, eight, nine, thirteen, fourteen, fifteen, sixteen, eighteen, accountCleanupGuard, lifecycleCorrections] = await Promise.all([
     readFile(new URL('../../../database/migrations/006_phase4_storage_lifecycle.sql', import.meta.url), 'utf8'),
     readFile(new URL('../../../database/migrations/007_phase4_storage_lifecycle_corrections.sql', import.meta.url), 'utf8'),
     readFile(new URL('../../../database/migrations/008_canonical_max_file_size_20mb.sql', import.meta.url), 'utf8'),
@@ -44,8 +53,9 @@ test('storage migration files are ordered and contain no placeholders', async ()
     readFile(new URL('../../../database/migrations/016_fix_account_deletion_claim.sql', import.meta.url), 'utf8'),
     readFile(new URL('../../../database/migrations/018_storage_auth_delete_claims.sql', import.meta.url), 'utf8'),
     readFile(new URL('../../../database/migrations/20261208_account_cleanup_multipart_guard.sql', import.meta.url), 'utf8'),
+    readFile(lifecycleCorrectionsUrl, 'utf8'),
   ]);
-  for (const migration of [six, seven, eight, nine, thirteen, fourteen, fifteen, sixteen, eighteen, accountCleanupGuard]) {
+  for (const migration of [six, seven, eight, nine, thirteen, fourteen, fifteen, sixteen, eighteen, accountCleanupGuard, lifecycleCorrections]) {
     assert.doesNotMatch(migration, /\bTODO\b|\bTBD\b|<[A-Z_]+>/);
   }
   assert.match(six, /CREATE TABLE IF NOT EXISTS public\.storage_quotas/);
@@ -62,12 +72,33 @@ test('storage migration files are ordered and contain no placeholders', async ()
   assert.match(eighteen, /finish_storage_account_auth_deletion/);
   assert.match(accountCleanupGuard, /prevent_incomplete_upload_account_deletion/);
   assert.match(accountCleanupGuard, /abort_completed_at IS NULL/);
+  assert.match(lifecycleCorrections, /lease_generation = lifecycle\.lease_generation \+ 1/);
+  assert.match(lifecycleCorrections, /CREATE TRIGGER prevent_incomplete_upload_account_deletion/);
+});
+
+test('account cleanup forward correction replaces the corrected function', async () => {
+  const migration = await readFile(accountCleanupForwardCorrectionUrl, 'utf8');
+  assert.match(
+    migration,
+    /CREATE OR REPLACE FUNCTION public\.create_account_cleanup_work\(\s*p_user_id UUID,\s*p_lease_owner TEXT,\s*p_lease_generation BIGINT,\s*p_lease_token UUID/,
+  );
+  assert.match(migration, /public\.file_has_protected_reference\(f\.id, p_user_id\)/);
+  assert.match(migration, /used_bytes = quota\.used_bytes \+ quota_delta\.delta_bytes/);
+  assert.match(
+    migration,
+    /grandfathered_over_quota\s*=[\s\S]*quota\.used_bytes \+ quota_delta\.delta_bytes > quota\.quota_bytes/,
+  );
+  assert.doesNotMatch(migration, /GREATEST\(/);
 });
 
 test('required Phase 4 tables, functions and triggers exist', { skip }, async () => {
   assert.ok(databaseUrl);
   const client = await connectDisposableTestClient(databaseUrl);
   try {
+    await client.query(normalizeMigrationSql(
+      await readFile(lifecycleCorrectionsUrl, 'utf8'),
+    ));
+
     const tables = await client.query(`
       select table_name
       from information_schema.tables
@@ -99,14 +130,20 @@ test('required Phase 4 tables, functions and triggers exist', { skip }, async ()
     assert.equal(functions.rows.length, 13);
 
     const triggers = await client.query(`
-      select tgname
-      from pg_trigger
-      where not tgisinternal
-        and tgname in (
-          'prevent_direct_file_soft_delete',
-          'prevent_unrecorded_file_delete',
-          'prevent_unclean_storage_account_delete',
-          'prevent_incomplete_upload_account_deletion'
+      select t.tgname
+      from pg_trigger as t
+      join pg_class as c on c.oid=t.tgrelid
+      join pg_namespace as n on n.oid=c.relnamespace
+      where not t.tgisinternal
+        and n.nspname='public'
+        and (
+          (t.tgname='prevent_direct_file_soft_delete' and c.relname='files')
+          or (t.tgname='prevent_unrecorded_file_delete' and c.relname='files')
+          or (t.tgname='prevent_unclean_storage_account_delete' and c.relname='users')
+          or (
+            t.tgname='prevent_incomplete_upload_account_deletion'
+            and c.relname='storage_account_deletion'
+          )
         )
     `);
     assert.equal(triggers.rows.length, 4);

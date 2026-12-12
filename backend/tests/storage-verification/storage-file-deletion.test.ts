@@ -32,6 +32,8 @@ function makeFixture(options: {
   existing?: OutboxRow | null;
   referenced?: boolean;
   finalized?: OutboxRow | null;
+  reference?: { id: number } | null;
+  deleteReferenceError?: Error;
 } = {}) {
   const file: FileRow | null = options.file === null
     ? null
@@ -64,6 +66,13 @@ function makeFixture(options: {
       if (sql.includes('from public.storage_deletion_outbox') && sql.includes('where provider=$1')) return existing;
       if (sql.includes('from public.storage_deletion_outbox') && sql.includes('where id=$1')) return finalized;
       if (sql.includes('as referenced')) return { referenced: options.referenced ?? false };
+      if (sql.includes('from public.file_references') && sql.includes('select id')) {
+        return options.reference === undefined ? { id: 88 } : options.reference;
+      }
+      if (sql.includes('delete from public.file_references')) {
+        if (options.deleteReferenceError) throw options.deleteReferenceError;
+        return { id: 88 };
+      }
       if (sql.includes('request_storage_file_deletion')) return { id: 70 };
       throw new Error('Unexpected SQL in deletion test');
     },
@@ -83,8 +92,23 @@ test('file deletion hides missing and foreign-owned file IDs', async () => {
   assert.equal(missing.calls.some(sql => sql.includes('request_storage_file_deletion')), false);
 
   const foreign = makeFixture({ file: { owner_id: 'c0a80123-0000-4000-8000-000000000002' } });
-  await assertHttpError(requestOwnedStorageFileDeletion(45, ownerId, foreign.transaction), 404);
+  const released = await requestOwnedStorageFileDeletion(45, ownerId, foreign.transaction);
+  assert.deepEqual(released, { outboxId: 0, state: 'completed', idempotent: false });
   assert.equal(foreign.calls.some(sql => sql.includes('request_storage_file_deletion')), false);
+  assert.equal(
+    foreign.calls.filter(sql => sql.includes('from public.file_references'))
+      .every(sql => sql.includes("reference_kind <> 'upload'")),
+    true,
+  );
+
+  const failed = makeFixture({
+    file: { owner_id: 'c0a80123-0000-4000-8000-000000000002' },
+    deleteReferenceError: new Error('reference delete failed'),
+  });
+  await assert.rejects(
+    requestOwnedStorageFileDeletion(45, ownerId, failed.transaction),
+    /reference delete failed/,
+  );
 });
 
 test('file deletion rejects unsafe keys, non-deletable states, and referenced files', async () => {

@@ -174,22 +174,32 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
       `select * from (
          select m.id, m.sender_id, m.body, m.share_kind, m.created_at, f.id as file_id,
                 f.storage_key, f.storage_provider, f.original_name, f.mime_type,
+                r.display_name as reference_name, r.mime_type as reference_mime,
                 rr.id as request_id, rr.rating as request_rating,
                 (rr.requester_id = $2 and rr.status = 'sent' and rr.rating is null) as can_rate
            from messages m left join files f on f.id = m.file_id
                 and f.deleted_at is null and f.status = 'ready'
+           left join lateral (
+             select r.display_name,r.mime_type
+               from public.file_references r
+              where r.file_id=m.file_id
+                and r.user_id=$2
+                and r.reference_kind='dm'
+                and r.source_id=m.id::text
+              limit 1
+           ) r on true
            left join resource_requests rr on rr.delivered_message_id = m.id
           where m.conversation_id = $1 and not m.is_removed
           order by m.created_at desc, m.id desc limit 200) x
         order by created_at, id`, [conv.id, req.user.id]));
     await query(
       `update conversations set ${conv.user_low_id === req.user.id ? 'last_read_low_at' : 'last_read_high_at'} = now() where id = $1`, [conv.id]);
-    res.json(await Promise.all(list.map(async ({ file_id, storage_key, storage_provider, original_name, mime_type, ...m }) => ({
+    res.json(await Promise.all(list.map(async ({ file_id, storage_key, storage_provider, original_name, mime_type, reference_name, reference_mime, ...m }) => ({
       ...m,
       attachment: file_id && storage_key
-        ? await createFileDeliveryUrl({ id: file_id, storage_key, storage_provider, original_name, mime_type }, req.user.id, storage)
+        ? await createFileDeliveryUrl({ id: file_id, storage_key, storage_provider, original_name: reference_name || original_name, mime_type: reference_mime || mime_type }, req.user.id, storage)
         : null,
-      attachment_name: original_name ?? null,
+      attachment_name: reference_name || original_name || null,
     }))));
   }));
 
@@ -214,7 +224,11 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
     if (req.body.file_id) {
       const fileId = v.id(req.body.file_id, 'file id');
       fileRow = await one(
-        `select * from files where id=$1 and owner_id=$2 and status='ready' and deleted_at is null`,
+        `select * from files f
+         where f.id=$1 and f.status='ready' and f.deleted_at is null
+           and (f.owner_id=$2 or exists (
+             select 1 from public.file_references r where r.file_id=f.id and r.user_id=$2
+           ))`,
         [fileId, req.user.id],
       );
       if (!fileRow) notFound('Ready file');
@@ -240,6 +254,14 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
         const m = await t.one(
           `insert into messages(conversation_id, sender_id, body, file_id, share_kind) values ($1,$2,$3,$4,$5)
            returning id, sender_id, body, share_kind, created_at`, [conv.id, req.user.id, body || null, fileRow?.id ?? null, shareKind]);
+        if (fileRow?.id) {
+          await t.query(
+            `insert into public.file_references(file_id,user_id,reference_kind,source_id)
+             values ($1,$2,'dm',$3),($1,$4,'dm',$3)
+             on conflict do nothing`,
+            [fileRow.id, req.user.id, m.id.toString(), other],
+          );
+        }
         await t.query(
           `update conversations set last_message_at = $2, ${conv.user_low_id === req.user.id ? 'last_read_low_at' : 'last_read_high_at'} = $2 where id = $1`,
           [conv.id, m.created_at]);
@@ -254,7 +276,7 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
         attachment: fileReady ? await createFileDeliveryUrl(fileRow, req.user.id, storage) : null,
         attachment_name: fileReady ? fileRow.original_name : null,
       });
-    } catch (err) { await discardFile({ db, storage, fileRow }); throw err; }
+    } catch (err) { await discardFile({ db, storage, fileRow, userId: req.user.id }); throw err; }
   }));
 
   // ---- Share one of MY OWN notes in a chat (a text note is sent as text, an uploaded PDF note as the PDF itself).
@@ -293,6 +315,14 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
       const m = await t.one(
         `insert into messages(conversation_id, sender_id, body, file_id, share_kind) values ($1,$2,$3,$4,$5)
          returning id, sender_id, body, share_kind, created_at`, [conv.id, req.user.id, body, fileId, shareKind]);
+      if (fileId) {
+        await t.query(
+          `insert into public.file_references(file_id,user_id,reference_kind,source_id)
+           values ($1,$2,'dm',$3),($1,$4,'dm',$3)
+           on conflict do nothing`,
+          [fileId, req.user.id, m.id.toString(), other],
+        );
+      }
       await t.query(
         `update conversations set last_message_at = $2, ${conv.user_low_id === req.user.id ? 'last_read_low_at' : 'last_read_high_at'} = $2 where id = $1`,
         [conv.id, m.created_at]);
@@ -335,6 +365,11 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
           `insert into user_resources(user_id, resource_id, file_id) values ($1,$2,$3)
            on conflict (user_id, resource_id) do update set file_id = coalesce(user_resources.file_id, excluded.file_id)`,
           [req.user.id, rid, m.file_id]);
+        await t.query(
+          `insert into public.file_references(file_id,user_id,reference_kind,source_id,display_name,mime_type)
+           values($1,$2,'library',$3,$4,'application/pdf') on conflict do nothing`,
+          [m.file_id, req.user.id, rid.toString(), m.original_name],
+        );
         return rid;
       });
       return res.json({ ok: true, kind: 'book', id: resourceId, title });
@@ -354,10 +389,20 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
          on conflict (user_id, course_code) do update set course_code = excluded.course_code returning id`, [req.user.id, collection]);
       await t.query('select pg_advisory_xact_lock($1)', [col.id]);
       const { n } = await t.one('select coalesce(max(lecture_no), 0) + 1 as n from notes where collection_id = $1', [col.id]);
-      return t.one(
+      const saved = await t.one(
         `insert into notes(collection_id, file_id, title, lecture_no, paper, paper_color, content)
          values ($1,$2,$3,$4,'plain'::paper_type,'#FFFFFF',$5) returning id, title`,
         [col.id, m.file_id, title || `Lecture_${n}`, n, m.file_id ? null : encrypt(textToHtml(m.body), req.user.id)]);
+      if (m.file_id) {
+        await t.query(
+          `insert into public.file_references(file_id,user_id,reference_kind,source_id,display_name,mime_type)
+           select $1,$2,'note',$3,$4,f.mime_type
+           from public.files f where f.id=$1
+           on conflict do nothing`,
+          [m.file_id, req.user.id, saved.id.toString(), m.original_name || title],
+        );
+      }
+      return saved;
     });
     res.json({ ok: true, kind: 'note', id: note.id, title: note.title, collection });
   }));
