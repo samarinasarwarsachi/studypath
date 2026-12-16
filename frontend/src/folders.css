@@ -1,3 +1,4 @@
+/* PATH: StudyPath/frontend/src/folders.css  (replace the whole file with this) */
 /* Drive-style folders (Folders.tsx), shared by the Books and Research pages. Uses the app's own colour variables. */
 .fd-crumbs{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin:12px 0 8px;font-size:14px}
 .fd-crumbs>span{opacity:.5}
@@ -48,3 +49,13 @@
 .fd-empty{text-align:center;padding:26px 18px}
 .fd-empty h3{text-align:center;margin-top:0}
 .fd-sel{width:100%;margin:6px 0}
+/* ---- Dragging: buttons inside folders must not swallow the drop (class is added to <body> by Folders.tsx while dragging) ---- */
+body.sp-dragging .fd-tile button,body.sp-dragging .fd-tile .fd-menu,body.sp-dragging .fd-crumbwrap button{pointer-events:none}
+.fd-crumbwrap{display:inline-flex;border-radius:999px}
+.fd-crumbwrap.over{outline:3px dashed var(--pill);outline-offset:2px;background:var(--soft)}
+
+/* ---- Edit folder dialog: what is inside the folder ---- */
+.fd-contents{margin:6px 0 4px;padding:10px 12px;border:1px solid var(--line);border-radius:14px;background:var(--soft);font-size:14px}
+.fd-contents small{display:block;margin-top:4px;opacity:.8}
+.fd-list{margin:8px 0 0;padding-left:22px;max-height:170px;overflow-y:auto;scrollbar-width:thin}
+.fd-list li{padding:2px 0;overflow-wrap:anywhere}

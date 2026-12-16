@@ -17,6 +17,12 @@ const TYPES = {
   jpeg: { mime: 'image/jpeg', magic: b => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff },
   gif:  { mime: 'image/gif', magic: b => ['GIF87a', 'GIF89a'].includes(b.subarray(0, 6).toString('latin1')) },
   webp: { mime: 'image/webp', magic: b => b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP' },
+  // Voice messages (recorded in the browser). The first bytes of the file must match the format.
+  webm: { mime: 'audio/webm', magic: b => b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3 },
+  ogg:  { mime: 'audio/ogg', magic: b => b.subarray(0, 4).toString('latin1') === 'OggS' },
+  m4a:  { mime: 'audio/mp4', magic: b => b.subarray(4, 8).toString('latin1') === 'ftyp' },
+  mp3:  { mime: 'audio/mpeg', magic: b => b.subarray(0, 3).toString('latin1') === 'ID3' || (b[0] === 0xff && (b[1] & 0xe0) === 0xe0) },
+  wav:  { mime: 'audio/wav', magic: b => b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WAVE' },
   docx: { mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', magic: isZip },
   pptx: { mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', magic: isZip },
   xlsx: { mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', magic: isZip },
@@ -42,7 +48,7 @@ export function inspectUpload(file) {
   const original = Buffer.from(file.originalname, 'latin1').toString('utf8'); // multer decodes names as latin1
   const ext = extOf(original);
   const type = TYPES[ext];
-  if (!type) bad('This file type is not allowed. Allowed: PDF, images, Office files, ZIP, TXT/MD/CSV');
+  if (!type) bad('This file type is not allowed. Allowed: PDF, images, voice recordings, Office files, ZIP, TXT/MD/CSV');
   if (!type.magic(file.buffer)) bad('The file content does not match its type');
   const cleanName = original.replace(/[\u0000-\u001f\u007f/\\]/g, '_').slice(-180) || `file.${ext}`;
   return { mime: type.mime, ext, cleanName, sha256: crypto.createHash('sha256').update(file.buffer).digest('hex') };

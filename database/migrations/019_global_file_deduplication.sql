@@ -68,6 +68,7 @@ AS $$
     OR EXISTS (
       SELECT 1 FROM public.questions q
       WHERE q.attachment_file_id = p_file_id
+        AND NOT COALESCE(q.is_removed, false)
         AND (p_owner_id IS NULL OR q.author_id <> p_owner_id)
     )
     OR EXISTS (
@@ -780,6 +781,7 @@ SELECT q.attachment_file_id, q.author_id, 'question', q.id::text,
 FROM public.questions q
 JOIN public.files f ON f.id = q.attachment_file_id
 WHERE q.attachment_file_id IS NOT NULL
+  AND NOT COALESCE(q.is_removed, false)
   AND NOT EXISTS (
     SELECT 1
     FROM public.storage_deletion_outbox d

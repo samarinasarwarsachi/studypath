@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'; // used to build the unique auto-generated DOI
 import { Router } from 'express';
 import { one, rows, query, tx } from '../db.js';
 import { wrap, bad, notFound, HttpError } from '../middleware/errors.js';
@@ -145,7 +146,8 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
   // ---- My Books / My Research Papers (FR-23, FR-24)
   r.get('/items', wrap(async (req, res) => {
     res.json(await rows(
-      `select r.id, r.type as kind, r.title, coalesce(r.author,'') as author, f.name as field,
+      // CHANGED: title is my own custom name for the item when I set one, otherwise the shared catalogue title
+      `select r.id, r.type as kind, coalesce(ur.custom_title, r.title) as title, coalesce(r.author,'') as author, f.name as field,
               r.publication_name, r.year, r.doi, (ur.file_id is not null) as has_file, ur.file_id,
               attached_file.status as file_status, ur.added_at,
               ur.reading_status, ur.notes, ur.tags, ur.is_favorite, ur.folder_id
@@ -153,9 +155,9 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
          join resources r on r.id = ur.resource_id
          left join research_fields f on f.id = r.field_id
          left join files attached_file on attached_file.id = ur.file_id
-              and attached_file.owner_id = ur.user_id and attached_file.deleted_at is null
+              and attached_file.deleted_at is null
         where ur.user_id = $1 and r.type = $2
-        order by f.name nulls last, r.title`, [req.user.id, kindOf(req.query.kind)]));
+        order by f.name nulls last, coalesce(ur.custom_title, r.title)`, [req.user.id, kindOf(req.query.kind)]));
   }));
 
   r.post('/items', wrap(async (req, res) => {
@@ -166,7 +168,7 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
     const field = kind === 'paper' ? v.str(req.body.field ?? '', { name: 'Field', max: 80 }) : '';
     const publication = kind === 'paper' ? v.str(req.body.publication_name ?? '', { name: 'Publication', max: 200 }) : '';
     const year = kind === 'paper' ? yearOf(req.body.year) : null;
-    const doi = kind === 'paper' ? doiOf(req.body.doi) : null;
+    let doi = kind === 'paper' ? doiOf(req.body.doi) : null; // CHANGED: let (was const) so a DOI can be generated below
     const tags = tagsOf(req.body.tags);
 
     const item = await tx(async t => {
@@ -178,6 +180,15 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
       }
       // Same DOI = same paper, even if the title was typed differently: reuse the catalogue row and fill what it lacks.
       let resourceId: number | null = null;
+      // CHANGED: DOIs are never typed by the user: each new paper gets its own unique one in real DOI format:
+      //   10.<prefix>/<suffix>, e.g. 10.5555/sp.2026.7f3a9c1b
+      // 10.5555 is Crossref's test prefix, so these can never clash with a real registered paper's DOI.
+      if (kind === 'paper' && !doi) {
+        for (let attempt = 0; attempt < 5 && !doi; attempt++) {
+          const candidate = `10.5555/sp.${year ?? 'na'}.${randomBytes(4).toString('hex')}`;
+          if (!(await t.one('select 1 from resources where lower(doi) = lower($1) limit 1', [candidate]))) doi = candidate;
+        }
+      }
       if (doi) {
         resourceId = (await t.one('select id from resources where type = $1 and lower(doi) = lower($2) limit 1', [kind, doi]))?.id ?? null;
         if (resourceId) {
@@ -214,6 +225,8 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
       if (typeof b.is_favorite !== 'boolean') bad('is_favorite must be true or false');
       add('is_favorite', b.is_favorite);
     }
+    // CHANGED: "Edit name" - my own name for it; other members still see the shared title
+    if (b.title !== undefined) add('custom_title', v.str(b.title, { name: 'Title', min: 1, max: 300 }).replace(/\s+/g, ' '));
     if (b.tags !== undefined) add('tags', tagsOf(b.tags), '::text[]');
     if (b.notes !== undefined) add('notes', v.str(b.notes ?? '', { name: 'Notes', max: 4000 }) || null);
     if (b.folder_id !== undefined) { // move to a folder, or back to the top level with folder_id: null
@@ -235,6 +248,11 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
       const removed = await t.query('delete from user_resources where user_id = $1 and resource_id = $2', [req.user.id, resourceId]);
       if (removed.rowCount) {
         await t.query(
+          `delete from public.file_references
+            where user_id=$1 and reference_kind='library' and source_id=$2`,
+          [req.user.id, resourceId.toString()],
+        );
+        await t.query(
           'delete from resources r where r.id = $1 and not exists (select 1 from user_resources ur where ur.resource_id = r.id)',
           [resourceId]);
       }
@@ -248,53 +266,154 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
   }));
 
   // ---- Keep a copy of the file with my item, so "Send file" can reuse it (UC-08)
-  r.post('/items/:id/file', limit({ max: 30, key: byUser }), upload.single('file'), wrap(async (req, res) => {
-    const resourceId = v.id(req.params.id);
-    const db = { one, query };
-    const item = await one(
-      `select r.type from user_resources ur join resources r on r.id=ur.resource_id
-        where ur.user_id=$1 and ur.resource_id=$2`,
-      [req.user.id, resourceId],
+ 
+r.post('/items/:id/file', limit({ max: 30, key: byUser }), upload.single('file'), wrap(async (req, res) => {
+  const resourceId = v.id(req.params.id);
+  const db = { one, query };
+
+  const item = await one(
+    `select r.type
+       from user_resources ur
+       join resources r on r.id = ur.resource_id
+      where ur.user_id = $1
+        and ur.resource_id = $2`,
+    [req.user.id, resourceId],
+  );
+
+  if (!item) notFound('Item');
+
+  let fileRow;
+  let fileIsNew = false;
+
+  if (req.body?.file_id) {
+    const fileId = v.id(req.body.file_id, 'file id');
+
+    fileRow = await one(
+      `select
+         f.id,
+         f.owner_id,
+         f.original_name,
+         f.mime_type,
+         f.storage_key,
+         f.status,
+         f.deleted_at,
+         f.file_category
+       from files f
+       where f.id = $1
+         and f.status = 'ready'
+         and f.deleted_at is null
+         and (
+           f.owner_id = $2
+           or exists (
+             select 1
+             from public.file_references r
+             where r.file_id = f.id
+               and r.user_id = $2
+           )
+         )`,
+      [fileId, req.user.id],
     );
-    if (!item) notFound('Item');
-    let fileRow;
-    if (req.body?.file_id) {
-      const fileId = v.id(req.body.file_id, 'file id');
-      fileRow = await one(
-        `select id, owner_id, original_name, mime_type, storage_key, status, deleted_at, file_category
-           from files f where f.id=$1 and f.status='ready' and f.deleted_at is null
-             and (f.owner_id=$2 or exists (
-               select 1 from public.file_references r where r.file_id=f.id and r.user_id=$2
-             ))`,
-        [fileId, req.user.id],
-      );
-      if (!fileRow) notFound('Ready file');
-      const expectedCategory = item.type === 'book' ? 'textbook' : 'paper';
-      if (!['legacy', expectedCategory].includes(fileRow.file_category)) {
-        bad('File category does not match this library item', 409);
-      }
-    } else {
-      fileRow = await saveUpload({ db, storage, userId: req.user.id, file: req.file, idempotencyKey: req.headers['idempotency-key'] });
+
+    if (!fileRow) notFound('Ready file');
+
+    const expectedCategory = item.type === 'book' ? 'textbook' : 'paper';
+
+    if (!['legacy', expectedCategory].includes(fileRow.file_category)) {
+      bad('File category does not match this library item', 409);
     }
-    let done;
-    try {
-      done = await query('update user_resources set file_id = $3 where user_id = $1 and resource_id = $2', [req.user.id, resourceId, fileRow.id]);
-    } catch (err) { await discardFile({ db, storage, fileRow, userId: req.user.id }); throw err; }
-    if (!done.rowCount) { await discardFile({ db, storage, fileRow, userId: req.user.id }); notFound('Item'); } // deleted while uploading
-    await query(
-      `insert into public.file_references(file_id,user_id,reference_kind,source_id,display_name,mime_type)
-       values($1,$2,'library',$3,$4,$5) on conflict do nothing`,
-      [fileRow.id, req.user.id, resourceId.toString(), fileRow.original_name, fileRow.mime_type],
-    );
-    res.json({ ok: true, has_file: true, fileId: fileRow.id, file_status: fileRow.status });
-  }));
+  } else {
+    fileRow = await saveUpload({
+      db,
+      storage,
+      userId: req.user.id,
+      file: req.file,
+      idempotencyKey: req.headers['idempotency-key'],
+    });
+
+    fileIsNew = true;
+  }
+
+  let attached = false;
+
+  try {
+    attached = await tx(async t => {
+      const updated = await t.query(
+        `update user_resources
+            set file_id = $3
+          where user_id = $1
+            and resource_id = $2`,
+        [req.user.id, resourceId, fileRow.id],
+      );
+
+      if (updated.rowCount) {
+        await t.query(
+          `insert into public.file_references(
+             file_id,
+             user_id,
+             reference_kind,
+             source_id,
+             display_name,
+             mime_type
+           )
+           values($1, $2, 'library', $3, $4, $5)
+           on conflict do nothing`,
+          [
+            fileRow.id,
+            req.user.id,
+            resourceId.toString(),
+            fileRow.original_name,
+            fileRow.mime_type,
+          ],
+        );
+      }
+
+      return updated.rowCount > 0;
+    });
+  } catch (err) {
+    if (fileIsNew) {
+      await discardFile({
+        db,
+        storage,
+        fileRow,
+        userId: req.user.id,
+      });
+    }
+
+    throw err;
+  }
+
+  if (!attached) {
+    if (fileIsNew) {
+      await discardFile({
+        db,
+        storage,
+        fileRow,
+        userId: req.user.id,
+      });
+    }
+
+    notFound('Item'); // Item was deleted while uploading.
+  }
+
+  res.json({
+    ok: true,
+    has_file: true,
+    fileId: fileRow.id,
+    file_status: fileRow.status,
+  });
+}));
 
   // ---- Read my own saved file (it is my personal library): a short-lived signed link, only for the holder of the item
   r.get('/items/:id/file', wrap(async (req, res) => {
     const f = await one(
-      `select f.id, f.storage_key, f.storage_provider, f.original_name, f.mime_type
+      `select f.id, f.storage_key, f.storage_provider,
+              coalesce(fr.display_name, f.original_name) as original_name,
+              coalesce(fr.mime_type, f.mime_type) as mime_type
          from user_resources ur join files f on f.id = ur.file_id
           and f.deleted_at is null and f.status = 'ready'
+         left join public.file_references fr
+           on fr.file_id=f.id and fr.user_id=ur.user_id
+          and fr.reference_kind='library' and fr.source_id=ur.resource_id::text
         where ur.user_id = $1 and ur.resource_id = $2`, [req.user.id, v.id(req.params.id)]);
     if (!f) notFound('File');
     const url = await createFileDeliveryUrl(f, req.user.id, storage);
@@ -303,7 +422,14 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
   }));
 
   r.delete('/items/:id/file', wrap(async (req, res) => {
-    await query('update user_resources set file_id = null where user_id = $1 and resource_id = $2', [req.user.id, v.id(req.params.id)]);
+    const resourceId = v.id(req.params.id);
+    await tx(async t => {
+      await t.query('update user_resources set file_id = null where user_id = $1 and resource_id = $2', [req.user.id, resourceId]);
+      await t.query(
+        `delete from public.file_references where user_id=$1 and reference_kind='library' and source_id=$2`,
+        [req.user.id, resourceId.toString()],
+      );
+    });
     res.json({ ok: true, has_file: false });
   }));
 
@@ -438,122 +564,389 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
   }));
 
   // ---- Owner sends the file in chat (FR-29, UC-08). File is uploaded now, or the owner's stored copy is reused.
-  r.post('/requests/:id/send', limit({ max: 60, key: byUser }), upload.single('file'), wrap(async (req, res) => {
-    const id = v.id(req.params.id);
-    const db = { one, query };
-    let fileRow = null, fileIsNew = false;
-    try {
-      if (req.body.file_id) {
-        const fileId = v.id(req.body.file_id, 'file id');
-        fileRow = await one(
-          `select id, owner_id, original_name, storage_key, status, deleted_at
-             from files f
-            where f.id=$1 and f.status='ready' and f.deleted_at is null
-              and (f.owner_id=$2 or exists (
-                select 1 from public.file_references r where r.file_id=f.id and r.user_id=$2
-              ))`,
-          [fileId, req.user.id],
-        );
-        if (!fileRow) notFound('Ready file');
-      } else if (req.file) {
-        fileRow = await saveUpload({ db, storage, userId: req.user.id, file: req.file, idempotencyKey: req.headers['idempotency-key'] });
-        fileIsNew = true;
+ 
+r.post('/requests/:id/send', limit({ max: 60, key: byUser }), upload.single('file'), wrap(async (req, res) => {
+  const id = v.id(req.params.id);
+  const db = { one, query };
+
+  let fileRow = null;
+  let fileIsNew = false;
+
+  try {
+    if (req.body.file_id) {
+      const fileId = v.id(req.body.file_id, 'file id');
+
+      fileRow = await one(
+        `select
+           f.id,
+           f.owner_id,
+           f.original_name,
+           f.mime_type,
+           f.storage_key,
+           f.status,
+           f.deleted_at
+         from files f
+         where f.id = $1
+           and f.status = 'ready'
+           and f.deleted_at is null
+           and (
+             f.owner_id = $2
+             or exists (
+               select 1
+               from public.file_references fr
+               where fr.file_id = f.id
+                 and fr.user_id = $2
+             )
+           )`,
+        [fileId, req.user.id],
+      );
+
+      if (!fileRow) notFound('Ready file');
+    } else if (req.file) {
+      fileRow = await saveUpload({
+        db,
+        storage,
+        userId: req.user.id,
+        file: req.file,
+        idempotencyKey: req.headers['idempotency-key'],
+      });
+
+      fileIsNew = true;
+    }
+
+    await tx(async t => {
+      const rr = await t.one(
+        `select rr.*, r.title
+           from resource_requests rr
+           join resources r on r.id = rr.resource_id
+          where rr.id = $1
+            and rr.owner_id = $2
+          for update of rr`,
+        [id, req.user.id],
+      );
+
+      if (!rr) notFound('Request');
+      if (rr.status !== 'accepted') bad('Request is not accepted yet', 409);
+
+      if (await t.one(
+        `select 1
+           from blocks
+          where (blocker_id = $1 and blocked_id = $2)
+             or (blocker_id = $2 and blocked_id = $1)`,
+        [rr.requester_id, rr.owner_id],
+      )) {
+        bad('Not allowed', 403);
       }
 
-      await tx(async t => {
-        const rr = await t.one(
-          `select rr.*, r.title from resource_requests rr join resources r on r.id = rr.resource_id
-            where rr.id = $1 and rr.owner_id = $2 for update of rr`, [id, req.user.id]);
-        if (!rr) notFound('Request');
-        if (rr.status !== 'accepted') bad('Request is not accepted yet', 409);
-        if (await t.one(`select 1 from blocks where (blocker_id = $1 and blocked_id = $2) or (blocker_id = $2 and blocked_id = $1)`, [rr.requester_id, rr.owner_id]))
-          bad('Not allowed', 403);
+      if (
+        req.body.file_id &&
+        !(await t.one(
+          `select 1
+             from user_resources
+            where user_id = $1
+              and resource_id = $2
+              and file_id = $3`,
+          [rr.owner_id, rr.resource_id, fileRow.id],
+        ))
+      ) {
+        bad('The selected file is not attached to this library item', 409);
+      }
 
-        if (!fileRow) {
-          fileRow = await t.one(
-            `select f.id, f.storage_key, f.original_name, f.mime_type from user_resources ur join files f on f.id = ur.file_id
-              and f.deleted_at is null and f.status = 'ready'
-              where ur.user_id = $1 and ur.resource_id = $2`, [req.user.id, rr.resource_id]);
-          if (!fileRow) bad('A valid file is required');
-        }
-
-        const conv = await t.one(
-          `insert into conversations(user_low_id, user_high_id)
-           values (least($1::uuid,$2::uuid), greatest($1::uuid,$2::uuid))
-           on conflict (user_low_id, user_high_id) do update set user_low_id = excluded.user_low_id returning id`,
-          [rr.owner_id, rr.requester_id]);
-        const msg = await t.one(
-          `insert into messages(conversation_id, sender_id, body, file_id) values ($1,$2,$3,$4) returning id`,
-          [conv.id, rr.owner_id, `Here is the file you requested: ${rr.title}`, fileRow.id]);
-        await t.query(
-          `insert into public.file_references(file_id,user_id,reference_kind,source_id,display_name,mime_type)
-           values($1,$2,'resource_request',$3,$4,$5),
-                 ($1,$6,'resource_request',$3,$4,$5)
-           on conflict do nothing`,
-          [fileRow.id, rr.owner_id, id.toString(), fileRow.original_name || null, fileRow.mime_type || null, rr.requester_id],
+      if (!fileRow) {
+        fileRow = await t.one(
+          `select
+             f.id,
+             f.storage_key,
+             f.original_name,
+             f.mime_type
+           from user_resources ur
+           join files f on f.id = ur.file_id
+          where ur.user_id = $1
+            and ur.resource_id = $2
+            and f.deleted_at is null
+            and f.status = 'ready'`,
+          [req.user.id, rr.resource_id],
         );
-        await t.query('update conversations set last_message_at = now() where id = $1', [conv.id]);
-        await t.query(`update resource_requests set status = 'sent', sent_at = now(), delivered_message_id = $2 where id = $1`, [id, msg.id]);
-        await notify(t, {
-          userId: rr.requester_id, actorId: rr.owner_id, type: 'resource_received', requestId: id, messageId: msg.id,
-          message: `${req.user.username} sent you a resource file!`
-        });
-      });
-    } catch (err) {
-      if (fileIsNew) await discardFile({ db, storage, fileRow, userId: req.user.id });
-      throw err;
-    }
-    res.json({ ok: true });
-  }));
 
-  // ---- Requester saves the received file into their own collection (FR-30, UC-09)
-  r.post('/requests/:id/save', wrap(async (req, res) => {
-    const id = v.id(req.params.id);
-    const row = await one(
-      `insert into user_resources(user_id, resource_id, file_id, source_request_id)
-       select rr.requester_id, rr.resource_id, m.file_id, rr.id
-         from resource_requests rr join messages m on m.id = rr.delivered_message_id
-        where rr.id = $1 and rr.requester_id = $2 and rr.status in ('sent','fulfilled') and m.file_id is not null
-       on conflict (user_id, resource_id) do update set file_id = excluded.file_id, source_request_id = excluded.source_request_id
-       returning resource_id`, [id, req.user.id]);
-    if (!row) bad('Nothing to save yet', 409);
-    res.json({ ok: true });
-  }));
+        if (!fileRow) bad('A valid file is required');
+      }
 
-  // ---- Right / wrong rating -> accuracy + speed ledger -> rank (FR-31, FR-37..39)
-  r.post('/requests/:id/rate', limit({ max: 30, key: byUser }), wrap(async (req, res) => {
-    const id = v.id(req.params.id);
-    if (typeof req.body.right !== 'boolean') bad('right must be true or false');
-    const accuracy = req.body.right ? 'right' : 'wrong';
+      const conv = await t.one(
+        `insert into conversations(user_low_id, user_high_id)
+         values (least($1::uuid, $2::uuid), greatest($1::uuid, $2::uuid))
+         on conflict (user_low_id, user_high_id)
+         do update set user_low_id = excluded.user_low_id
+         returning id`,
+        [rr.owner_id, rr.requester_id],
+      );
 
-    const result = await tx(async t => {
-      const rr = await t.one(
-        `select id, owner_id, requester_id, status, rating,
-                greatest(0, extract(epoch from (sent_at - responded_at)))::int as response_seconds
-           from resource_requests where id = $1 and requester_id = $2 for update`, [id, req.user.id]);
-      if (!rr) notFound('Request');
-      if (rr.status !== 'sent' || rr.rating) bad('This request cannot be rated', 409);
+      const msg = await t.one(
+        `insert into messages(conversation_id, sender_id, body, file_id)
+         values ($1, $2, $3, $4)
+         returning id`,
+        [
+          conv.id,
+          rr.owner_id,
+          `Here is the file you requested: ${rr.title}`,
+          fileRow.id,
+        ],
+      );
 
-      // Serialise ratings of the same owner/requester pair so two simultaneous ratings cannot both slip under the cap.
-      await t.query('select pg_advisory_xact_lock(hashtext($1))', [rr.owner_id + ':' + rr.requester_id]);
-      // Anti-gaming (R13): count how often this same pair already completed a rating inside the window.
-      const pair = await t.one(
-        `select count(*)::int as n
-           from membership_events e join resource_requests q on q.id = e.request_id
-          where e.owner_id = $1 and q.requester_id = $2 and e.created_at > now() - make_interval(days => $3::int)`,
-        [rr.owner_id, rr.requester_id, config.membership.pairWindowDays]);
-      const capped = pair.n >= config.membership.pairCap;
-      const s = scoreRequest(accuracy, rr.response_seconds, config.membership, capped);
-      await t.query(`update resource_requests set rating = $2::rating_value, rated_at = now(), status = 'fulfilled' where id = $1`, [id, accuracy]);
-      // The trg_apply_membership trigger adds the points to the owner's profile and recomputes the tier.
+      const fileMetadata = await t.one(
+        `select original_name, mime_type
+           from files
+          where id = $1`,
+        [fileRow.id],
+      );
+
       await t.query(
-        `insert into membership_events(owner_id, request_id, accuracy, response_seconds, accuracy_points, speed_bonus, points_delta)
-         values ($1,$2,$3::rating_value,$4,$5,$6,$7)`,
-        [rr.owner_id, id, accuracy, rr.response_seconds, s.accuracyPoints, s.speedBonus, s.pointsDelta]);
-      return { ok: true, points_delta: s.pointsDelta, capped };
-    });
-    res.json(result);
-  }));
+        `insert into public.file_references(
+           file_id,
+           user_id,
+           reference_kind,
+           source_id,
+           display_name,
+           mime_type
+         )
+         values
+           ($1, $2, 'dm', $3, $5, $6),
+           ($1, $4, 'dm', $3, $5, $6),
+           ($1, $2, 'resource_request', $7, $5, $6),
+           ($1, $4, 'resource_request', $7, $5, $6)
+         on conflict do nothing`,
+        [
+          fileRow.id,
+          rr.owner_id,
+          msg.id.toString(),
+          rr.requester_id,
+          fileMetadata.original_name,
+          fileMetadata.mime_type,
+          id.toString(),
+        ],
+      );
 
+      await t.query(
+        'update conversations set last_message_at = now() where id = $1',
+        [conv.id],
+      );
+
+      await t.query(
+        `update resource_requests
+            set status = 'sent',
+                sent_at = now(),
+                delivered_message_id = $2
+          where id = $1`,
+        [id, msg.id],
+      );
+
+      await notify(t, {
+        userId: rr.requester_id,
+        actorId: rr.owner_id,
+        type: 'resource_received',
+        requestId: id,
+        messageId: msg.id,
+        message: `${req.user.username} sent you a resource file!`,
+      });
+    });
+  } catch (err) {
+    if (fileIsNew) {
+      await discardFile({
+        db,
+        storage,
+        fileRow,
+        userId: req.user.id,
+      });
+    }
+
+    throw err;
+  }
+
+  res.json({ ok: true });
+}));
+
+// ---- Requester saves the received file into their own collection (FR-30, UC-09)
+r.post('/requests/:id/save', limit({ max: 60, key: byUser }), wrap(async (req, res) => {
+  const id = v.id(req.params.id);
+
+  await tx(async t => {
+    const source = await t.one(
+      `select
+         rr.requester_id,
+         rr.resource_id,
+         rr.id,
+         f.id as file_id,
+         f.original_name,
+         f.mime_type
+       from resource_requests rr
+       join messages m on m.id = rr.delivered_message_id
+       join files f on f.id = m.file_id
+         and f.deleted_at is null
+         and f.status = 'ready'
+       where rr.id = $1
+         and rr.requester_id = $2
+         and rr.status in ('sent', 'fulfilled')
+       for update of rr`,
+      [id, req.user.id],
+    );
+
+    if (!source) bad('Nothing to save yet', 409);
+
+    await t.query(
+      `insert into user_resources(
+         user_id,
+         resource_id,
+         file_id,
+         source_request_id
+       )
+       values ($1, $2, $3, $4)
+       on conflict (user_id, resource_id)
+       do update set
+         file_id = excluded.file_id,
+         source_request_id = excluded.source_request_id`,
+      [
+        source.requester_id,
+        source.resource_id,
+        source.file_id,
+        source.id,
+      ],
+    );
+
+    await t.query(
+      `delete from public.file_references
+        where user_id = $1
+          and reference_kind = 'library'
+          and source_id = $2`,
+      [req.user.id, source.resource_id.toString()],
+    );
+
+    await t.query(
+      `insert into public.file_references(
+         file_id,
+         user_id,
+         reference_kind,
+         source_id,
+         display_name,
+         mime_type
+       )
+       values ($1, $2, 'library', $3, $4, $5)
+       on conflict do nothing`,
+      [
+        source.file_id,
+        req.user.id,
+        source.resource_id.toString(),
+        source.original_name,
+        source.mime_type,
+      ],
+    );
+  });
+
+  res.json({ ok: true });
+}));
+
+// ---- Right / wrong rating -> accuracy + speed ledger -> rank (FR-31, FR-37..39)
+r.post('/requests/:id/rate', limit({ max: 30, key: byUser }), wrap(async (req, res) => {
+  const id = v.id(req.params.id);
+
+  if (typeof req.body.right !== 'boolean') {
+    bad('right must be true or false');
+  }
+
+  const accuracy = req.body.right ? 'right' : 'wrong';
+
+  const result = await tx(async t => {
+    const rr = await t.one(
+      `select
+         id,
+         owner_id,
+         requester_id,
+         status,
+         rating,
+         greatest(
+           0,
+           extract(epoch from (sent_at - responded_at))
+         )::int as response_seconds
+       from resource_requests
+       where id = $1
+         and requester_id = $2
+       for update`,
+      [id, req.user.id],
+    );
+
+    if (!rr) notFound('Request');
+    if (rr.status !== 'sent' || rr.rating) {
+      bad('This request cannot be rated', 409);
+    }
+
+    // Serialize ratings of the same owner/requester pair.
+    await t.query(
+      'select pg_advisory_xact_lock(hashtext($1))',
+      [rr.owner_id + ':' + rr.requester_id],
+    );
+
+    // Anti-gaming (R13): count previous ratings inside the configured window.
+    const pair = await t.one(
+      `select count(*)::int as n
+         from membership_events e
+         join resource_requests q on q.id = e.request_id
+        where e.owner_id = $1
+          and q.requester_id = $2
+          and e.created_at > now() - make_interval(days => $3::int)`,
+      [
+        rr.owner_id,
+        rr.requester_id,
+        config.membership.pairWindowDays,
+      ],
+    );
+
+    const capped = pair.n >= config.membership.pairCap;
+
+    const s = scoreRequest(
+      accuracy,
+      rr.response_seconds,
+      config.membership,
+      capped,
+    );
+
+    await t.query(
+      `update resource_requests
+          set rating = $2::rating_value,
+              rated_at = now(),
+              status = 'fulfilled'
+        where id = $1`,
+      [id, accuracy],
+    );
+
+    // The trg_apply_membership trigger adds points and recomputes the tier.
+    await t.query(
+      `insert into membership_events(
+         owner_id,
+         request_id,
+         accuracy,
+         response_seconds,
+         accuracy_points,
+         speed_bonus,
+         points_delta
+       )
+       values ($1, $2, $3::rating_value, $4, $5, $6, $7)`,
+      [
+        rr.owner_id,
+        id,
+        accuracy,
+        rr.response_seconds,
+        s.accuracyPoints,
+        s.speedBonus,
+        s.pointsDelta,
+      ],
+    );
+
+    return {
+      ok: true,
+      points_delta: s.pointsDelta,
+      capped,
+    };
+  });
+
+  res.json(result);
+}));
   return r;
 }

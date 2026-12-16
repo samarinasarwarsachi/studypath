@@ -111,9 +111,17 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
     const note = await one(
       `select n.id, c.course_code as collection, n.title, n.lecture_no, n.paper, ${COLOR_NAME} as color,
               coalesce(n.content, '') as content, n.updated_at, f.id as file_id,
-              f.storage_key, f.storage_provider, f.original_name, f.mime_type
+              f.storage_key, f.storage_provider,
+              coalesce(fr.display_name, f.original_name) as original_name,
+              coalesce(fr.mime_type, f.mime_type) as mime_type
          from notes n join note_collections c on c.id = n.collection_id
          left join files f on f.id = n.file_id and f.deleted_at is null and f.status = 'ready'
+         left join lateral (
+           select r.display_name, r.mime_type from public.file_references r
+            where r.file_id=n.file_id and r.user_id=c.user_id
+              and r.reference_kind='note' and r.source_id=n.id::text
+            limit 1
+         ) fr on true
         where n.id = $1 and c.user_id = $2`, [v.id(req.params.id), req.user.id]);
     if (!note) notFound('Note');
     const { file_id, storage_key, storage_provider, original_name, mime_type, ...out } = note;
@@ -174,7 +182,15 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
   }));
 
   r.delete('/notes/:id', wrap(async (req, res) => {
-    await query(`delete from notes n using note_collections c where n.id = $1 and c.id = n.collection_id and c.user_id = $2`, [v.id(req.params.id), req.user.id]);
+    const noteId = v.id(req.params.id);
+    await tx(async t => {
+      await t.query(
+        `delete from public.file_references
+          where user_id=$1 and reference_kind='note' and source_id=$2`,
+        [req.user.id, noteId.toString()],
+      );
+      await t.query(`delete from notes n using note_collections c where n.id = $1 and c.id = n.collection_id and c.user_id = $2`, [noteId, req.user.id]);
+    });
     res.json({ ok: true });
   }));
 
@@ -288,10 +304,19 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
       // Serialise concurrent creates in the same collection so lecture numbers stay unique.
       await t.query('select pg_advisory_xact_lock($1)', [col.id]);
       const { n } = await t.one('select coalesce(max(lecture_no), 0) + 1 as n from notes where collection_id = $1', [col.id]);
-      return t.one(
+      const note = await t.one(
         `insert into notes(collection_id, file_id, title, lecture_no, paper, paper_color, content)
          values ($1,$2,$3,$4,$5::paper_type,$6,$7)
          returning id, title, lecture_no, paper`, [col.id, fileId, title || `Lecture_${n}`, n, paper, color, content]);
+      if (fileId) {
+        await t.query(
+          `insert into public.file_references(file_id,user_id,reference_kind,source_id,display_name,mime_type)
+           select $1,$2,'note',$3,$4,f.mime_type from public.files f where f.id=$1
+           on conflict do nothing`,
+          [fileId, userId, note.id.toString(), title || null],
+        );
+      }
+      return note;
     });
   }
 

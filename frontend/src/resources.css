@@ -54,7 +54,7 @@
 .rs-tip{font-size:13px;opacity:.85}
 .lib-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .resource-file-row{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:8px 0}
-.resource-file-picker{position:relative;display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:0 22px;border:1px solid var(--sp-accent-mid);border-radius:999px;background:var(--sp-bubble);box-shadow:0 3px 8px rgba(0,60,90,.08),inset 0 1px 2px rgba(255,255,255,.35);color:var(--ink);font:inherit;font-weight:700;cursor:pointer;transition:background .15s ease,border-color .15s ease,transform .18s cubic-bezier(.22,1,.36,1)}
+.resource-file-picker{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:0;margin:2px;padding:7px 15px;font-size:12.5px;line-height:normal;border:1px solid var(--sp-accent-mid);border-radius:999px;background:var(--sp-bubble);box-shadow:0 3px 8px rgba(0,60,90,.08),inset 0 1px 2px rgba(255,255,255,.35);color:var(--ink);font-family:inherit;font-weight:700;cursor:pointer;transition:background .15s ease,border-color .15s ease,transform .18s cubic-bezier(.22,1,.36,1)}
 .resource-file-picker:hover{background:var(--soft-hover);border-color:var(--sp-accent-strong);transform:translateY(-1px)}
 .resource-file-picker:focus-within{outline:2px solid var(--pill);outline-offset:2px}
 .resource-file-picker input{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap}

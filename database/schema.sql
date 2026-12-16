@@ -384,6 +384,8 @@ CREATE TABLE conversations (            -- 1-to-1 only; low < high => unique pai
   last_message_at  TIMESTAMPTZ,
   last_read_low_at  TIMESTAMPTZ,
   last_read_high_at TIMESTAMPTZ,
+  last_delivered_low_at  TIMESTAMPTZ,
+  last_delivered_high_at TIMESTAMPTZ,
   created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
   CHECK (user_low_id < user_high_id),
   UNIQUE (user_low_id, user_high_id)
@@ -399,6 +401,7 @@ CREATE TABLE messages (
   file_id         BIGINT REFERENCES files(id) ON DELETE SET NULL,
   is_removed      BOOLEAN NOT NULL DEFAULT FALSE,
   share_kind      TEXT CHECK (share_kind IS NULL OR share_kind IN ('book','note','paper')),  -- shared PDF / text note (see migration 004)
+  reply_to_id     BIGINT REFERENCES messages(id) ON DELETE SET NULL,
   created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
   CHECK (body IS NOT NULL OR file_id IS NOT NULL)
 );

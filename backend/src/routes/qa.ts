@@ -56,16 +56,33 @@ export default function qaRoutes({ storage }: Pick<AppDependencies, 'storage'>) 
       fileRow = req.file ? await saveUpload({ db: { one, query }, storage, userId: req.user.id, file: req.file, idempotencyKey: req.headers['idempotency-key'] }) : null;
     }
     try {
-      const q = await one(
-        `insert into questions(playlist_id, author_id, attachment_file_id, title, body)
-         values ($1,$2,$3,$4,$5) returning id`, [playlistId, req.user.id, fileRow?.id ?? null, title, body]);
-      if (fileRow?.id) {
-        await query(
-          `insert into public.file_references(file_id,user_id,reference_kind,source_id,display_name,mime_type)
-           values($1,$2,'question',$3,$4,$5) on conflict do nothing`,
-          [fileRow.id, req.user.id, q.id.toString(), fileRow.original_name, fileRow.mime_type],
-        );
-      }
+const q = await tx(async t => {
+  const question = await t.one(
+    `insert into questions(playlist_id, author_id, attachment_file_id, title, body)
+     values ($1,$2,$3,$4,$5)
+     returning id`,
+    [playlistId, req.user.id, fileRow?.id ?? null, title, body],
+  );
+
+  if (fileRow?.id) {
+    await t.query(
+      `insert into public.file_references(
+         file_id, user_id, reference_kind, source_id, display_name, mime_type
+       )
+       values($1,$2,'question',$3,$4,$5)
+       on conflict do nothing`,
+      [
+        fileRow.id,
+        req.user.id,
+        question.id.toString(),
+        fileRow.original_name,
+        fileRow.mime_type,
+      ],
+    );
+  }
+
+  return question;
+});
       res.status(201).json(q);
     } catch (err) { await discardFile({ db: { query }, storage, fileRow, userId: req.user.id }); throw err; }
   }));
@@ -74,9 +91,17 @@ export default function qaRoutes({ storage }: Pick<AppDependencies, 'storage'>) 
     const id = v.id(req.params.id);
     const question = await one(
       `select q.id, q.playlist_id, q.title, q.body, q.created_at, q.updated_at, q.author_id, u.username,
-              f.id as file_id, f.storage_key, f.storage_provider, f.original_name, f.mime_type
+              f.id as file_id, f.storage_key, f.storage_provider,
+              coalesce(fr.display_name, f.original_name) as original_name,
+              coalesce(fr.mime_type, f.mime_type) as mime_type
          from questions q join users u on u.id = q.author_id
          left join files f on f.id = q.attachment_file_id and f.deleted_at is null and f.status = 'ready'
+         left join lateral (
+           select r.display_name, r.mime_type from public.file_references r
+            where r.file_id=q.attachment_file_id and r.user_id=q.author_id
+              and r.reference_kind='question' and r.source_id=q.id::text
+            limit 1
+         ) fr on true
         where q.id = $1 and not q.is_removed`, [id]);
     if (!question) notFound('Question');
     const answers = await rows(
@@ -128,17 +153,31 @@ export default function qaRoutes({ storage }: Pick<AppDependencies, 'storage'>) 
 
   const remover = table => wrap(async (req, res) => {
     const id = v.id(req.params.id);
-    if (req.user.role === 'admin') {
-      await tx(async t => {
-        const row = await t.one(`update ${table} set is_removed = true where id = $1 returning id`, [id]);
+    await tx(async t => {
+      if (req.user.role === 'admin') {
+        const row = await t.one(`update ${table} set is_removed = true where id = $1 returning id, author_id`, [id]);
         if (!row) notFound('Item');
         await t.query(`insert into audit_logs(admin_id, action, target_type, target_id) values ($1,'remove_content',$2,$3)`,
           [req.user.id, table === 'questions' ? 'question' : 'answer', id]);
-      });
-    } else {
-      const row = await one(`delete from ${table} where id = $1 and author_id = $2 returning id`, [id, req.user.id]);
-      if (!row) throw new HttpError(404, 'Not found or not yours');
-    }
+        if (table === 'questions') {
+          await t.query(
+            `delete from public.file_references
+              where user_id=$1 and reference_kind='question' and source_id=$2`,
+            [row.author_id, id.toString()],
+          );
+        }
+      } else {
+        const row = await t.one(`delete from ${table} where id = $1 and author_id = $2 returning id`, [id, req.user.id]);
+        if (!row) throw new HttpError(404, 'Not found or not yours');
+        if (table === 'questions') {
+          await t.query(
+            `delete from public.file_references
+              where user_id=$1 and reference_kind='question' and source_id=$2`,
+            [req.user.id, id.toString()],
+          );
+        }
+      }
+    });
     res.json({ ok: true });
   });
   r.delete('/questions/:id', remover('questions'));

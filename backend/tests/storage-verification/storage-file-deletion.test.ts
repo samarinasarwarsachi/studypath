@@ -123,6 +123,14 @@ test('file deletion rejects unsafe keys, non-deletable states, and referenced fi
   assert.equal(referenced.calls.some(sql => sql.includes('request_storage_file_deletion')), false);
 });
 
+test('soft-removed messages and questions do not keep files attached', async () => {
+  const fixture = makeFixture({ referenced: false });
+  await requestOwnedStorageFileDeletion(45, ownerId, fixture.transaction);
+  const referenceCheck = fixture.calls.find(sql => sql.includes('as referenced'));
+  assert.match(referenceCheck ?? '', /public\.messages where file_id=\$1 and not is_removed/);
+  assert.match(referenceCheck ?? '', /public\.questions where attachment_file_id=\$1 and not is_removed/);
+});
+
 test('file deletion queues only the exact owned B2 object and is idempotent', async () => {
   const first = makeFixture();
   const result = await requestOwnedStorageFileDeletion(45, ownerId, first.transaction);

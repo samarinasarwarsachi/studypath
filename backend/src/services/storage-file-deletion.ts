@@ -110,8 +110,8 @@ export async function requestOwnedStorageFileDeletion(
       `select (
          exists (select 1 from public.user_resources where file_id=$1)
          or exists (select 1 from public.notes where file_id=$1)
-         or exists (select 1 from public.messages where file_id=$1)
-         or exists (select 1 from public.questions where attachment_file_id=$1)
+         or exists (select 1 from public.messages where file_id=$1 and not is_removed)
+         or exists (select 1 from public.questions where attachment_file_id=$1 and not is_removed)
          or exists (select 1 from public.user_profiles where avatar_file_id=$1)
          or exists (
            select 1 from public.file_references
