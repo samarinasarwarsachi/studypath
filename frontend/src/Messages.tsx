@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import {
   api,
@@ -114,12 +115,21 @@ const Avatar = ({ n, size = 44 }: { n?: string; size?: number }) => (
 );
 
 /** Closes a popup menu when the user clicks outside it or presses Escape. */
-function useDismiss(open: boolean, onClose: () => void) {
+function useDismiss(
+  open: boolean,
+  onClose: () => void,
+  additionalRef?: React.RefObject<HTMLElement>,
+) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
     const down = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) onClose();
+      const target = e.target as Node;
+      if (
+        !ref.current?.contains(target) &&
+        !additionalRef?.current?.contains(target)
+      )
+        onClose();
     };
     const key = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
@@ -694,7 +704,6 @@ const STATUS_LABEL: Record<string, string> = {
   canceled: "Cancelled",
   expired: "Expired",
 };
-const OPEN_STATUS = ["pending", "accepted", "sent"];
 const statusLabel = (s: string) =>
   STATUS_LABEL[s] || (s ? s[0].toUpperCase() + s.slice(1) : "");
 const deliveryLabel = (state?: string) =>
@@ -757,6 +766,7 @@ function Thread({
     [pending, setPending] = useState<any[]>([]),
     [replyTo, setReplyTo] = useState<any | null>(null),
     [messageMenuId, setMessageMenuId] = useState<string | null>(null),
+    [messageMenuPosition, setMessageMenuPosition] = useState({ top: 0, left: 0 }),
     [activeMessageActionsId, setActiveMessageActionsId] = useState<string | null>(null),
     [forwardMessage, setForwardMessage] = useState<any | null>(null),
     [forwardQuery, setForwardQuery] = useState(""),
@@ -773,10 +783,16 @@ function Thread({
     pickKind = useRef<ShareKind | null>(null); // ONE hidden file picker, reused for every share option
   const boxRef = useRef<HTMLDivElement>(null),
     taRef = useRef<HTMLTextAreaElement>(null),
+    messageMenuAnchorRef = useRef<HTMLButtonElement>(null),
+    messageMenuPortalRef = useRef<HTMLDivElement>(null),
     stick = useRef(true);
   const menuRef = useDismiss(menu, () => setMenu(false)),
     shareRef = useDismiss(shareMenu, () => setShareMenu(false)),
-    messageMenuRef = useDismiss(!!messageMenuId, () => setMessageMenuId(null));
+    messageMenuRef = useDismiss(
+      !!messageMenuId,
+      () => setMessageMenuId(null),
+      messageMenuPortalRef,
+    );
   const [emojiOpen, setEmojiOpen] = useState(false),
     [gifOpen, setGifOpen] = useState(false);
   const emojiRef = useDismiss(emojiOpen, () => setEmojiOpen(false)),
@@ -784,6 +800,50 @@ function Thread({
   const voice = useVoiceRecorder(() => {
     void sendVoice();
   });
+
+  useLayoutEffect(() => {
+    if (!messageMenuId) return;
+    const positionMenu = () => {
+      const anchor = messageMenuAnchorRef.current;
+      const menu = messageMenuPortalRef.current;
+      if (!anchor || !menu) return;
+      const anchorRect = anchor.getBoundingClientRect();
+      if (
+        anchorRect.bottom < 8 ||
+        anchorRect.top > window.innerHeight - 8
+      ) {
+        setMessageMenuId(null);
+        return;
+      }
+      const menuRect = menu.getBoundingClientRect();
+      const topAbove = anchorRect.top - menuRect.height - 8;
+      const top = Math.max(
+        8,
+        topAbove >= 8
+          ? topAbove
+          : Math.min(anchorRect.bottom + 8, window.innerHeight - menuRect.height - 8),
+      );
+      const left = Math.max(
+        8,
+        Math.min(
+          anchorRect.right - menuRect.width,
+          window.innerWidth - menuRect.width - 8,
+        ),
+      );
+      setMessageMenuPosition((current) =>
+        current.top === top && current.left === left
+          ? current
+          : { top, left },
+      );
+    };
+    positionMenu();
+    window.addEventListener("resize", positionMenu);
+    window.addEventListener("scroll", positionMenu, true);
+    return () => {
+      window.removeEventListener("resize", positionMenu);
+      window.removeEventListener("scroll", positionMenu, true);
+    };
+  }, [messageMenuId]);
 
   // convRaw is null while loading and [] if the request failed (then the server still enforces the rules)
   const cs: ConvState | null =
@@ -1566,14 +1626,17 @@ function Thread({
                   <div className="m-bub__text">{m.body}</div>
                 )}
                 {!mine && !m.is_removed && (
-                  <RateBar
-                    m={m}
-                    onRated={() => {
-                      reload();
-                      onChanged();
-                    }}
-                    flash={flash}
-                  />
+                  <>
+                    <RequestFileSave requestId={m.request_id} flash={flash} />
+                    <RateBar
+                      m={m}
+                      onRated={() => {
+                        reload();
+                        onChanged();
+                      }}
+                      flash={flash}
+                    />
+                  </>
                 )}
                 </>
                 )}
@@ -1588,9 +1651,14 @@ function Thread({
                       aria-label="More message actions"
                       aria-haspopup="menu"
                       aria-expanded={messageMenuId === String(m.id)}
-                      onClick={() => setMessageMenuId((openId) =>
-                        openId === String(m.id) ? null : String(m.id),
-                      )}
+                      onClick={(event) => {
+                        if (messageMenuId === String(m.id)) {
+                          setMessageMenuId(null);
+                          return;
+                        }
+                        messageMenuAnchorRef.current = event.currentTarget;
+                        setMessageMenuId(String(m.id));
+                      }}
                     >
                       <Ic n="more" s={18} />
                     </button>
@@ -1607,8 +1675,18 @@ function Thread({
                     >
                       <Ic n="reply" s={17} />
                     </button>
-                    {messageMenuId === String(m.id) && (
-                      <div className="m-message-menu" role="menu" aria-label="Message actions">
+                    {messageMenuId === String(m.id) &&
+                      createPortal(
+                      <div
+                        ref={messageMenuPortalRef}
+                        className="m-message-menu"
+                        role="menu"
+                        aria-label="Message actions"
+                        style={{
+                          top: messageMenuPosition.top,
+                          left: messageMenuPosition.left,
+                        }}
+                      >
                         <button
                           type="button"
                           role="menuitem"
@@ -1648,8 +1726,10 @@ function Thread({
                         >
                           Forward
                         </button>
-                      </div>
-                    )}
+                      </div>,
+                      document.body,
+                      )
+                    }
                   </div>
                 )}
               </div>
@@ -1977,11 +2057,41 @@ type Holder = {
   accuracy_pct?: number | null;
 };
 
+function RequestFileSave({
+  requestId,
+  flash,
+}: {
+  requestId?: number | string;
+  flash: (kind: "ok" | "err", text: string) => void;
+}) {
+  const [busy, setBusy] = useState(false),
+    [saved, setSaved] = useState(false);
+  if (!requestId) return null;
+  const save = async () => {
+    setBusy(true);
+    try {
+      await api(`/requests/${requestId}/save`, { method: "POST" });
+      setSaved(true);
+      flash("ok", "Saved to your collection");
+    } catch (e) {
+      flash("err", msgOf(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="m-rate">
+      <button className="pill alt sm" disabled={busy || saved} onClick={save}>
+        {saved ? "Saved" : busy ? "Saving…" : "Save to my collection"}
+      </button>
+    </div>
+  );
+}
+
 /** One row of the Requests list: a message request ("dm") or a book / paper file request ("file"). */
 type ReqRow = {
   key: string;
   kind: "dm" | "file";
-  open: boolean;
   at: string;
   x: any;
 };
@@ -1991,8 +2101,7 @@ export function Messages({ me }: { me: any }) {
     nav = useNavigate(),
     { state } = useLocation() as { state: any };
   const [tab, setTab] = useState<"chats" | "requests">("chats"),
-    [dir, setDir] = useState<"to" | "from">("to"),
-    [showClosed, setShowClosed] = useState(false);
+    [dir, setDir] = useState<"to" | "from">("to");
   useKeyboardInset(!!uid); // the open chat follows the on-screen keyboard
   const [inbox, reloadInbox] = useLoad("/inbox"),
     [toMe, rt] = useLoad("/requests?dir=to"),
@@ -2139,35 +2248,36 @@ export function Messages({ me }: { me: any }) {
     dmToList = L(dmTo),
     dmFromList = L(dmFrom);
   const toCount =
-    dmToList.length +
-    toList.filter((x) => x.status === "pending" || x.status === "accepted")
-      .length;
-  const fromCount = fromList.filter((x) => x.status === "sent").length;
+    dmToList.filter((x) => x.status === "pending").length +
+    toList.filter((x) => x.status === "pending").length;
+  const fromCount =
+    dmFromList.filter((x) => x.status === "pending").length +
+    fromList.filter((x) => x.status === "pending").length;
   const needsMe = toCount + fromCount;
 
-  // ONE list for message requests and file requests: open ones first, finished ones tucked away under "Closed".
+  // Only pending requests belong in the Requests list; accepted requests continue in chats.
   const allRows: ReqRow[] = [
-    ...(dir === "to" ? dmToList : dmFromList).map(
-      (x): ReqRow => ({
-        key: "dm" + x.peer_id,
-        kind: "dm",
-        open: x.status === "pending",
-        at: x.created_at,
-        x,
-      }),
-    ),
-    ...(dir === "to" ? toList : fromList).map(
-      (x): ReqRow => ({
-        key: "f" + x.id,
-        kind: "file",
-        open: OPEN_STATUS.includes(x.status),
-        at: x.created_at,
-        x,
-      }),
-    ),
+    ...(dir === "to" ? dmToList : dmFromList)
+      .filter((x) => x.status === "pending")
+      .map(
+        (x): ReqRow => ({
+          key: "dm" + x.peer_id,
+          kind: "dm",
+          at: x.created_at,
+          x,
+        }),
+      ),
+    ...(dir === "to" ? toList : fromList)
+      .filter((x) => x.status === "pending")
+      .map(
+        (x): ReqRow => ({
+          key: "f" + x.id,
+          kind: "file",
+          at: x.created_at,
+          x,
+        }),
+      ),
   ].sort((a, b) => +new Date(b.at) - +new Date(a.at));
-  const openRows = allRows.filter((r) => r.open),
-    closedRows = allRows.filter((r) => !r.open);
   const reqLoading = (dir === "to" ? dmTo : dmFrom) === null || (dir === "to" ? toMe : fromMe) === null;
 
   const openChat = (id: string, name: string) => {
@@ -2435,42 +2545,6 @@ export function Messages({ me }: { me: any }) {
     );
   };
 
-  /* ---- one finished request: a single quiet line ---- */
-  const renderClosed = (r: ReqRow) => {
-    const x = r.x;
-    const label =
-      r.kind === "dm"
-        ? "Not accepted"
-        : x.rating
-          ? "Rated " + String(x.rating).replace(/_/g, " ")
-          : statusLabel(x.status);
-    const title =
-      r.kind === "dm"
-        ? previewOf(x)
-        : x.title;
-    return (
-      <button
-        key={r.key}
-        className="m-closed"
-        onClick={() => openChat(x.peer_id, x.username)}
-      >
-        <Avatar n={x.username} size={30} />
-        <span className="m-closed__t">
-          <b>{x.username}</b>
-          <small>{title}</small>
-        </span>
-        <span
-          className={
-            "chip s-" +
-            (r.kind === "dm" || x.status === "rejected" ? "declined" : x.status)
-          }
-        >
-          {label}
-        </span>
-      </button>
-    );
-  };
-
   const contactRow = (c: { id: string; username: string; chat?: any }) => (
     <button
       key={c.id}
@@ -2730,29 +2804,8 @@ export function Messages({ me }: { me: any }) {
                         )}
                       </div>
                     )}
-                    {openRows.map((r) =>
+                    {allRows.map((r) =>
                       r.kind === "dm" ? renderDm(r.x) : renderReq(r.x),
-                    )}
-                    {closedRows.length > 0 && (
-                      <>
-                        <button
-                          className="m-fold"
-                          aria-expanded={showClosed}
-                          onClick={() => setShowClosed((s) => !s)}
-                        >
-                          <span>Closed ({closedRows.length})</span>
-                          <span
-                            aria-hidden="true"
-                            style={{
-                              display: "inline-flex",
-                              transform: showClosed ? "rotate(180deg)" : "none",
-                            }}
-                          >
-                            <Icon n="down" s={16} />
-                          </span>
-                        </button>
-                        {showClosed && closedRows.map(renderClosed)}
-                      </>
                     )}
                   </>
                 )}

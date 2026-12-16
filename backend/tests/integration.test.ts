@@ -1307,6 +1307,7 @@ test(
     const chat = (await call("GET", `/messages/${U.bob.id}`, { token: a }))
       .data;
     assert.equal(chat.length, 1);
+    assert.equal(chat[0].request_id, rid);
     assert.match(chat[0].attachment, /^https:\/\/storage\.test\//);
     assert.equal(chat[0].attachment_name, "book.pdf");
 
@@ -1584,6 +1585,18 @@ test(
           })
         ).status,
         200,
+      );
+      assert.equal(
+        (await call("GET", "/message-requests?dir=to", { token: b })).data
+          .length,
+        0,
+        "an accepted request disappears from the recipient's list",
+      );
+      assert.equal(
+        (await call("GET", "/message-requests?dir=from", { token: a })).data
+          .length,
+        0,
+        "an accepted request disappears from the sender's list",
       );
     }
     assert.equal(
