@@ -111,70 +111,126 @@ export default function meRoutes({ auth, storage }: Pick<AppDependencies, 'auth'
     res.json(await profile(req.user.id, storage));
   }));
 
-  r.post('/me/avatar', limit({ max: 10, key: byUser }), upload.single('file'), wrap(async (req, res) => {
-    if (!req.body.file_id && (!req.file || !['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(extOf(req.file.originalname)))) {
-      bad('Choose a PNG, JPEG, GIF, or WebP profile picture');
-    }
-    const db = { one, query };
-    let file;
-    if (req.body.file_id) {
-      const fileId = v.id(req.body.file_id, 'file id');
-      file = await one(
-        `select * from files f
-         where f.id=$1 and f.status='ready' and f.deleted_at is null
-           and (f.owner_id=$2 or exists (
-             select 1 from public.file_references r where r.file_id=f.id and r.user_id=$2
-           ))`,
-        [fileId, req.user.id],
-      );
-      if (!file) notFound('Ready image');
-      if (!['legacy', 'image'].includes(file.file_category)
-        || !['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(file.mime_type)) {
-        bad('Avatar file must be a PNG, JPEG, GIF, or WebP image', 409);
-      }
-    } else {
-      file = await saveUpload({ db, storage, userId: req.user.id, file: req.file, idempotencyKey: req.headers['idempotency-key'] });
-    }
-    try {
-
-await tx(async t => {
-  const previous = await t.one(
-    'select avatar_file_id from user_profiles where user_id=$1 for update',
-    [req.user.id],
-  );
-
-  await t.query(
-    'update user_profiles set avatar_file_id = $2 where user_id = $1',
-    [req.user.id, file.id],
-  );
-
-  if (previous?.avatar_file_id && previous.avatar_file_id !== file.id) {
-    await t.query(
-      `delete from public.file_references
-       where file_id = $1
-         and user_id = $2
-         and reference_kind = 'avatar'
-         and source_id = $2::text`,
-      [previous.avatar_file_id, req.user.id],
-    );
+ 
+r.post('/me/avatar', limit({ max: 10, key: byUser }), upload.single('file'), wrap(async (req, res) => {
+  if (!req.body.file_id && (!req.file || !['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(extOf(req.file.originalname)))) {
+    bad('Choose a PNG, JPEG, GIF, or WebP profile picture');
   }
 
-  await t.query(
-    `insert into public.file_references(
-       file_id, user_id, reference_kind, source_id, display_name, mime_type
-     )
-     values($1, $2, 'avatar', $2::text, $3, $4)
-     on conflict do nothing`,
-    [file.id, req.user.id, file.original_name, file.mime_type],
-  );
-});
+  const db = { one, query };
+  let file;
 
-    } catch (err) {
-      await discardFile({ db, storage, fileRow: file, userId: req.user.id });
-      throw err;
+  // Existing file selection: keep the original validation.
+  if (req.body.file_id) {
+    const fileId = v.id(req.body.file_id, 'file id');
+
+    file = await one(
+      `select * from files f
+       where f.id=$1 and f.status='ready' and f.deleted_at is null
+         and (f.owner_id=$2 or exists (
+           select 1 from public.file_references r where r.file_id=f.id and r.user_id=$2
+         ))`,
+      [fileId, req.user.id],
+    );
+
+    if (!file) notFound('Ready image');
+
+    if (!['legacy', 'image'].includes(file.file_category)
+      || !['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(file.mime_type)) {
+      bad('Avatar file must be a PNG, JPEG, GIF, or WebP image', 409);
     }
+  }
+
+  let stage = 'save_upload';
+
+  try {
+    if (!req.body.file_id) {
+      file = await saveUpload({
+        db,
+        storage,
+        userId: req.user.id,
+        file: req.file,
+        idempotencyKey: req.headers['idempotency-key'],
+      });
+    }
+
+    stage = 'profile_update_transaction';
+
+    await tx(async t => {
+      const previous = await t.one(
+        'select avatar_file_id from user_profiles where user_id=$1 for update',
+        [req.user.id],
+      );
+
+      await t.query(
+        'update user_profiles set avatar_file_id = $2 where user_id = $1',
+        [req.user.id, file.id],
+      );
+
+      if (previous?.avatar_file_id && previous.avatar_file_id !== file.id) {
+        await t.query(
+          `delete from public.file_references
+           where file_id = $1
+             and user_id = $2
+             and reference_kind = 'avatar'
+             and source_id = $2::text`,
+          [previous.avatar_file_id, req.user.id],
+        );
+      }
+
+      await t.query(
+        `insert into public.file_references(
+           file_id, user_id, reference_kind, source_id, display_name, mime_type
+         )
+         values($1, $2, 'avatar', $2::text, $3, $4)
+         on conflict do nothing`,
+        [file.id, req.user.id, file.original_name, file.mime_type],
+      );
+    });
+
+    stage = 'profile_response';
+
     res.json(await profile(req.user.id, storage));
-  }));
+
+  } catch (err) {
+    // Only discard the uploaded file if the database transaction failed.
+    if (stage === 'profile_update_transaction' && file) {
+      await discardFile({
+        db,
+        storage,
+        fileRow: file,
+        userId: req.user.id,
+      }).catch(() => {});
+    }
+
+    const error = err as {
+      code?: string;
+      constraint?: string;
+      status?: number;
+      statusCode?: number;
+    };
+
+    const pgCode = /^[0-9A-Z]{5}$/.test(error?.code || '')
+      ? error.code
+      : null;
+
+    const status = Number(error?.statusCode ?? error?.status);
+    const responseStatus =
+      Number.isInteger(status) && status >= 400 && status <= 599
+        ? status
+        : 500;
+
+    return res.status(responseStatus).json({
+      error: 'Avatar upload failed',
+      diagnostic: {
+        stage,
+        code: pgCode,
+        constraint: error?.constraint || null,
+      },
+    });
+  }
+}));
+
 
   // FR-50
   r.post('/me/password', limit({ max: 10, key: byUser }), wrap(async (req, res) => {
