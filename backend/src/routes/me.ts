@@ -185,14 +185,20 @@ r.post('/me/avatar', limit({ max: 10, key: byUser }), upload.single('file'), wra
 
       stage = 'insert_avatar_reference';
 
-      await t.query(
-        `insert into public.file_references(
-           file_id, user_id, reference_kind, source_id, display_name, mime_type
-         )
-         values($1, $2, 'avatar', $2::text, $3, $4)
-         on conflict do nothing`,
-        [file.id, req.user.id, file.original_name, file.mime_type],
-      );
+await t.query(
+  `insert into public.file_references(
+     file_id, user_id, reference_kind, source_id, display_name, mime_type
+   )
+   values($1, $2, 'avatar', $5, $3, $4)
+   on conflict do nothing`,
+  [
+    file.id,
+    req.user.id,
+    file.original_name,
+    file.mime_type,
+    String(req.user.id),
+  ],
+);
     });
 
     stage = 'profile_response';
