@@ -38,7 +38,7 @@ const PG = {
 };
 
 // eslint-disable-next-line no-unused-vars
-export const errorHandler: ErrorRequestHandler = (err: NodeJS.ErrnoException & { status?: number; statusCode?: number; expose?: boolean; type?: string }, req, res, _next) => {
+export const errorHandler: ErrorRequestHandler = (err: NodeJS.ErrnoException & { status?: number; statusCode?: number; expose?: boolean; type?: string; where?: string }, req, res, _next) => {
   let status = err.status || err.statusCode;
   let message = err.expose === true && err instanceof HttpError ? err.message : undefined;
 
@@ -54,7 +54,11 @@ export const errorHandler: ErrorRequestHandler = (err: NodeJS.ErrnoException & {
   };
   status = status || 500;
   if (status >= 500) {
-    console.error(`[error] request failed (${err.name || 'Error'}${err.code ? `; code=${err.code}` : ''})`);
+    const pgContext = err.code === 'P0001'
+      ? err.where?.match(/PL\/pgSQL function ([A-Za-z0-9_".]+)(?:\([^)\r\n]*\))? line (\d+) at ([A-Z_ ]+)/)
+      : null;
+    const context = pgContext ? `; db_context=${pgContext[1]} line ${pgContext[2]} at ${pgContext[3].trim()}` : '';
+    console.error(`[error] request failed (${err.name || 'Error'}${err.code ? `; code=${err.code}` : ''}${context})`);
   }
   res.status(status).json({
     error: message || (status >= 500 ? 'Server error' : 'Request failed'),

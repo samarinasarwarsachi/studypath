@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 
 import {
   DEFAULT_MAX_FILE_BYTES,
@@ -639,6 +640,19 @@ test('existing storageService extracts owner ID from the first object-key segmen
   assert.equal(adapter.uploadInputs[0].metadata.objectKey, `${ownerId}/owner-check.pdf`);
 });
 
+test('migration 019 defines global SHA uniqueness and reference lifecycle protections', async () => {
+  const migration = await readFile(
+    new URL('../../database/migrations/019_global_file_deduplication.sql', import.meta.url),
+    'utf8',
+  );
+  assert.match(migration, /ux_files_global_ready_sha256/);
+  assert.match(migration, /pg_advisory_xact_lock/);
+  assert.match(migration, /AND status\s*=\s*'ready'/);
+  assert.match(migration, /display_name/);
+  assert.match(migration, /remove_dm_file_references/);
+  assert.match(migration, /preserve_shared_canonical_file/);
+});
+
 test('saveUpload uses a stable owner-scoped key for idempotent retries', async () => {
   const userId = '11111111-1111-4111-8111-111111111111';
   const uploadedKeys: string[] = [];
@@ -646,6 +660,7 @@ test('saveUpload uses a stable owner-scoped key for idempotent retries', async (
   let reservationCount = 0;
   const db = {
     async one(_sql: string, params: unknown[]) {
+      if (_sql.includes('sha256=$1') && _sql.includes('status=') ) return null;
       if (_sql.includes('reserve_storage_upload')) {
         reservedKey = String(params[3]);
         reservationCount += 1;
@@ -663,6 +678,16 @@ test('saveUpload uses a stable owner-scoped key for idempotent retries', async (
         };
       }
       if (_sql.includes('select * from public.files')) {
+        return {
+          id: 42,
+          storage_key: reservedKey,
+          owner_id: userId,
+          original_name: 'report.pdf',
+          mime_type: 'application/pdf',
+          size_bytes: 12,
+        };
+      }
+      if (_sql.includes('resolve_global_file_deduplication')) {
         return {
           id: 42,
           storage_key: reservedKey,

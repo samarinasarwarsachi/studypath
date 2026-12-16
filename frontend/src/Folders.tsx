@@ -53,7 +53,7 @@ export const flattenFolders = (folders: Folder[]): { id: number; depth: number; 
 const COVERS: [string, string][] = [['#3b8aa5', '#2b5f86'], ['#8e5ea2', '#5b3a78'], ['#d1693b', '#a14a22'], ['#2e9d5b', '#1f6f40'], ['#c2547a', '#8d3355'], ['#4f6bd8', '#33479a']];
 const hashOf = (s: string) => { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0; return h; };
 export const coverStyle = (name: string): React.CSSProperties => { const [a, b] = COVERS[hashOf(name) % COVERS.length]; return { background: `linear-gradient(135deg, ${a}, ${b})` }; };
-export const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map(w => Array.from(w)[0]).join('').toUpperCase() || '📁';
+export const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map(w => Array.from(w)[0]).join('').toUpperCase() || 'F';
 
 /* ---------- Drag and drop ---------- */
 
@@ -174,15 +174,15 @@ export type Browser = ReturnType<typeof useFolderBrowser>;
 export function FolderSelect({ folders, value, onChange, rootLabel, exclude, label, allowRoot = true }:
   { folders: Folder[]; value: number | null; onChange: (id: number | null) => void; rootLabel: string; exclude?: Set<number>; label: string; allowRoot?: boolean }) {
   const options = useMemo<DropdownOption[]>(() => [
-    ...(allowRoot ? [{ value: '', label: '📚 ' + rootLabel }] : []),
-    ...flattenFolders(folders).filter(r => !exclude?.has(r.id)).map(r => ({ value: String(r.id), label: '📁 ' + r.name, indent: r.depth })),
+    ...(allowRoot ? [{ value: '', label: rootLabel }] : []),
+    ...flattenFolders(folders).filter(r => !exclude?.has(r.id)).map(r => ({ value: String(r.id), label: r.name, indent: r.depth })),
   ], [folders, exclude, rootLabel, allowRoot]);
   return <Dropdown label={label} value={value === null ? '' : String(value)} options={options} placeholder="Choose a folder…" onChange={v => onChange(v ? Number(v) : null)} />;
 }
 
 /** Small "where is it" chip on a card (shown in search results, which look across every folder). */
 export const LocationChip = ({ br, id, onOpen }: { br: Browser; id: number | null; onOpen: () => void }) => (
-  <button className="fd-where" onClick={onOpen} title="Open this folder">{id === null ? '📚 ' + br.rootLabel : '📁 ' + br.where(id)}</button>
+  <button className="fd-where" onClick={onOpen} title="Open this folder">{id === null ? br.rootLabel : br.where(id)}</button>
 );
 
 function Crumb({ label, current, onOpen, onDrop }: { label: string; current: boolean; onOpen: () => void; onDrop: (d: Dragged) => void }) {
@@ -199,7 +199,7 @@ function Crumb({ label, current, onOpen, onDrop }: { label: string; current: boo
 export function Crumbs({ br }: { br: Browser }) {
   return (
     <nav className="fd-crumbs" aria-label="Folder path">
-      <Crumb label={'📚 ' + br.rootLabel} current={br.curId === null} onOpen={() => br.open(null)} onDrop={br.drop(null)} />
+      <Crumb label={br.rootLabel} current={br.curId === null} onOpen={() => br.open(null)} onDrop={br.drop(null)} />
       {br.trail.map(f => (
         <React.Fragment key={f.id}>
           <span aria-hidden="true">›</span>
@@ -241,7 +241,7 @@ function FolderTile({ br, f }: { br: Browser; f: Folder }) {
     <div className={'fd-tile' + (dt.over ? ' over' : '')} {...dragProps({ t: 'folder', id: f.id })} {...dt.props}>
       <button className="fd-cover" style={coverStyle(f.name)} onClick={() => br.open(f.id)} aria-label={`Open folder ${f.name}`}>
         <span className="fd-initials" aria-hidden="true">{initials(f.name)}</span>
-        <span className="fd-badge" aria-hidden="true">📁 Folder</span>
+        <span className="fd-badge" aria-hidden="true">Folder</span>
       </button>
       <div className="fd-menu" ref={menuRef} onClick={e => { e.preventDefault(); e.stopPropagation(); }}>
         <button type="button" className="fd-menu-trigger" aria-label={`More options for ${f.name}`} aria-haspopup="menu" aria-expanded={menuOpen}
@@ -254,7 +254,7 @@ function FolderTile({ br, f }: { br: Browser; f: Folder }) {
       <div className="fd-body">
         <b className="fd-name" title={f.name}>{f.name}</b>
         <span className="fd-count">{summary}</span>
-        <button className="pill sm" onClick={() => br.open(f.id)} aria-label={`Open folder ${f.name}`}>📂 Open folder</button>
+        <button className="pill sm" onClick={() => br.open(f.id)} aria-label={`Open folder ${f.name}`}>Open folder</button>
         <button className="pill alt sm" onClick={() => br.openEdit(f)}>Details</button>
       </div>
     </div>
@@ -280,10 +280,10 @@ export function FolderHero({ br }: { br: Browser }) {
   return (
     <div className="page-hero fd-hero">
       <div className="page-hero__info">
-        <h1><span>📁</span> {f.name}</h1>
+        <h1>{f.name}</h1>
         <p>{c.items} {noun}{c.items === 1 ? '' : 's'} in this folder{c.folders > 0 ? ` · ${c.folders} subfolder${c.folders === 1 ? '' : 's'}` : ''}</p>
       </div>
-      <button type="button" className="pill sm alt" onClick={() => br.openEdit(f)}><span>✏️</span> Edit folder</button>
+      <button type="button" className="pill sm alt" onClick={() => br.openEdit(f)}>Edit folder</button>
     </div>
   );
 }
@@ -293,9 +293,8 @@ export function FolderHero({ br }: { br: Browser }) {
  *  Edit folder: rename, move, and see which books / papers are inside. */
 function FolderDialog({ br }: { br: Browser }) {
   const f = br.dialog?.folder;
-  const [name, setName] = useState(f?.name ?? ''), [parent, setParent] = useState<number | null>(f ? f.parent_id : br.curId);
+  const [name, setName] = useState(f?.name ?? ''), [parent] = useState<number | null>(f ? f.parent_id : br.curId);
   const [err, setErr] = useState(''), [busy, setBusy] = useState(false);
-  const exclude = useMemo(() => (f ? new Set([f.id, ...descendantIds(br.folders, f.id)]) : undefined), []);
   const noun = br.kind === 'book' ? 'book' : 'paper';
   const inside = f ? br.itemsIn(f.id) : [];
   const subfolders = f ? (br.counts.get(f.id)?.folders ?? 0) : 0;
@@ -321,8 +320,6 @@ function FolderDialog({ br }: { br: Browser }) {
         onChange={e => setName(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') save(); }} />
       {f && (
         <>
-          <label className="fd-lbl">Location</label>
-          <FolderSelect folders={br.folders} value={parent} onChange={setParent} rootLabel="Top level" exclude={exclude} label="Move folder to" />
           <label className="fd-lbl">Inside this folder</label>
           <div className="fd-contents">
             <b>{inside.length} {noun}{inside.length === 1 ? '' : 's'}{subfolders > 0 ? ` · ${subfolders} subfolder${subfolders === 1 ? '' : 's'}` : ''}</b>

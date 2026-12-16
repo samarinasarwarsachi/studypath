@@ -6,8 +6,9 @@ import { guessPaper } from './paperMeta';
 import { Dropdown, FieldCombobox, type DropdownOption, type FieldGroup } from './Dropdown';
 import { mergeFieldGroups } from './researchFields';
 import { ResourceCard, RenameItem, deleteItem } from './ResourceCard';
-import { Err, L, LoadError, Modal, Okay, SHARE_CONFIRM, ShareConsent, SharingStatus, msgOf, openMyFile, tagList } from './shared';
+import { Err, L, LoadError, Modal, Okay, SHARE_CONFIRM, ShareConsent, msgOf, openMyFile, tagList } from './shared';
 import { Crumbs, FolderHero, FolderSelect, FolderTiles, LocationChip, useFolderBrowser, type Browser } from './Folders';
+import { Icon } from './icons';
 import './resources.css';
 import './research.css';
 import { useMultipartUpload } from './MultipartUploadControl';
@@ -64,7 +65,7 @@ function PaperModal({ p, br, onClose, onChanged }: { p: Paper; br: Browser; onCl
     setBusy(false);
   };
   const copy = async () => {
-    try { await navigator.clipboard.writeText(citation); setMsg(''); setOk('Citation copied ✓'); setTimeout(() => setOk(''), 1800); }
+    try { await navigator.clipboard.writeText(citation); setMsg(''); setOk('Citation copied'); setTimeout(() => setOk(''), 1800); }
     catch { setOk(''); setMsg('Could not copy. Select the text and copy it by hand.'); }
   };
   const attach = async (file?: File) => {
@@ -137,10 +138,10 @@ function PaperModal({ p, br, onClose, onChanged }: { p: Paper; br: Browser; onCl
         {hasFile ? (
           <>
             <span className={`badge${fileStatus === 'ready' ? ' ready' : ''}`}>
-              {fileStatus === 'ready' ? '📎 File available. You can send it in one tap.' : fileStatus === 'quarantined' ? '📎 Legacy file unavailable' : '📎 File unavailable'}
+              {fileStatus === 'ready' ? 'File available. You can send it in one tap.' : fileStatus === 'quarantined' ? 'Legacy file unavailable' : 'File unavailable'}
             </span>
-            {fileStatus === 'ready' && <button className="pill sm" onClick={read}>📖 Open &amp; read</button>}
-            <button className="x" onClick={detach}>✕ remove file</button>
+            {fileStatus === 'ready' && <button className="pill sm" onClick={read}>Open &amp; read</button>}
+            <button className="x" onClick={detach}>Remove file</button>
             {fileId && <button className="pill alt sm" disabled={busy} onClick={() => { void deleteFile(); }}>Delete file permanently</button>}
           </>
         ) : fileId ? (
@@ -158,7 +159,7 @@ function PaperModal({ p, br, onClose, onChanged }: { p: Paper; br: Browser; onCl
 }
 
 /* ---------- Add a paper: choose the file first, StudyPath reads title, authors and year from it ---------- */
-function AddPaper({ groups, br, onClose, onDone }: { groups: FieldGroup[]; br: Browser; onClose: () => void; onDone: (note?: string) => void }) {
+function AddPaper({ groups, br, initialFile, onClose, onDone }: { groups: FieldGroup[]; br: Browser; initialFile?: File | null; onClose: () => void; onDone: (note?: string) => void }) {
   const [f, setF] = useState({ title: '', author: '', year: '', venue: '' as '' | 'Journal' | 'Conference', field: '', tags: '' });
   const [file, setFile] = useState<File | null>(null), [agreed, setAgreed] = useState(false), [err, setErr] = useState(''), [busy, setBusy] = useState(false), [reading, setReading] = useState(false), [hint, setHint] = useState('');
   const [createdId, setCreatedId] = useState<number | null>(null);
@@ -175,6 +176,7 @@ function AddPaper({ groups, br, onClose, onDone }: { groups: FieldGroup[]; br: B
     setHint(g.title ? 'Title, authors and year were read from the paper. Please check them.' : 'Could not read details from this file. Please type them in.');
     setReading(false);
   };
+  React.useEffect(() => { if (initialFile) void pickFile(initialFile); }, [initialFile]);
 
   const create = async () => {
     setErr('');
@@ -216,10 +218,10 @@ function AddPaper({ groups, br, onClose, onDone }: { groups: FieldGroup[]; br: B
   return (
     <Modal onClose={onClose} label="Add a paper">
       <h3>Add a paper</h3>
-      <small className="c fd-hint">Saving into: {['📚 ' + br.rootLabel, ...br.trail.map(x => x.name)].join(' › ')}</small>
+      <small className="c fd-hint">Saving into: {[br.rootLabel, ...br.trail.map(x => x.name)].join(' › ')}</small>
 
       <div className="resource-file-row">
-        <span>📎 Upload the paper (PDF):</span>
+        <span>Upload the paper (PDF):</span>
         <label className="resource-file-picker">Choose file<input type="file" accept="application/pdf,.pdf" onChange={e => { const picked = e.target.files?.[0] ?? null; e.currentTarget.value = ''; void pickFile(picked); }} /></label>
         <span className="resource-file-name">{file?.name || 'No file chosen'}</span>
       </div>
@@ -250,6 +252,7 @@ export function Research(_props: { me?: any }) {
   const [lq, setLq] = useState(''), [onlyFav, setOnlyFav] = useState(false);
   const [by, setBy] = useState<SearchBy>('all'); // what the search bar looks at
   const [adding, setAdding] = useState(false), [open, setOpen] = useState<Paper | null>(null), [renaming, setRenaming] = useState<Paper | null>(null), [msg, setMsg] = useState('');
+  const [droppedFile, setDroppedFile] = useState<File | null>(null);
 
   const papers: Paper[] = useMemo(() => L(mine), [mine]);
   const br = useFolderBrowser('paper', 'My Research Papers', papers, rl);
@@ -285,39 +288,49 @@ export function Research(_props: { me?: any }) {
     const url = URL.createObjectURL(new Blob([bibtexAll(exportList)], { type: 'text/plain' }));
     const a = document.createElement('a'); a.href = url; a.download = 'studypath-library.bib'; a.click(); URL.revokeObjectURL(url);
   };
+  const onFileDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    const file = e.dataTransfer.files?.[0];
+    if (!file) return;
+    e.preventDefault();
+    if (!/\.pdf$/i.test(file.name)) {
+      setMsg('Research papers must be PDF files.');
+      return;
+    }
+    setDroppedFile(file);
+    setAdding(true);
+  };
 
   return (
-    <div>
+    <div onDragOver={e => { if (Array.from(e.dataTransfer.types).includes('Files')) e.preventDefault(); }} onDrop={onFileDrop}>
       {br.curId === null || searching ? (
         <div className="page-head">
           <h1>Research Hub</h1>
           <p>Organise your papers in folders, cite in one click, and read your saved files.</p>
         </div>
       ) : <FolderHero br={br} />}
-      <SharingStatus />
       <Err e={msg} />
 
       <div className="toolbar">
         <div className="search rh-searchbar">
           <Dropdown variant="bare" label="Search by" value={by} options={SEARCH_OPTIONS} onChange={v => setBy(v as SearchBy)} />
           <input aria-label="Search your library" value={lq} inputMode={by === 'year' ? 'numeric' : undefined} placeholder={SEARCH_BY.find(o => o.id === by)?.hint} onChange={e => setLq(e.target.value)} />
-          <span aria-hidden="true">🔍</span>
+          <span aria-hidden="true"><Icon n="search" s={18} /></span>
         </div>
-        <button className="pill sm" onClick={() => setAdding(true)}>＋ Add paper</button>
-        <button className="pill alt sm" onClick={br.openNew}>📁 New folder</button>
+        {br.curId !== null && <button className="pill sm" onClick={() => setAdding(true)}>Add paper</button>}
+        <button className="pill alt sm" onClick={br.openNew}>New folder</button>
         <button className="pill alt sm" disabled={!exportList.length} title="Download the papers in this folder (and its subfolders), or the search results, as a BibTeX file" onClick={exportBib}>⬇ Export .bib</button>
       </div>
 
       <div className="chips">
         <button aria-pressed={!onlyFav} className={'chip' + (!onlyFav ? ' on' : '')} onClick={() => setOnlyFav(false)}>All<i>{loading ? '–' : papers.length}</i></button>
-        <button aria-pressed={onlyFav} className={'chip' + (onlyFav ? ' on' : '')} onClick={() => setOnlyFav(true)}>★ Favourites<i>{loading ? '–' : favCount}</i></button>
+        <button aria-pressed={onlyFav} className={'chip' + (onlyFav ? ' on' : '')} onClick={() => setOnlyFav(true)}>Favourites<i>{loading ? '–' : favCount}</i></button>
       </div>
 
-      {searching ? <div className="fd-search" role="status">Search results from all folders · <button className="x" onClick={clearFilters}>✕ clear</button></div> : <Crumbs br={br} />}
+      {searching ? <div className="fd-search" role="status">Search results from all folders · <button className="x" onClick={clearFilters}>Clear</button></div> : <Crumbs br={br} />}
       <LoadError e={loadErr || br.loadError} onRetry={() => { rl(); br.reloadFolders(); }} />
       {loading && <p className="c" role="status">Loading your library…</p>}
       <FolderTiles br={br} list={tiles} />
-      {!loading && !loadErr && papers.length === 0 && br.folders.length === 0 && <div className="card empty"><h3>Your library is empty</h3><p>Upload a paper and StudyPath fills in its title, authors and year. Make folders to keep similar papers together.</p><button className="pill" onClick={() => setAdding(true)}>＋ Add your first paper</button> <button className="pill alt" onClick={br.openNew}>📁 New folder</button></div>}
+      {!loading && !loadErr && papers.length === 0 && br.folders.length === 0 && <div className="card empty"><h3>Your library is empty</h3><p>Make a folder for each subject, then open it and add your papers. StudyPath fills in the title, authors and year from the file.</p><button className="pill" onClick={br.openNew}>Create your first folder</button></div>}
       {!loading && !searching && br.curId !== null && visible.length === 0 && tiles.length === 0 && <div className="card fd-empty"><h3>This folder is empty</h3><p>Add a paper here, or drag papers and folders into it.</p></div>}
       {searching && visible.length === 0 && tiles.length === 0 && papers.length > 0 && <p className="c">No papers match these filters.</p>}
       {visible.map(p => <ResourceCard key={p.id} id={p.id} title={p.title} meta={metaLine(p)}
@@ -327,7 +340,7 @@ export function Research(_props: { me?: any }) {
         onFavourite={() => patch(p, { is_favorite: !p.is_favorite })} onRead={() => openMyFile(p.id).catch(e => setMsg(msgOf(e)))}
         onDetails={() => setOpen(p)} onEdit={() => setRenaming(p)} onDelete={() => { void remove(p); }} />)}
 
-      {adding && <AddPaper groups={fieldGroups} br={br} onClose={() => setAdding(false)} onDone={note => { setMsg(note ?? ''); rl(); }} />}
+      {adding && <AddPaper key={droppedFile?.name ?? 'manual'} groups={fieldGroups} br={br} initialFile={droppedFile} onClose={() => { setAdding(false); setDroppedFile(null); }} onDone={note => { setMsg(note ?? ''); rl(); }} />}
       {renaming && <RenameItem key={renaming.id} id={renaming.id} title={renaming.title} noun="paper" onClose={() => setRenaming(null)} onDone={br.refresh} />}
       {open && <PaperModal key={open.id} p={open} br={br} onClose={() => setOpen(null)} onChanged={br.refresh} />}
     </div>

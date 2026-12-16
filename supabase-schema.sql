@@ -602,6 +602,8 @@ CREATE TABLE IF NOT EXISTS "public"."conversations" (
     "last_message_at" timestamp with time zone,
     "last_read_low_at" timestamp with time zone,
     "last_read_high_at" timestamp with time zone,
+    "last_delivered_low_at" timestamp with time zone,
+    "last_delivered_high_at" timestamp with time zone,
     "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
     "status" "text" DEFAULT 'accepted'::"text" NOT NULL,
     "initiated_by" "uuid",

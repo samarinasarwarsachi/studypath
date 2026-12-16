@@ -157,6 +157,28 @@ CREATE TABLE files (
 CREATE INDEX ix_files_owner ON files(owner_id);
 CREATE INDEX ix_files_sha256 ON files(sha256);   -- same-content lookup / dedup
 
+CREATE TABLE file_references (
+  id             BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  file_id        BIGINT NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+  user_id        UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  reference_kind TEXT NOT NULL CHECK (reference_kind IN (
+    'upload','dm','library','note','avatar','question','resource_request'
+  )),
+  source_id      TEXT,
+  display_name   TEXT,
+  mime_type      TEXT,
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE NULLS NOT DISTINCT (file_id, user_id, reference_kind, source_id)
+);
+CREATE INDEX ix_file_references_user ON file_references(user_id, file_id);
+CREATE INDEX ix_file_references_file ON file_references(file_id);
+
+CREATE UNIQUE INDEX ux_files_global_ready_sha256
+  ON files(sha256, size_bytes)
+  WHERE sha256 IS NOT NULL
+    AND status = 'ready'
+    AND deleted_at IS NULL;
+
 ALTER TABLE user_profiles
   ADD CONSTRAINT fk_profile_avatar
   FOREIGN KEY (avatar_file_id) REFERENCES files(id) ON DELETE SET NULL;
@@ -362,6 +384,8 @@ CREATE TABLE conversations (            -- 1-to-1 only; low < high => unique pai
   last_message_at  TIMESTAMPTZ,
   last_read_low_at  TIMESTAMPTZ,
   last_read_high_at TIMESTAMPTZ,
+  last_delivered_low_at  TIMESTAMPTZ,
+  last_delivered_high_at TIMESTAMPTZ,
   created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
   CHECK (user_low_id < user_high_id),
   UNIQUE (user_low_id, user_high_id)
@@ -377,6 +401,7 @@ CREATE TABLE messages (
   file_id         BIGINT REFERENCES files(id) ON DELETE SET NULL,
   is_removed      BOOLEAN NOT NULL DEFAULT FALSE,
   share_kind      TEXT CHECK (share_kind IS NULL OR share_kind IN ('book','note','paper')),  -- shared PDF / text note (see migration 004)
+  reply_to_id     BIGINT REFERENCES messages(id) ON DELETE SET NULL,
   created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
   CHECK (body IS NOT NULL OR file_id IS NOT NULL)
 );

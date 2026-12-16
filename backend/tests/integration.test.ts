@@ -1553,6 +1553,14 @@ test(
       ).data;
       assert.equal(waiting.length, 1);
       assert.equal(waiting[0].username, "alice_1");
+      const requestMessages = (
+        await call("GET", `/messages/${U.bob.id}`, { token: a })
+      ).data;
+      assert.equal(
+        requestMessages[0].delivery_state,
+        "delivered",
+        "loading the recipient's request list delivers the first message",
+      );
       assert.equal(
         (await call("GET", "/message-requests?dir=from", { token: a })).data
           .length,
@@ -1596,6 +1604,22 @@ test(
       ).status,
       400,
     );
+    const sentMessages = (
+      await call("GET", `/messages/${U.bob.id}`, { token: a })
+    ).data;
+    assert.equal(
+      sentMessages.find((m) => m.body === "here")?.delivery_state,
+      "sent",
+      "a persisted message stays sent until the recipient fetches it",
+    );
+    await call("GET", "/inbox", { token: b });
+    const deliveredMessages = (
+      await call("GET", `/messages/${U.bob.id}`, { token: a })
+    ).data;
+    assert.equal(
+      deliveredMessages.find((m) => m.body === "here")?.delivery_state,
+      "delivered",
+    );
     assert.equal(
       (
         await call("POST", `/messages/${U.alice.id}`, {
@@ -1605,6 +1629,14 @@ test(
       ).status,
       201,
       "the receiver can reply after accepting",
+    );
+    const seenMessages = (
+      await call("GET", `/messages/${U.bob.id}`, { token: a })
+    ).data;
+    assert.equal(
+      seenMessages.find((m) => m.body === "here")?.delivery_state,
+      "seen",
+      "a recipient reply advances the read receipt",
     );
     const inbox = (await call("GET", "/inbox", { token: b })).data;
     assert.equal(inbox[0].username, "alice_1");

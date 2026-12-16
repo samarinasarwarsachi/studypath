@@ -84,6 +84,19 @@ test('upload sniffing accepts real files and rejects disguised or forbidden ones
     'text/plain',
   );
 
+  assert.equal(
+    inspectUpload(f('voice_12s.webm', Buffer.from([0x1a, 0x45, 0xdf, 0xa3]))).mime,
+    'audio/webm',
+  );
+  assert.equal(
+    inspectUpload(f('voice_12s.ogg', Buffer.from('OggS'))).mime,
+    'audio/ogg',
+  );
+  assert.equal(
+    inspectUpload(f('voice_12s.m4a', Buffer.from([0, 0, 0, 0, ...Buffer.from('ftyp')]))).mime,
+    'audio/mp4',
+  );
+
   assert.throws(
     () => inspectUpload(f('evil.pdf', Buffer.from('MZ\x90\x00'))),
     /does not match/,

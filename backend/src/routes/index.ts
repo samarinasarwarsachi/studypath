@@ -8,6 +8,7 @@ import aiRoutes from './ai.js';
 import resourceRoutes from './resources.js';
 import rankingRoutes from './ranking.js';
 import messageRoutes from './messages.js';
+import gifRoutes from './gifs.js';
 import toolkitRoutes from './toolkit.js';
 import adminRoutes from './admin.js';
 import { ping } from '../db.js';
@@ -35,6 +36,7 @@ export default function buildRouter(deps: AppDependencies) {
   api.use(resourceRoutes(deps));
   api.use(rankingRoutes());
   api.use(messageRoutes(deps));
+  api.use(gifRoutes());
   api.use(toolkitRoutes(deps));
   api.use('/admin', requireAdmin, adminRoutes());
   return api;

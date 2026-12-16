@@ -1,0 +1,26 @@
+
+name = "studypath-file-gateway"
+main = "src/index.ts"
+compatibility_date = "2026-12-03"
+
+[vars]
+B2_REGION = "eu-central-003"
+B2_S3_ENDPOINT = "https://s3.eu-central-003.backblazeb2.com"
+B2_BUCKET = "studypath-resources"
+
+STUDYPATH_API_URL = "https://studypath-backend-2av7.onrender.com"
+STUDYPATH_ALLOWED_ORIGINS = "https://studypath-sage.vercel.app"
+
+[secrets]
+required = [
+  "CLOUDFLARE_FILE_SIGNING_SECRET",
+  "B2_APPLICATION_KEY_ID",
+  "B2_APPLICATION_KEY"
+]
+preview_urls = true
+
+[observability]
+enabled = false
+
+[observability.logs]
+enabled = false

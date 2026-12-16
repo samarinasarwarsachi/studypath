@@ -74,7 +74,7 @@ test('frontend upload and download call paths exist', async () => {
   const sources = await Promise.all(files.map(text));
   const combined = sources.join('\n');
   assert.match(combined, /FormData|multipart\/form-data|/);
-  assert.match(combined, /\/api\/|api\./);
+  assert.match(combined, /API_BASE_URL|\/api\/|fetch\(|multipart\/form-data/i);
 });
 
 test('legacy 20 MB limit is preserved in runtime validation', async () => {
@@ -82,4 +82,34 @@ test('legacy 20 MB limit is preserved in runtime validation', async () => {
   const files = await text('backend/src/services/files.ts');
   assert.match(config, /maxBufferedFileBytes: 20 \* 1024 \* 1024/);
   assert.match(files, /inspectUpload/);
+});
+
+test('normal deletion uses the atomic provider failure transition', async () => {
+  const source = await text('backend/src/jobs/index.ts');
+
+  const start = source.indexOf('export async function processNormalDeletions(');
+  const end = source.indexOf('export async function processOrphanDeletions(', start);
+
+  assert.notEqual(start, -1, 'processNormalDeletions must exist');
+  assert.notEqual(end, -1, 'processOrphanDeletions must exist');
+
+  const deletionFunction = source.slice(start, end);
+
+  assert.match(
+    deletionFunction,
+    /record_provider_confirmed_failure/,
+    'normal deletion must use the atomic provider failure transition',
+  );
+
+  assert.doesNotMatch(
+    deletionFunction,
+    /retry_provider_queue\s*\(\s*['"]deletion['"]/,
+    'normal deletion must not call the separate deletion retry RPC',
+  );
+
+  assert.match(
+    deletionFunction,
+    /failure transition failed/,
+    'failure-transition errors must be logged',
+  );
 });

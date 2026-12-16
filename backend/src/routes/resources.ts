@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'; // used to build the unique auto-gene
 import { Router } from 'express';
 import { one, rows, query, tx } from '../db.js';
 import { wrap, bad, notFound, HttpError } from '../middleware/errors.js';
-import { upload, saveUpload, discardFile, copyFileForUser } from '../services/files.js';
+import { upload, saveUpload, discardFile } from '../services/files.js';
 import { createFileDeliveryUrl } from '../services/storage-delivery.js';
 import { notify } from '../services/notify.js';
 import { scoreRequest } from '../services/membership.js';
@@ -248,6 +248,11 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
       const removed = await t.query('delete from user_resources where user_id = $1 and resource_id = $2', [req.user.id, resourceId]);
       if (removed.rowCount) {
         await t.query(
+          `delete from public.file_references
+            where user_id=$1 and reference_kind='library' and source_id=$2`,
+          [req.user.id, resourceId.toString()],
+        );
+        await t.query(
           'delete from resources r where r.id = $1 and not exists (select 1 from user_resources ur where ur.resource_id = r.id)',
           [resourceId]);
       }
@@ -275,7 +280,11 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
       const fileId = v.id(req.body.file_id, 'file id');
       fileRow = await one(
         `select id, owner_id, original_name, mime_type, storage_key, status, deleted_at, file_category
-           from files where id=$1 and owner_id=$2 and status='ready' and deleted_at is null`,
+           from files f
+          where id=$1 and status='ready' and deleted_at is null
+            and (owner_id=$2 or exists (
+              select 1 from public.file_references fr where fr.file_id=f.id and fr.user_id=$2
+            ))`,
         [fileId, req.user.id],
       );
       if (!fileRow) notFound('Ready file');
@@ -286,20 +295,38 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
     } else {
       fileRow = await saveUpload({ db, storage, userId: req.user.id, file: req.file, idempotencyKey: req.headers['idempotency-key'] });
     }
-    let done;
+    let attached = false;
     try {
-      done = await query('update user_resources set file_id = $3 where user_id = $1 and resource_id = $2', [req.user.id, resourceId, fileRow.id]);
-    } catch (err) { await discardFile({ db, storage, fileRow }); throw err; }
-    if (!done.rowCount) { await discardFile({ db, storage, fileRow }); notFound('Item'); } // deleted while uploading
+      attached = await tx(async t => {
+        const updated = await t.query(
+          'update user_resources set file_id = $3 where user_id = $1 and resource_id = $2',
+          [req.user.id, resourceId, fileRow.id],
+        );
+        if (updated.rowCount) {
+          await t.query(
+            `insert into public.file_references(file_id,user_id,reference_kind,source_id,display_name,mime_type)
+             values($1,$2,'library',$3,$4,$5) on conflict do nothing`,
+            [fileRow.id, req.user.id, resourceId.toString(), fileRow.original_name, fileRow.mime_type],
+          );
+        }
+        return updated.rowCount > 0;
+      });
+    } catch (err) { await discardFile({ db, storage, fileRow, userId: req.user.id }); throw err; }
+    if (!attached) { await discardFile({ db, storage, fileRow, userId: req.user.id }); notFound('Item'); } // deleted while uploading
     res.json({ ok: true, has_file: true, fileId: fileRow.id, file_status: fileRow.status });
   }));
 
   // ---- Read my own saved file (it is my personal library): a short-lived signed link, only for the holder of the item
   r.get('/items/:id/file', wrap(async (req, res) => {
     const f = await one(
-      `select f.id, f.storage_key, f.storage_provider, f.original_name, f.mime_type
+      `select f.id, f.storage_key, f.storage_provider,
+              coalesce(fr.display_name, f.original_name) as original_name,
+              coalesce(fr.mime_type, f.mime_type) as mime_type
          from user_resources ur join files f on f.id = ur.file_id
           and f.deleted_at is null and f.status = 'ready'
+         left join public.file_references fr
+           on fr.file_id=f.id and fr.user_id=ur.user_id
+          and fr.reference_kind='library' and fr.source_id=ur.resource_id::text
         where ur.user_id = $1 and ur.resource_id = $2`, [req.user.id, v.id(req.params.id)]);
     if (!f) notFound('File');
     const url = await createFileDeliveryUrl(f, req.user.id, storage);
@@ -308,7 +335,14 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
   }));
 
   r.delete('/items/:id/file', wrap(async (req, res) => {
-    await query('update user_resources set file_id = null where user_id = $1 and resource_id = $2', [req.user.id, v.id(req.params.id)]);
+    const resourceId = v.id(req.params.id);
+    await tx(async t => {
+      await t.query('update user_resources set file_id = null where user_id = $1 and resource_id = $2', [req.user.id, resourceId]);
+      await t.query(
+        `delete from public.file_references where user_id=$1 and reference_kind='library' and source_id=$2`,
+        [req.user.id, resourceId.toString()],
+      );
+    });
     res.json({ ok: true, has_file: false });
   }));
 
@@ -451,8 +485,11 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
       if (req.body.file_id) {
         const fileId = v.id(req.body.file_id, 'file id');
         fileRow = await one(
-          `select id, owner_id, original_name, storage_key, status, deleted_at
-             from files where id=$1 and owner_id=$2 and status='ready' and deleted_at is null`,
+          `select f.id, f.owner_id, f.original_name, f.storage_key, f.status, f.deleted_at
+             from files f where f.id=$1 and f.status='ready' and f.deleted_at is null
+              and (f.owner_id=$2 or exists (
+                select 1 from public.file_references fr where fr.file_id=f.id and fr.user_id=$2
+              ))`,
           [fileId, req.user.id],
         );
         if (!fileRow) notFound('Ready file');
@@ -469,10 +506,14 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
         if (rr.status !== 'accepted') bad('Request is not accepted yet', 409);
         if (await t.one(`select 1 from blocks where (blocker_id = $1 and blocked_id = $2) or (blocker_id = $2 and blocked_id = $1)`, [rr.requester_id, rr.owner_id]))
           bad('Not allowed', 403);
+        if (req.body.file_id && !(await t.one(
+          `select 1 from user_resources where user_id=$1 and resource_id=$2 and file_id=$3`,
+          [rr.owner_id, rr.resource_id, fileRow.id],
+        ))) bad('The selected file is not attached to this library item', 409);
 
         if (!fileRow) {
           fileRow = await t.one(
-            `select f.id, f.storage_key from user_resources ur join files f on f.id = ur.file_id
+            `select f.id, f.storage_key, f.original_name, f.mime_type from user_resources ur join files f on f.id = ur.file_id
               and f.deleted_at is null and f.status = 'ready'
               where ur.user_id = $1 and ur.resource_id = $2`, [req.user.id, rr.resource_id]);
           if (!fileRow) bad('A valid file is required');
@@ -488,42 +529,59 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
           [conv.id, rr.owner_id, `Here is the file you requested: ${rr.title}`, fileRow.id]);
         await t.query('update conversations set last_message_at = now() where id = $1', [conv.id]);
         await t.query(`update resource_requests set status = 'sent', sent_at = now(), delivered_message_id = $2 where id = $1`, [id, msg.id]);
+        const fileMetadata = await t.one('select original_name, mime_type from files where id=$1', [fileRow.id]);
+        await t.query(
+          `insert into public.file_references(file_id,user_id,reference_kind,source_id,display_name,mime_type)
+           values
+             ($1,$2,'dm',$3,$5,$6),
+             ($1,$4,'dm',$3,$5,$6),
+             ($1,$2,'resource_request',$7,$5,$6),
+             ($1,$4,'resource_request',$7,$5,$6)
+           on conflict do nothing`,
+          [fileRow.id, rr.owner_id, msg.id.toString(), rr.requester_id, fileMetadata.original_name, fileMetadata.mime_type, id.toString()],
+        );
         await notify(t, {
           userId: rr.requester_id, actorId: rr.owner_id, type: 'resource_received', requestId: id, messageId: msg.id,
           message: `${req.user.username} sent you a resource file!`
         });
       });
     } catch (err) {
-      if (fileIsNew) await discardFile({ db, storage, fileRow });
+      if (fileIsNew) await discardFile({ db, storage, fileRow, userId: req.user.id });
       throw err;
     }
     res.json({ ok: true });
   }));
 
   // ---- Requester saves the received file into their own collection (FR-30, UC-09)
-  // The requester gets their OWN copy of the file, so it stays in their library even if the sender deletes theirs.
   r.post('/requests/:id/save', limit({ max: 60, key: byUser }), wrap(async (req, res) => {
     const id = v.id(req.params.id);
-    const src = await one(
-      `select f.id, f.owner_id, f.storage_key, f.storage_provider, f.original_name, f.mime_type
-         from resource_requests rr
-         join messages m on m.id = rr.delivered_message_id
-         join files f on f.id = m.file_id and f.deleted_at is null and f.status = 'ready'
-        where rr.id = $1 and rr.requester_id = $2 and rr.status in ('sent','fulfilled')`, [id, req.user.id]);
-    if (!src) bad('Nothing to save yet', 409);
-    let fileId = src.id;
-    if (src.owner_id !== req.user.id) {
-      const copy = await copyFileForUser({ db: { one, query }, storage, source: src, userId: req.user.id, idempotencyKey: `request-save-${id}` });
-      if (copy) fileId = copy.id;
-    }
-    const row = await one(
-      `insert into user_resources(user_id, resource_id, file_id, source_request_id)
-       select rr.requester_id, rr.resource_id, $3, rr.id
-         from resource_requests rr
-        where rr.id = $1 and rr.requester_id = $2 and rr.status in ('sent','fulfilled')
-       on conflict (user_id, resource_id) do update set file_id = excluded.file_id, source_request_id = excluded.source_request_id
-       returning resource_id`, [id, req.user.id, fileId]);
-    if (!row) bad('Nothing to save yet', 409);
+    await tx(async t => {
+      const source = await t.one(
+        `select rr.requester_id, rr.resource_id, rr.id, f.id as file_id, f.original_name, f.mime_type
+           from resource_requests rr
+           join messages m on m.id = rr.delivered_message_id
+           join files f on f.id = m.file_id and f.deleted_at is null and f.status = 'ready'
+          where rr.id = $1 and rr.requester_id = $2 and rr.status in ('sent','fulfilled')
+          for update of rr`, [id, req.user.id]);
+      if (!source) bad('Nothing to save yet', 409);
+      await t.query(
+        `insert into user_resources(user_id, resource_id, file_id, source_request_id)
+         values ($1,$2,$3,$4)
+         on conflict (user_id, resource_id) do update
+           set file_id = excluded.file_id, source_request_id = excluded.source_request_id`,
+        [source.requester_id, source.resource_id, source.file_id, source.id],
+      );
+      await t.query(
+        `delete from public.file_references
+          where user_id=$1 and reference_kind='library' and source_id=$2`,
+        [req.user.id, source.resource_id.toString()],
+      );
+      await t.query(
+        `insert into public.file_references(file_id,user_id,reference_kind,source_id,display_name,mime_type)
+         values($1,$2,'library',$3,$4,$5) on conflict do nothing`,
+        [source.file_id, req.user.id, source.resource_id.toString(), source.original_name, source.mime_type],
+      );
+    });
     res.json({ ok: true });
   }));
 

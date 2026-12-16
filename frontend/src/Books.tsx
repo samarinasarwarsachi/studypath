@@ -4,8 +4,9 @@ import { api, useLoad, validateMultipartFile } from './api';
 import { Dropdown, type DropdownOption } from './Dropdown';
 import { useMultipartUpload } from './MultipartUploadControl';
 import { ResourceCard, RenameItem, deleteItem } from './ResourceCard';
-import { Err, L, LoadError, Modal, SHARE_CONFIRM, ShareConsent, SharingStatus, msgOf, openMyFile } from './shared';
+import { Err, L, LoadError, Modal, SHARE_CONFIRM, ShareConsent, msgOf, openMyFile } from './shared';
 import { Crumbs, FolderHero, FolderSelect, FolderTiles, LocationChip, useFolderBrowser, type Browser } from './Folders';
+import { Icon } from './icons';
 import './resources.css';
 import './research.css'; // the card, toolbar and chips are the same as the Research page
 import './books.css';
@@ -114,9 +115,9 @@ function BookModal({ b, br, onClose, onChanged }: { b: Book; br: Browser; onClos
         {hasFile ? (
           <>
             <span className={`badge${fileStatus === 'ready' ? ' ready' : ''}`}>
-              {fileStatus === 'ready' ? '📎 File available. You can send it in one tap.' : fileStatus === 'quarantined' ? '📎 Legacy file unavailable' : '📎 File unavailable'}
+              {fileStatus === 'ready' ? 'File available. You can send it in one tap.' : fileStatus === 'quarantined' ? 'Legacy file unavailable' : 'File unavailable'}
             </span>
-            {fileStatus === 'ready' && <button className="pill sm" onClick={read}>📖 Open &amp; read</button>}
+            {fileStatus === 'ready' && <button className="pill sm" onClick={read}>Open &amp; read</button>}
           </>
         ) : fileId ? (
           <button className="pill alt sm" disabled={busy} onClick={() => { void deleteFile(); }}>Check deletion</button>
@@ -137,10 +138,11 @@ function BookModal({ b, br, onClose, onChanged }: { b: Book; br: Browser; onClos
 }
 
 /* ---------- Add a book: just choose the file ---------- */
-function AddBook({ br, onClose, onDone }: { br: Browser; onClose: () => void; onDone: (note?: string) => void }) {
+function AddBook({ br, initialFile, onClose, onDone }: { br: Browser; initialFile?: File | null; onClose: () => void; onDone: (note?: string) => void }) {
   const [file, setFile] = useState<File | null>(null), [agreed, setAgreed] = useState(false), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
   const [createdId, setCreatedId] = useState<number | null>(null);
   const multipart = useMultipartUpload();
+  React.useEffect(() => { if (initialFile) { setFile(initialFile); setAgreed(false); } }, [initialFile]);
 
   const create = async () => {
     setErr('');
@@ -177,7 +179,7 @@ function AddBook({ br, onClose, onDone }: { br: Browser; onClose: () => void; on
   return (
     <Modal onClose={onClose} label="Add a book">
       <h3>Add a book</h3>
-      <small className="c fd-hint">Saving into: 📁 {br.trail.map(x => x.name).join(' › ')}</small>
+      <small className="c fd-hint">Saving into: {br.trail.map(x => x.name).join(' › ')}</small>
       <div className="resource-file-row">
         <label className="resource-file-picker">Choose file<input type="file" onChange={e => { setFile(e.target.files?.[0] ?? null); setAgreed(false); e.currentTarget.value = ''; }} /></label>
         <span className="resource-file-name">{file?.name || 'No file chosen'}</span>
@@ -196,6 +198,7 @@ export function Books(_props: { me?: any }) {
   const [lq, setLq] = useState(''), [filter, setFilter] = useState<Filter>('all');
   const [lsort, setLsort] = useState<Sort>('added');
   const [adding, setAdding] = useState(false), [open, setOpen] = useState<Book | null>(null), [renaming, setRenaming] = useState<Book | null>(null), [msg, setMsg] = useState('');
+  const [droppedFile, setDroppedFile] = useState<File | null>(null);
 
   const books: Book[] = useMemo(() => L(mine), [mine]);
   const br = useFolderBrowser('book', 'My Books', books, rl);
@@ -224,46 +227,52 @@ export function Books(_props: { me?: any }) {
 
   const inFolder = br.curId !== null && !searching;      // books can only be added from inside a folder
   const folderIsEmpty = inFolder && !loading && visible.length === 0 && tiles.length === 0;
+  const onFileDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    const file = e.dataTransfer.files?.[0];
+    if (!file) return;
+    e.preventDefault();
+    setDroppedFile(file);
+    setAdding(true);
+  };
 
   return (
-    <div>
+    <div onDragOver={e => { if (Array.from(e.dataTransfer.types).includes('Files')) e.preventDefault(); }} onDrop={onFileDrop}>
       {br.curId === null || searching ? (
         <div className="page-head">
           <h1>Books</h1>
           <p>Make a folder for each subject, then add your books inside it. To find a book other members share, search in Messages.</p>
         </div>
       ) : <FolderHero br={br} />}
-      <SharingStatus />
       <Err e={msg} />
 
       <div className="toolbar">
-        <div className="search"><input aria-label="Filter your books" value={lq} placeholder="Filter by title" onChange={e => setLq(e.target.value)} /><span aria-hidden="true">🔍</span></div>
+        <div className="search"><input aria-label="Filter your books" value={lq} placeholder="Filter by title" onChange={e => setLq(e.target.value)} /><span aria-hidden="true"><Icon n="search" s={18} /></span></div>
         <Dropdown variant="pill" label="Sort" value={lsort} options={SORT_OPTIONS} onChange={v => setLsort(v as Sort)} />
-        {inFolder && <button className="pill sm" onClick={() => setAdding(true)}>＋ Add book</button>}
-        <button className="pill alt sm" onClick={br.openNew}>📁 New folder</button>
+        {inFolder && <button className="pill sm" onClick={() => setAdding(true)}>Add book</button>}
+        <button className="pill alt sm" onClick={br.openNew}>New folder</button>
       </div>
 
       <div className="chips">
-        {([['all', 'All'], ['fav', '★ Favourites']] as const).map(([id, label]) => (
+        {([['all', 'All'], ['fav', 'Favourites']] as const).map(([id, label]) => (
           <button key={id} aria-pressed={filter === id} className={'chip' + (filter === id ? ' on' : '')} onClick={() => setFilter(id)}>{label}<i>{chipCount(id)}</i></button>
         ))}
       </div>
 
-      {searching ? <div className="fd-search" role="status">Search results from all folders · <button className="x" onClick={clearFilters}>✕ clear</button></div> : <Crumbs br={br} />}
+      {searching ? <div className="fd-search" role="status">Search results from all folders · <button className="x" onClick={clearFilters}>Clear</button></div> : <Crumbs br={br} />}
       <LoadError e={loadErr || br.loadError} onRetry={() => { rl(); br.reloadFolders(); }} />
       {loading && <p className="c" role="status">Loading your shelf…</p>}
       <FolderTiles br={br} list={tiles} />
 
       {!loading && !loadErr && books.length === 0 && br.folders.length === 0 && (
         <div className="card bk-empty"><h3>No folders yet</h3><p>Create a folder first (for example one for each subject), then open it and add your books.</p>
-          <button className="pill" onClick={br.openNew}>📁 New folder</button></div>
+          <button className="pill" onClick={br.openNew}>New folder</button></div>
       )}
 
       {folderIsEmpty && (
         <div className="card fd-empty">
           <h3>This folder is empty</h3>
           <p>Add a book here, or drag books and folders into it.</p>
-          <button className="pill" onClick={() => setAdding(true)}>＋ Add book</button>
+          <button className="pill" onClick={() => setAdding(true)}>Add book</button>
         </div>
       )}
       {searching && visible.length === 0 && tiles.length === 0 && books.length > 0 && <p className="c">No books match these filters.</p>}
@@ -274,7 +283,7 @@ export function Books(_props: { me?: any }) {
         onFavourite={() => patch(b, { is_favorite: !b.is_favorite })} onRead={() => openMyFile(b.id).catch(e => setMsg(msgOf(e)))}
         onDetails={() => setOpen(b)} onEdit={() => setRenaming(b)} onDelete={() => { void remove(b); }} />)}
 
-      {adding && <AddBook br={br} onClose={() => setAdding(false)} onDone={note => { setMsg(note ?? ''); rl(); }} />}
+      {adding && <AddBook key={droppedFile?.name ?? 'manual'} br={br} initialFile={droppedFile} onClose={() => { setAdding(false); setDroppedFile(null); }} onDone={note => { setMsg(note ?? ''); rl(); }} />}
       {renaming && <RenameItem key={renaming.id} id={renaming.id} title={renaming.title} noun="book" onClose={() => setRenaming(null)} onDone={br.refresh} />}
       {open && <BookModal key={open.id} b={open} br={br} onClose={() => setOpen(null)} onChanged={br.refresh} />}
     </div>

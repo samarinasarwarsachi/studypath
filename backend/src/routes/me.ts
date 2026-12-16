@@ -120,7 +120,11 @@ export default function meRoutes({ auth, storage }: Pick<AppDependencies, 'auth'
     if (req.body.file_id) {
       const fileId = v.id(req.body.file_id, 'file id');
       file = await one(
-        `select * from files where id=$1 and owner_id=$2 and status='ready' and deleted_at is null`,
+        `select * from files f
+         where f.id=$1 and f.status='ready' and f.deleted_at is null
+           and (f.owner_id=$2 or exists (
+             select 1 from public.file_references r where r.file_id=f.id and r.user_id=$2
+           ))`,
         [fileId, req.user.id],
       );
       if (!file) notFound('Ready image');
@@ -132,9 +136,24 @@ export default function meRoutes({ auth, storage }: Pick<AppDependencies, 'auth'
       file = await saveUpload({ db, storage, userId: req.user.id, file: req.file, idempotencyKey: req.headers['idempotency-key'] });
     }
     try {
-      await one('update user_profiles set avatar_file_id = $2 where user_id = $1', [req.user.id, file.id]);
+      await tx(async t => {
+        const previous = await t.one('select avatar_file_id from user_profiles where user_id=$1 for update', [req.user.id]);
+        await t.query('update user_profiles set avatar_file_id = $2 where user_id = $1', [req.user.id, file.id]);
+        if (previous?.avatar_file_id && previous.avatar_file_id !== file.id) {
+          await t.query(
+            `delete from public.file_references
+              where file_id=$1 and user_id=$2 and reference_kind='avatar' and source_id=$2::text`,
+            [previous.avatar_file_id, req.user.id],
+          );
+        }
+        await t.query(
+          `insert into public.file_references(file_id,user_id,reference_kind,source_id,display_name,mime_type)
+           values($1,$2,'avatar',$2::text,$3,$4) on conflict do nothing`,
+          [file.id, req.user.id, file.original_name, file.mime_type],
+        );
+      });
     } catch (err) {
-      await discardFile({ db, storage, fileRow: file });
+      await discardFile({ db, storage, fileRow: file, userId: req.user.id });
       throw err;
     }
     res.json(await profile(req.user.id, storage));

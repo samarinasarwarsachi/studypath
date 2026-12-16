@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { one, rows, query, tx } from '../db.js';
 import { wrap, bad, notFound } from '../middleware/errors.js';
-import { upload, saveUpload, discardFile, inspectUpload, copyFileForUser } from '../services/files.js';
+import { upload, saveUpload, discardFile, inspectUpload } from '../services/files.js';
 import { notify, notifyNewMessage } from '../services/notify.js';
 import { decrypt, encrypt } from '../services/crypto.js';
 import { createFileDeliveryUrl } from '../services/storage-delivery.js';
@@ -11,6 +11,11 @@ import type { AppDependencies } from '../types/app.js';
 
 const isBlocked = (db, a, b) => db.one(
   'select 1 from blocks where (blocker_id = $1 and blocked_id = $2) or (blocker_id = $2 and blocked_id = $1)', [a, b]);
+
+/** A GIF is stored as a normal text message: "::gif::<https link>". Only GIPHY's own image hosts are accepted. */
+export const GIF_PREFIX = '::gif::';
+const GIF_URL = /^https:\/\/media\d*\.giphy\.com\/[A-Za-z0-9_\-./=%~]+\.(gif|webp)(\?[A-Za-z0-9_=&.%~\-]*)?$/;
+const isGifBody = (body: string) => body.startsWith(GIF_PREFIX);
 
 const REQUEST_MAX_CHARS = 500;      // the first message to a stranger is a short request
 const NOTE_TEXT_MAX_CHARS = 20000;  // a shared text note
@@ -87,15 +92,45 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
   // Inbox: one row per ACCEPTED conversation, newest first, with unread flag (FR-33).
   // Message requests that are still waiting (or declined) live under /message-requests.
   r.get('/inbox', wrap(async (req, res) => {
+    await query(
+      `with latest as (
+         select c.id, c.user_low_id, c.user_high_id, m.sender_id, m.created_at
+           from conversations c
+           cross join lateral (
+             select sender_id, created_at from messages
+              where conversation_id = c.id and not is_removed
+              order by created_at desc, id desc limit 1
+           ) m
+          where $1 in (c.user_low_id, c.user_high_id) and c.status = 'accepted'
+            and not exists (
+              select 1 from blocks b
+               where (b.blocker_id = $1 and b.blocked_id = case when c.user_low_id = $1 then c.user_high_id else c.user_low_id end)
+                  or (b.blocker_id = case when c.user_low_id = $1 then c.user_high_id else c.user_low_id end and b.blocked_id = $1)
+            )
+       )
+       update conversations c
+          set last_delivered_low_at = case when c.user_low_id = $1
+                then greatest(coalesce(c.last_delivered_low_at, '-infinity'::timestamptz), latest.created_at)
+                else c.last_delivered_low_at end,
+              last_delivered_high_at = case when c.user_high_id = $1
+                then greatest(coalesce(c.last_delivered_high_at, '-infinity'::timestamptz), latest.created_at)
+                else c.last_delivered_high_at end
+         from latest
+        where c.id = latest.id and latest.sender_id <> $1
+          and latest.created_at > coalesce(
+            case when c.user_low_id = $1 then c.last_delivered_low_at else c.last_delivered_high_at end,
+            '-infinity'
+          )`, [req.user.id]);
     res.json(await rows(
-      `select pr.partner_id, u.username, m.body, (m.file_id is not null) as attachment, m.share_kind, m.created_at,
+      `select pr.partner_id, u.username, m.body, (m.file_id is not null) as attachment, m.attachment_mime, m.share_kind, m.created_at,
               (m.sender_id = $1) as mine,
               (m.sender_id <> $1 and m.created_at > coalesce(
                  case when c.user_low_id = $1 then c.last_read_low_at else c.last_read_high_at end, '-infinity')) as unread
          from conversations c
          cross join lateral (select case when c.user_low_id = $1 then c.user_high_id else c.user_low_id end as partner_id) pr
          join users u on u.id = pr.partner_id
-         join lateral (select * from messages mm where mm.conversation_id = c.id and not mm.is_removed
+         join lateral (select mm.*, ff.mime_type as attachment_mime from messages mm left join files ff on ff.id = mm.file_id
+                        where mm.conversation_id = c.id and not mm.is_removed
                         order by mm.created_at desc, mm.id desc limit 1) m on true
         where $1 in (c.user_low_id, c.user_high_id) and c.status = 'accepted'
           and not exists (select 1 from blocks b where (b.blocker_id = $1 and b.blocked_id = pr.partner_id)
@@ -108,6 +143,38 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
   // dir=from : requests I sent that are still waiting, or were declined
   r.get('/message-requests', wrap(async (req, res) => {
     const dir = v.oneOf(req.query.dir ?? 'to', ['to', 'from'], 'dir');
+    if (dir === 'to') {
+      await query(
+        `with first_request as (
+           select c.id, c.user_low_id, c.user_high_id, m.sender_id, m.created_at
+             from conversations c
+             cross join lateral (
+               select sender_id, created_at from messages
+                where conversation_id = c.id and not is_removed
+                order by created_at, id limit 1
+             ) m
+            where $1 in (c.user_low_id, c.user_high_id)
+              and c.status = 'pending' and c.initiated_by <> $1
+              and not exists (
+                select 1 from blocks b
+                 where (b.blocker_id = $1 and b.blocked_id = case when c.user_low_id = $1 then c.user_high_id else c.user_low_id end)
+                    or (b.blocker_id = case when c.user_low_id = $1 then c.user_high_id else c.user_low_id end and b.blocked_id = $1)
+              )
+         )
+         update conversations c
+            set last_delivered_low_at = case when c.user_low_id = $1
+                  then greatest(coalesce(c.last_delivered_low_at, '-infinity'::timestamptz), first_request.created_at)
+                  else c.last_delivered_low_at end,
+                last_delivered_high_at = case when c.user_high_id = $1
+                  then greatest(coalesce(c.last_delivered_high_at, '-infinity'::timestamptz), first_request.created_at)
+                  else c.last_delivered_high_at end
+           from first_request
+          where c.id = first_request.id and first_request.sender_id <> $1
+            and first_request.created_at > coalesce(
+              case when c.user_low_id = $1 then c.last_delivered_low_at else c.last_delivered_high_at end,
+              '-infinity'
+            )`, [req.user.id]);
+    }
     res.json(await rows(
       `select pr.peer_id, u.username, t.name as tier, c.status, c.created_at,
               m.body, (m.file_id is not null) as attachment, m.share_kind, m.created_at as sent_at
@@ -173,33 +240,110 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
     if (!conv) return res.json([]);
     const list = (await rows(
       `select * from (
-         select m.id, m.sender_id, m.body, m.share_kind, m.created_at, f.id as file_id,
+         select m.id, m.sender_id, case when m.is_removed then null else m.body end as body,
+           case when m.is_removed then null else m.share_kind end as share_kind,
+           m.is_removed, m.reply_to_id, m.created_at, f.id as file_id,
+                case when m.sender_id = $2 then
+                  case
+                    when (case when c.user_low_id = $2 then c.last_read_high_at else c.last_read_low_at end) >= m.created_at then 'seen'
+                    when (case when c.user_low_id = $2 then c.last_delivered_high_at else c.last_delivered_low_at end) >= m.created_at then 'delivered'
+                    else 'sent'
+                  end
+                end as delivery_state,
                 f.storage_key, f.storage_provider, f.original_name, f.mime_type,
+                r.display_name as reference_name, r.mime_type as reference_mime,
+           rm.sender_id as reply_to_sender_id,
+           case when rm.is_removed then null else rm.body end as reply_to_body,
+           rm.is_removed as reply_to_is_removed, ru.username as reply_to_username,
+           case when rm.is_removed then null else rm.share_kind end as reply_to_share_kind,
+           rrf.original_name as reply_to_file_name,
                 rr.id as request_id, rr.rating as request_rating,
                 (rr.requester_id = $2 and rr.status = 'sent' and rr.rating is null) as can_rate
-           from messages m left join files f on f.id = m.file_id
-                and f.deleted_at is null and f.status = 'ready'
+           from messages m
+           join conversations c on c.id = m.conversation_id
+           left join files f on f.id = m.file_id and not m.is_removed
+           and f.deleted_at is null and f.status = 'ready'
+           left join messages rm on rm.id = m.reply_to_id
+           left join users ru on ru.id = rm.sender_id
+           left join files rrf on rrf.id = rm.file_id and not rm.is_removed
+             and rrf.deleted_at is null and rrf.status = 'ready'
+           left join lateral (
+             select fr.display_name, fr.mime_type
+               from public.file_references fr
+              where fr.file_id = m.file_id
+                and fr.user_id = $2
+                and fr.reference_kind = 'dm'
+                and fr.source_id = m.id::text
+              limit 1
+           ) r on true
            left join resource_requests rr on rr.delivered_message_id = m.id
-          where m.conversation_id = $1 and not m.is_removed
+          where m.conversation_id = $1
           order by m.created_at desc, m.id desc limit 200) x
         order by created_at, id`, [conv.id, req.user.id]));
     await query(
       `update conversations set ${conv.user_low_id === req.user.id ? 'last_read_low_at' : 'last_read_high_at'} = now() where id = $1`, [conv.id]);
-    res.json(await Promise.all(list.map(async ({ file_id, storage_key, storage_provider, original_name, mime_type, ...m }) => ({
+  res.json(await Promise.all(list.map(async ({
+    file_id,
+    storage_key,
+    storage_provider,
+    original_name,
+    mime_type,
+    reference_name,
+    reference_mime,
+    reply_to_sender_id,
+    reply_to_body,
+    reply_to_is_removed,
+    reply_to_username,
+    reply_to_share_kind,
+    reply_to_file_name,
+    ...m
+  }) => ({
       ...m,
-      attachment: file_id && storage_key
-        ? await createFileDeliveryUrl({ id: file_id, storage_key, storage_provider, original_name, mime_type }, req.user.id, storage)
+    attachment: !m.is_removed && file_id && storage_key
+      ? await createFileDeliveryUrl({
+        id: file_id,
+        storage_key,
+        storage_provider,
+        original_name: reference_name || original_name,
+        mime_type: reference_mime || mime_type,
+      }, req.user.id, storage)
         : null,
-      attachment_name: original_name ?? null,
-      attachment_file_id: file_id ?? null, // lets the app ask for a fresh link when a signed link has expired
-      attachment_mime: mime_type ?? null,
-    }))));
+    attachment_name: m.is_removed ? null : reference_name || original_name || null,
+      attachment_file_id: m.is_removed ? null : file_id ?? null, // lets the app ask for a fresh link when a signed link has expired
+    attachment_mime: reference_mime || mime_type || null,
+    reply_to: m.reply_to_id ? {
+      id: m.reply_to_id,
+      sender_id: reply_to_sender_id,
+      body: reply_to_body,
+      is_removed: reply_to_is_removed,
+      username: reply_to_username,
+      share_kind: reply_to_share_kind,
+      attachment_name: reply_to_file_name,
+    } : null,
+  }))));
+  }));
+
+  // Unsend one of my own messages. Keep the row so replies and conversation history remain consistent.
+  r.delete('/messages/:id', limit({ max: 120, key: byUser }), wrap(async (req, res) => {
+    const id = v.id(req.params.id, 'message id');
+    const message = await one(
+      `select m.sender_id from messages m
+        join conversations c on c.id = m.conversation_id
+       where m.id = $1 and $2 in (c.user_low_id, c.user_high_id)`,
+      [id, req.user.id],
+    );
+    if (!message) notFound('Message');
+    if (message.sender_id !== req.user.id) bad('You can only unsend your own messages', 403);
+    await query('update messages set is_removed = true where id = $1 and sender_id = $2', [id, req.user.id]);
+    res.json({ ok: true });
   }));
 
   r.post('/messages/:uid', limit({ max: 300, key: byUser }), upload.single('file'), wrap(async (req, res) => {
     const other = v.uuid(req.params.uid, 'user id');
     if (other === req.user.id) bad('You cannot message yourself');
     const body = v.str(req.body.body ?? '', { name: 'Message', max: 4000 });
+    const replyToId = req.body.reply_to_id ? v.id(req.body.reply_to_id, 'reply_to_id') : null;
+    if (isGifBody(body) && req.file) bad('A GIF cannot be sent together with a file');
     const hasAttachment = !!req.file || !!req.body.file_id;
     if (!body && !hasAttachment) bad('Empty message');
     // Shared PDF / text note: 'book' and 'paper' must be a PDF, 'note' is a PDF or plain text. Anything else is a normal message.
@@ -217,7 +361,11 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
     if (req.body.file_id) {
       const fileId = v.id(req.body.file_id, 'file id');
       fileRow = await one(
-        `select * from files where id=$1 and owner_id=$2 and status='ready' and deleted_at is null`,
+        `select * from files f
+         where f.id=$1 and f.status='ready' and f.deleted_at is null
+           and (f.owner_id=$2 or exists (
+             select 1 from public.file_references r where r.file_id=f.id and r.user_id=$2
+           ))`,
         [fileId, req.user.id],
       );
       if (!fileRow) notFound('Ready file');
@@ -236,28 +384,52 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
         bad('Notes must be shared as a PDF or text file');
       }
     }
-    try {
-      const msg = await tx(async t => {
-        const { conv, isRequest, accepted } = await openConversation(t, req.user.id, other);
-        if (isRequest && body.length > REQUEST_MAX_CHARS) bad(`Keep your message request under ${REQUEST_MAX_CHARS} characters`);
-        const m = await t.one(
-          `insert into messages(conversation_id, sender_id, body, file_id, share_kind) values ($1,$2,$3,$4,$5)
-           returning id, sender_id, body, share_kind, created_at`, [conv.id, req.user.id, body || null, fileRow?.id ?? null, shareKind]);
+    const fileReady = fileRow?.status === 'ready';
+    const discardAndRethrow = async (err: unknown): Promise<never> => {
+      await discardFile({ db, storage, fileRow, userId: req.user.id });
+      throw err;
+    };
+    const attachment = await (fileReady
+      ? createFileDeliveryUrl(fileRow, req.user.id, storage)
+      : Promise.resolve(null)
+    ).catch(discardAndRethrow);
+    const msg = await tx(async t => {
+      const { conv, isRequest, accepted } = await openConversation(t, req.user.id, other);
+      if (replyToId && !(await t.one(
+        'select 1 from messages where id = $1 and conversation_id = $2 and not is_removed',
+        [replyToId, conv.id],
+      ))) bad('The message you are replying to is no longer available', 409);
+      if (isGifBody(body)) {
+        if (!GIF_URL.test(body.slice(GIF_PREFIX.length).trim()) || body.length > 600) bad('This GIF link is not allowed');
+        if (isRequest) bad('Send a text message first. GIFs and voice messages are available once your request is accepted.');
+      }
+      if (isRequest && body.length > REQUEST_MAX_CHARS) bad(`Keep your message request under ${REQUEST_MAX_CHARS} characters`);
+      const m = await t.one(
+        `insert into messages(conversation_id, sender_id, body, file_id, share_kind, reply_to_id)
+         values ($1,$2,$3,$4,$5,$6)
+         returning id, sender_id, body, share_kind, reply_to_id, created_at`,
+        [conv.id, req.user.id, body || null, fileRow?.id ?? null, shareKind, replyToId]);
+      if (fileRow?.id) {
         await t.query(
-          `update conversations set last_message_at = $2, ${conv.user_low_id === req.user.id ? 'last_read_low_at' : 'last_read_high_at'} = $2 where id = $1`,
-          [conv.id, m.created_at]);
-        if (isRequest) await notify(t, { userId: other, actorId: req.user.id, type: 'new_message', message: `${req.user.username} sent you a message request`, messageId: m.id });
-        else if (accepted) await notify(t, { userId: other, actorId: req.user.id, type: 'new_message', message: `${req.user.username} accepted your message request and replied`, messageId: m.id });
-        else await notifyNewMessage(t, { userId: other, actorId: req.user.id, messageId: m.id, username: req.user.username });
-        return { ...m, status: conv.status };
-      });
-      const fileReady = fileRow?.status === 'ready';
-      res.status(201).json({
-        ...msg,
-        attachment: fileReady ? await createFileDeliveryUrl(fileRow, req.user.id, storage) : null,
-        attachment_name: fileReady ? fileRow.original_name : null,
-      });
-    } catch (err) { await discardFile({ db, storage, fileRow }); throw err; }
+          `insert into public.file_references(file_id,user_id,reference_kind,source_id)
+           values ($1,$2,'dm',$3),($1,$4,'dm',$3)
+           on conflict do nothing`,
+          [fileRow.id, req.user.id, m.id.toString(), other],
+        );
+      }
+      await t.query(
+        `update conversations set last_message_at = $2, ${conv.user_low_id === req.user.id ? 'last_read_low_at' : 'last_read_high_at'} = $2 where id = $1`,
+        [conv.id, m.created_at]);
+      if (isRequest) await notify(t, { userId: other, actorId: req.user.id, type: 'new_message', message: `${req.user.username} sent you a message request`, messageId: m.id });
+      else if (accepted) await notify(t, { userId: other, actorId: req.user.id, type: 'new_message', message: `${req.user.username} accepted your message request and replied`, messageId: m.id });
+      else await notifyNewMessage(t, { userId: other, actorId: req.user.id, messageId: m.id, username: req.user.username });
+      return { ...m, status: conv.status };
+    }).catch(discardAndRethrow);
+    res.status(201).json({
+      ...msg,
+      attachment,
+      attachment_name: fileReady ? fileRow.original_name : null,
+    });
   }));
 
   // ---- Share a book / research paper from MY OWN library (a PDF I already uploaded to Books or Research) in a chat.
@@ -266,14 +438,20 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
     if (other === req.user.id) bad('You cannot message yourself');
     const resourceId = v.id(req.body.resource_id, 'resource id');
     const caption = v.str(req.body.body ?? '', { name: 'Message', max: REQUEST_MAX_CHARS });
+    const replyToId = req.body.reply_to_id ? v.id(req.body.reply_to_id, 'reply_to_id') : null;
     if (!(await one(`select 1 from users where id = $1 and status = 'active'`, [other]))) notFound('User');
     if (await isBlocked({ one }, req.user.id, other)) bad('Not allowed', 403);
 
     const item = await one(
-      `select r.type, f.id as file_id, f.mime_type
+      `select r.type, f.id as file_id,
+              coalesce(fr.mime_type, f.mime_type) as mime_type,
+              coalesce(fr.display_name, f.original_name) as original_name
          from user_resources ur
          join resources r on r.id = ur.resource_id
          join files f on f.id = ur.file_id and f.deleted_at is null and f.status = 'ready'
+         left join public.file_references fr
+           on fr.file_id=f.id and fr.user_id=ur.user_id
+          and fr.reference_kind='library' and fr.source_id=ur.resource_id::text
         where ur.user_id = $1 and ur.resource_id = $2`, [req.user.id, resourceId]);
     if (!item) bad('This item has no stored file in your library yet. Open it in Books or Research and upload the PDF first.', 404);
     if (item.mime_type !== 'application/pdf') bad('Only PDF files can be shared from your library');
@@ -281,9 +459,21 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
 
     const msg = await tx(async t => {
       const { conv, isRequest, accepted } = await openConversation(t, req.user.id, other);
+      if (replyToId && !(await t.one(
+        'select 1 from messages where id = $1 and conversation_id = $2 and not is_removed',
+        [replyToId, conv.id],
+      ))) bad('The message you are replying to is no longer available', 409);
       const m = await t.one(
-        `insert into messages(conversation_id, sender_id, body, file_id, share_kind) values ($1,$2,$3,$4,$5)
-         returning id, sender_id, body, share_kind, created_at`, [conv.id, req.user.id, caption || null, item.file_id, shareKind]);
+        `insert into messages(conversation_id, sender_id, body, file_id, share_kind, reply_to_id)
+         values ($1,$2,$3,$4,$5,$6)
+         returning id, sender_id, body, share_kind, reply_to_id, created_at`,
+        [conv.id, req.user.id, caption || null, item.file_id, shareKind, replyToId]);
+      await t.query(
+        `insert into public.file_references(file_id,user_id,reference_kind,source_id,display_name,mime_type)
+         values ($1,$2,'dm',$3,$5,$6),($1,$4,'dm',$3,$5,$6)
+         on conflict do nothing`,
+        [item.file_id, req.user.id, m.id.toString(), other, item.original_name, item.mime_type],
+      );
       await t.query(
         `update conversations set last_message_at = $2, ${conv.user_low_id === req.user.id ? 'last_read_low_at' : 'last_read_high_at'} = $2 where id = $1`,
         [conv.id, m.created_at]);
@@ -301,6 +491,7 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
     if (other === req.user.id) bad('You cannot message yourself');
     const noteId = v.id(req.body.note_id);
     const caption = v.str(req.body.body ?? '', { name: 'Message', max: REQUEST_MAX_CHARS });
+    const replyToId = req.body.reply_to_id ? v.id(req.body.reply_to_id, 'reply_to_id') : null;
     if (!(await one(`select 1 from users where id = $1 and status = 'active'`, [other]))) notFound('User');
     if (await isBlocked({ one }, req.user.id, other)) bad('Not allowed', 403);
 
@@ -328,9 +519,31 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
 
     const msg = await tx(async t => {
       const { conv, isRequest, accepted } = await openConversation(t, req.user.id, other);
+      if (replyToId && !(await t.one(
+        'select 1 from messages where id = $1 and conversation_id = $2 and not is_removed',
+        [replyToId, conv.id],
+      ))) bad('The message you are replying to is no longer available', 409);
       const m = await t.one(
-        `insert into messages(conversation_id, sender_id, body, file_id, share_kind) values ($1,$2,$3,$4,$5)
-         returning id, sender_id, body, share_kind, created_at`, [conv.id, req.user.id, body, fileId, shareKind]);
+        `insert into messages(conversation_id, sender_id, body, file_id, share_kind, reply_to_id)
+         values ($1,$2,$3,$4,$5,$6)
+         returning id, sender_id, body, share_kind, reply_to_id, created_at`,
+        [conv.id, req.user.id, body, fileId, shareKind, replyToId]);
+      if (fileId) {
+        await t.query(
+          `insert into public.file_references(file_id,user_id,reference_kind,source_id,display_name,mime_type)
+           select $1,$2,'dm',$3,$4,f.mime_type
+             from public.files f where f.id=$1
+           on conflict do nothing`,
+          [fileId, req.user.id, m.id.toString(), note.title || null],
+        );
+        await t.query(
+          `insert into public.file_references(file_id,user_id,reference_kind,source_id,display_name,mime_type)
+           select $1,$2,'dm',$3,$4,f.mime_type
+             from public.files f where f.id=$1
+           on conflict do nothing`,
+          [fileId, other, m.id.toString(), note.title || null],
+        );
+      }
       await t.query(
         `update conversations set last_message_at = $2, ${conv.user_low_id === req.user.id ? 'last_read_low_at' : 'last_read_high_at'} = $2 where id = $1`,
         [conv.id, m.created_at]);
@@ -349,32 +562,24 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
   r.post('/messages/:id/save', limit({ max: 60, key: byUser }), wrap(async (req, res) => {
     const id = v.id(req.params.id);
     const m = await one(
-      `select m.id, m.body, m.file_id, m.share_kind, f.original_name
+      `select m.id, m.body, m.file_id, m.share_kind,
+              coalesce(fr.display_name, f.original_name) as original_name,
+              coalesce(fr.mime_type, f.mime_type) as mime_type
          from messages m
          join conversations c on c.id = m.conversation_id
-         left join files f on f.id = m.file_id and f.deleted_at is null
+         left join files f on f.id = m.file_id and f.deleted_at is null and f.status = 'ready'
+         left join lateral (
+           select r.display_name, r.mime_type from public.file_references r
+            where r.file_id = m.file_id and r.user_id = $2
+              and r.reference_kind = 'dm' and r.source_id = m.id::text
+            limit 1
+         ) fr on true
         where m.id = $1 and not m.is_removed and $2 in (c.user_low_id, c.user_high_id) and m.sender_id <> $2`, [id, req.user.id]);
     if (!m) notFound('Message');
     if (!m.share_kind) bad('This message cannot be saved');
     if (m.share_kind === 'paper') bad('Research papers are read-only. You can read this paper here, but it cannot be saved or changed.', 403);
     if (m.file_id && !m.original_name) bad('The file is no longer available', 410);
     const baseName = m.original_name ? String(m.original_name).replace(/\.pdf$/i, '') : '';
-
-    // The shared file belongs to the SENDER. Saving gives me my OWN copy (owned by me), so it shows up in my library,
-    // opens in the reader, and is still there if the sender deletes theirs. If the copy cannot be made
-    // (an unreadable or very large object) I keep a reference to the original instead.
-    let myFileId: number | null = m.file_id;
-    if (m.file_id) {
-      const src = await one(
-        `select id, owner_id, storage_key, storage_provider, original_name, mime_type
-           from files where id = $1 and deleted_at is null and status = 'ready'`, [m.file_id]);
-      if (!src) bad('The file is no longer available', 410);
-      if (src.owner_id === req.user.id) myFileId = src.id;
-      else {
-        const copy = await copyFileForUser({ db: { one, query }, storage, source: src, userId: req.user.id, idempotencyKey: `message-save-${m.id}` });
-        myFileId = copy ? copy.id : src.id;
-      }
-    }
 
     if (m.share_kind === 'book') {
       if (!m.file_id) bad('There is no file to save');
@@ -385,24 +590,29 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
           `insert into resources(type, title, author) values ('book', $1, $2)
            on conflict (type, lower(title), lower(coalesce(author,''))) do update set title = resources.title
            returning id`, [title, author || null])).id;
-        await t.query(
+        const saved = await t.one(
           `insert into user_resources(user_id, resource_id, file_id) values ($1,$2,$3)
-           on conflict (user_id, resource_id) do update set file_id = case
-             when user_resources.file_id is null
-               or not exists (select 1 from files f where f.id = user_resources.file_id and f.owner_id = $1 and f.deleted_at is null)
-             then excluded.file_id else user_resources.file_id end`,
-          [req.user.id, rid, myFileId]);
+           on conflict (user_id, resource_id) do update set file_id = coalesce(user_resources.file_id, excluded.file_id)
+           returning file_id`,
+          [req.user.id, rid, m.file_id]);
+        await t.query(
+          `insert into public.file_references(file_id,user_id,reference_kind,source_id,display_name,mime_type)
+           select f.id,$2,'library',$3,f.original_name,f.mime_type
+             from public.files f where f.id=$1
+           on conflict do nothing`,
+          [saved.file_id, req.user.id, rid.toString()],
+        );
         return rid;
       });
       return res.json({ ok: true, kind: 'book', id: resourceId, title });
     }
 
     // share_kind === 'note'
-    if (!myFileId && !m.body) bad('There is nothing to save');
+    if (!m.file_id && !m.body) bad('There is nothing to save');
     const collection = v.str(req.body.collection || 'Shared Notes', { name: 'Collection', min: 1, max: 30 }).replace(/\s+/g, ' ');
     const title = v.str(req.body.title || baseName, { name: 'Title', max: 150 });
-    if (myFileId && await one(
-      `select 1 from notes n join note_collections c on c.id = n.collection_id where c.user_id = $1 and n.file_id = $2`, [req.user.id, myFileId])) {
+    if (m.file_id && await one(
+      `select 1 from notes n join note_collections c on c.id = n.collection_id where c.user_id = $1 and n.file_id = $2`, [req.user.id, m.file_id])) {
       bad('This note is already saved in your Notes', 409);
     }
     const note = await tx(async t => {
@@ -411,10 +621,18 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
          on conflict (user_id, course_code) do update set course_code = excluded.course_code returning id`, [req.user.id, collection]);
       await t.query('select pg_advisory_xact_lock($1)', [col.id]);
       const { n } = await t.one('select coalesce(max(lecture_no), 0) + 1 as n from notes where collection_id = $1', [col.id]);
-      return t.one(
+      const saved = await t.one(
         `insert into notes(collection_id, file_id, title, lecture_no, paper, paper_color, content)
          values ($1,$2,$3,$4,'plain'::paper_type,'#FFFFFF',$5) returning id, title`,
-        [col.id, myFileId, title || `Lecture_${n}`, n, myFileId ? null : encrypt(textToHtml(m.body), req.user.id)]);
+        [col.id, m.file_id, title || `Lecture_${n}`, n, m.file_id ? null : encrypt(textToHtml(m.body), req.user.id)]);
+      if (m.file_id) {
+        await t.query(
+          `insert into public.file_references(file_id,user_id,reference_kind,source_id,display_name,mime_type)
+           values($1,$2,'note',$3,$4,$5) on conflict do nothing`,
+          [m.file_id, req.user.id, saved.id.toString(), m.original_name, m.mime_type],
+        );
+      }
+      return saved;
     });
     res.json({ ok: true, kind: 'note', id: note.id, title: note.title, collection });
   }));
