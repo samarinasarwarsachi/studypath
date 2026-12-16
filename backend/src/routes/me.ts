@@ -112,6 +112,7 @@ export default function meRoutes({ auth, storage }: Pick<AppDependencies, 'auth'
   }));
 
  
+
 r.post('/me/avatar', limit({ max: 10, key: byUser }), upload.single('file'), wrap(async (req, res) => {
   if (!req.body.file_id && (!req.file || !['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(extOf(req.file.originalname)))) {
     bad('Choose a PNG, JPEG, GIF, or WebP profile picture');
@@ -120,7 +121,6 @@ r.post('/me/avatar', limit({ max: 10, key: byUser }), upload.single('file'), wra
   const db = { one, query };
   let file;
 
-  // Existing file selection: keep the original validation.
   if (req.body.file_id) {
     const fileId = v.id(req.body.file_id, 'file id');
 
@@ -128,7 +128,8 @@ r.post('/me/avatar', limit({ max: 10, key: byUser }), upload.single('file'), wra
       `select * from files f
        where f.id=$1 and f.status='ready' and f.deleted_at is null
          and (f.owner_id=$2 or exists (
-           select 1 from public.file_references r where r.file_id=f.id and r.user_id=$2
+           select 1 from public.file_references r
+           where r.file_id=f.id and r.user_id=$2
          ))`,
       [fileId, req.user.id],
     );
@@ -154,7 +155,7 @@ r.post('/me/avatar', limit({ max: 10, key: byUser }), upload.single('file'), wra
       });
     }
 
-    stage = 'profile_update_transaction';
+    stage = 'lock_profile';
 
     await tx(async t => {
       const previous = await t.one(
@@ -162,12 +163,16 @@ r.post('/me/avatar', limit({ max: 10, key: byUser }), upload.single('file'), wra
         [req.user.id],
       );
 
+      stage = 'update_avatar';
+
       await t.query(
         'update user_profiles set avatar_file_id = $2 where user_id = $1',
         [req.user.id, file.id],
       );
 
       if (previous?.avatar_file_id && previous.avatar_file_id !== file.id) {
+        stage = 'remove_previous_reference';
+
         await t.query(
           `delete from public.file_references
            where file_id = $1
@@ -177,6 +182,8 @@ r.post('/me/avatar', limit({ max: 10, key: byUser }), upload.single('file'), wra
           [previous.avatar_file_id, req.user.id],
         );
       }
+
+      stage = 'insert_avatar_reference';
 
       await t.query(
         `insert into public.file_references(
@@ -190,11 +197,13 @@ r.post('/me/avatar', limit({ max: 10, key: byUser }), upload.single('file'), wra
 
     stage = 'profile_response';
 
-    res.json(await profile(req.user.id, storage));
+    return res.json(await profile(req.user.id, storage));
 
   } catch (err) {
-    // Only discard the uploaded file if the database transaction failed.
-    if (stage === 'profile_update_transaction' && file) {
+    if (
+      ['lock_profile', 'update_avatar', 'remove_previous_reference', 'insert_avatar_reference'].includes(stage)
+      && file
+    ) {
       await discardFile({
         db,
         storage,
@@ -206,6 +215,7 @@ r.post('/me/avatar', limit({ max: 10, key: byUser }), upload.single('file'), wra
     const error = err as {
       code?: string;
       constraint?: string;
+      message?: string;
       status?: number;
       statusCode?: number;
     };
@@ -225,6 +235,9 @@ r.post('/me/avatar', limit({ max: 10, key: byUser }), upload.single('file'), wra
       diagnostic: {
         stage,
         code: pgCode,
+        message: typeof error?.message === 'string'
+          ? error.message.slice(0, 200)
+          : null,
         constraint: error?.constraint || null,
       },
     });
