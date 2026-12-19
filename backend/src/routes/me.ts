@@ -74,7 +74,25 @@ export default function meRoutes({ auth, storage }: Pick<AppDependencies, 'auth'
     await tx(t => t.query(TOUCH_STREAK, [req.user.id]));
     res.json(await profile(req.user.id, storage));
   }));
+// Check username availability while editing profile
+// Check username availability while editing profile
+r.get(
+  '/me/username-availability',
+  limit({ max: 60, windowMs: 15 * 60 * 1000, key: byUser }),
+  wrap(async (req, res) => {
+    const username = v.username(req.query.username);
 
+    const existing = await one(
+      `SELECT 1
+         FROM users
+        WHERE username = $1
+          AND id <> $2`,
+      [username, req.user.id],
+    );
+
+    res.json({ available: !existing });
+  }),
+);
   r.patch('/me', wrap(async (req, res) => {
     const { bio, status, sharing, theme, username, full_name } = req.body;
     const sets = [], params = [req.user.id], userSets = [], userParams = [req.user.id];

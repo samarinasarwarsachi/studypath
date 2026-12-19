@@ -1,46 +1,98 @@
-import { THEMES, applyTheme, getSavedThemeId } from './themes';
-import type { ThemeDefinition } from './themes';
-import React, { useState, useEffect, useRef } from 'react';
-import { Link, useParams, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
-import { api, logout, useLoad, validateMultipartFile, type MultipartCategory } from './api';
-import { MultipartUploadStatus, useMultipartUpload } from './MultipartUploadControl';
-import { GOALS } from './content';
-import Landing from './Landing';
-import lampFinal from './assets/lamp_final.png';
+import { THEMES, applyTheme, getSavedThemeId } from "./themes";
+import type { ThemeDefinition } from "./themes";
+import React, { useState, useEffect, useRef } from "react";
+import {
+  Link,
+  useParams,
+  useNavigate,
+  useLocation,
+  useSearchParams,
+} from "react-router-dom";
+import {
+  api,
+  logout,
+  useLoad,
+  validateMultipartFile,
+  type MultipartCategory,
+} from "./api";
+import {
+  MultipartUploadStatus,
+  useMultipartUpload,
+} from "./MultipartUploadControl";
+import { GOALS } from "./content";
+import Landing from "./Landing";
+import lampFinal from "./assets/lamp_final.png";
 
-const L = (x: any): any[] => Array.isArray(x) ? x : [];
+const L = (x: any): any[] => (Array.isArray(x) ? x : []);
 const ago = (d: string | number | Date) => {
   const m = Math.round((Date.now() - new Date(d).getTime()) / 6e4);
-  return m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + 'h ago' : Math.round(m / 1440) + 'd ago';
+  return m < 60
+    ? m + " min ago"
+    : m < 1440
+      ? Math.round(m / 60) + "h ago"
+      : Math.round(m / 1440) + "d ago";
 };
-const Err = ({ e }: { e?: string }) => e ? <p className="err">{e}</p> : null;
-const Back = () => { const n = useNavigate(); return <button className="ci" onClick={() => n(-1)}>‹</button>; };
-const Modal = ({ onClose, children }: { onClose: () => void; children: React.ReactNode }) => (
-  <div className="modal"><div className="mbox"><button className="ci" onClick={onClose}>‹</button>{children}</div></div>
+const Err = ({ e }: { e?: string }) => (e ? <p className="err">{e}</p> : null);
+const Back = () => {
+  const n = useNavigate();
+  return (
+    <button className="ci" onClick={() => n(-1)}>
+      ‹
+    </button>
+  );
+};
+const Modal = ({
+  onClose,
+  children,
+}: {
+  onClose: () => void;
+  children: React.ReactNode;
+}) => (
+  <div className="modal">
+    <div className="mbox">
+      <button className="ci" onClick={onClose}>
+        ‹
+      </button>
+      {children}
+    </div>
+  </div>
 );
 
-type MenuItem = { label: string; icon: string; onClick: () => void; danger?: boolean };
+type MenuItem = {
+  label: string;
+  icon: string;
+  onClick: () => void;
+  danger?: boolean;
+};
 const KebabMenu = ({ items }: { items: MenuItem[] }) => {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
-    const close = (e: Event) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false); };
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
-    document.addEventListener('mousedown', close);
-    document.addEventListener('touchstart', close);
-    document.addEventListener('keydown', esc);
+    const close = (e: Event) => {
+      if (ref.current && !ref.current.contains(e.target as Node))
+        setOpen(false);
+    };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("touchstart", close);
+    document.addEventListener("keydown", esc);
     return () => {
-      document.removeEventListener('mousedown', close);
-      document.removeEventListener('touchstart', close);
-      document.removeEventListener('keydown', esc);
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("touchstart", close);
+      document.removeEventListener("keydown", esc);
     };
   }, [open]);
   return (
     <div
       ref={ref}
       className="kebab"
-      onClick={e => { e.preventDefault(); e.stopPropagation(); }}
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      }}
     >
       <button
         type="button"
@@ -48,21 +100,25 @@ const KebabMenu = ({ items }: { items: MenuItem[] }) => {
         aria-label="More options"
         aria-haspopup="menu"
         aria-expanded={open}
-        onClick={() => setOpen(o => !o)}
+        onClick={() => setOpen((o) => !o)}
       >
         ⋮
       </button>
       {open && (
         <div role="menu" className="kebab__menu">
-          {items.map(it => (
+          {items.map((it) => (
             <button
               key={it.label}
               type="button"
               role="menuitem"
-              className={`kebab__item${it.danger ? ' is-danger' : ''}`}
-              onClick={() => { setOpen(false); it.onClick(); }}
+              className={`kebab__item${it.danger ? " is-danger" : ""}`}
+              onClick={() => {
+                setOpen(false);
+                it.onClick();
+              }}
             >
-              <span>{it.icon}</span>{it.label}
+              <span>{it.icon}</span>
+              {it.label}
             </button>
           ))}
         </div>
@@ -70,110 +126,203 @@ const KebabMenu = ({ items }: { items: MenuItem[] }) => {
     </div>
   );
 };
-const ConfirmModal = ({ title, message, confirmLabel = 'Delete', busy, error, onConfirm, onClose }: {
-  title: string; message: React.ReactNode; confirmLabel?: string; busy?: boolean; error?: string;
-  onConfirm: () => void; onClose: () => void;
+const ConfirmModal = ({
+  title,
+  message,
+  confirmLabel = "Delete",
+  busy,
+  error,
+  onConfirm,
+  onClose,
+}: {
+  title: string;
+  message: React.ReactNode;
+  confirmLabel?: string;
+  busy?: boolean;
+  error?: string;
+  onConfirm: () => void;
+  onClose: () => void;
 }) => (
   <Modal onClose={() => !busy && onClose()}>
     <h3>{title}</h3>
-    <p style={{ fontSize: 14, color: 'var(--ink2)', marginBottom: 12 }}>{message}</p>
+    <p style={{ fontSize: 14, color: "var(--ink2)", marginBottom: 12 }}>
+      {message}
+    </p>
     <Err e={error} />
     <div className="row2" style={{ marginTop: 20 }}>
-      <button className="pill alt" onClick={onClose} disabled={busy}>Cancel</button>
+      <button className="pill alt" onClick={onClose} disabled={busy}>
+        Cancel
+      </button>
       <button className="pill danger" onClick={onConfirm} disabled={busy}>
-        {busy ? 'Deleting…' : confirmLabel}
+        {busy ? "Deleting…" : confirmLabel}
       </button>
     </div>
   </Modal>
 );
 
-const wordCount = (s: string) => s.trim() ? s.trim().split(/\s+/).length : 0;
-const Search = ({ v, set, ph, onEnter }: { v: string; set: (value: string) => void; ph: string; onEnter?: () => void }) => (
+const wordCount = (s: string) => (s.trim() ? s.trim().split(/\s+/).length : 0);
+const Search = ({
+  v,
+  set,
+  ph,
+  onEnter,
+}: {
+  v: string;
+  set: (value: string) => void;
+  ph: string;
+  onEnter?: () => void;
+}) => (
   <div className="search">
-    <input value={v} placeholder={ph} onChange={e => set(e.target.value)} onKeyDown={e => e.key === 'Enter' && onEnter && onEnter()} />
+    <input
+      value={v}
+      placeholder={ph}
+      onChange={(e) => set(e.target.value)}
+      onKeyDown={(e) => e.key === "Enter" && onEnter && onEnter()}
+    />
     <span>🔍</span>
   </div>
 );
 const Tiles = ({ list, to }: { list: any; to: (item: any) => string }) => (
-  <div className="grid">{L(list).map(c => <Link key={c.id || c.title} className="tile" to={to(c)}>{c.title}</Link>)}</div>
+  <div className="grid">
+    {L(list).map((c) => (
+      <Link key={c.id || c.title} className="tile" to={to(c)}>
+        {c.title}
+      </Link>
+    ))}
+  </div>
 );
-const Av = ({ n }: { n?: string }) => <div className="av">{(n || '?').slice(0, 2).replace(/^./, c => c.toUpperCase())}</div>;
+const Av = ({ n }: { n?: string }) => (
+  <div className="av">
+    {(n || "?").slice(0, 2).replace(/^./, (c) => c.toUpperCase())}
+  </div>
+);
 // Goals strip (logged-in Home). Data comes from content
-const Goals = () => <div className="goals">{GOALS.map((g: any) => <div key={g.id} className="goal"><span>{g.icon}</span><b>{g.label}</b></div>)}</div>;
+const Goals = () => (
+  <div className="goals">
+    {GOALS.map((g: any) => (
+      <div key={g.id} className="goal">
+        <span>{g.icon}</span>
+        <b>{g.label}</b>
+      </div>
+    ))}
+  </div>
+);
 
 // Your own picture: save it as src/assets/lamp.png (or .webp / .jpg / .svg) and it replaces
 // the drawing below automatically. Delete the file to go back to the drawing.
 const lampSrc = lampFinal;
-const Lamp = () => lampSrc ? <img className="lamp-img" src={lampSrc} alt="" /> : (
-  <svg width="120" height="120" viewBox="0 0 120 120">
-    <path d="M70 6c-22 0-36 14-36 30h72c0-16-14-30-36-30z" fill="#1d2a22" /><ellipse cx="70" cy="36" rx="30" ry="6" fill="#f2b64c" />
-    <path d="M104 34V16c0-8-6-12-16-12" stroke="#1d2a22" strokeWidth="5" fill="none" /><path d="M104 34v70" stroke="#1d2a22" strokeWidth="5" />
-    <rect x="88" y="104" width="30" height="6" rx="3" fill="#1d2a22" /><circle cx="52" cy="66" r="9" fill="#111" />
-    <path d="M42 100c0-18 6-26 12-26s12 8 12 26z" fill="#111" /><rect x="30" y="82" width="16" height="10" rx="2" fill="#e8b84a" />
-  </svg>
-);
+const Lamp = () =>
+  lampSrc ? (
+    <img className="lamp-img" src={lampSrc} alt="" />
+  ) : (
+    <svg width="120" height="120" viewBox="0 0 120 120">
+      <path d="M70 6c-22 0-36 14-36 30h72c0-16-14-30-36-30z" fill="#1d2a22" />
+      <ellipse cx="70" cy="36" rx="30" ry="6" fill="#f2b64c" />
+      <path
+        d="M104 34V16c0-8-6-12-16-12"
+        stroke="#1d2a22"
+        strokeWidth="5"
+        fill="none"
+      />
+      <path d="M104 34v70" stroke="#1d2a22" strokeWidth="5" />
+      <rect x="88" y="104" width="30" height="6" rx="3" fill="#1d2a22" />
+      <circle cx="52" cy="66" r="9" fill="#111" />
+      <path d="M42 100c0-18 6-26 12-26s12 8 12 26z" fill="#111" />
+      <rect x="30" y="82" width="16" height="10" rx="2" fill="#e8b84a" />
+    </svg>
+  );
 
 const paperStyle = (p: string, c: string) => ({
-  backgroundColor: c === 'peach' ? '#fdd8a8' : c === 'blue' ? '#8fd3f6' : '#fff',
-  backgroundImage: p === 'plain' ? 'none' : p === 'grid' ? 'linear-gradient(#bfe0e0 1px,transparent 1px),linear-gradient(90deg,#bfe0e0 1px,transparent 1px)' : 'linear-gradient(#e6b8c0 1px,transparent 1px),linear-gradient(90deg,#e6b8c0 1px,transparent 1px)',
-  backgroundSize: p === 'grid' ? '24px 24px' : '6px 6px'
+  backgroundColor:
+    c === "peach" ? "#fdd8a8" : c === "blue" ? "#8fd3f6" : "#fff",
+  backgroundImage:
+    p === "plain"
+      ? "none"
+      : p === "grid"
+        ? "linear-gradient(#bfe0e0 1px,transparent 1px),linear-gradient(90deg,#bfe0e0 1px,transparent 1px)"
+        : "linear-gradient(#e6b8c0 1px,transparent 1px),linear-gradient(90deg,#e6b8c0 1px,transparent 1px)",
+  backgroundSize: p === "grid" ? "24px 24px" : "6px 6px",
 });
-const COV = ['linear-gradient(#0e3b5c,#1b6a8f)', 'linear-gradient(#ff6b4a,#4b3f8f)', 'linear-gradient(#2e5a2e,#9c3b1b)', 'linear-gradient(#e8d8a8,#5a9a6a)', 'linear-gradient(#222,#a33)', '#7a5c8f'];
+const COV = [
+  "linear-gradient(#0e3b5c,#1b6a8f)",
+  "linear-gradient(#ff6b4a,#4b3f8f)",
+  "linear-gradient(#2e5a2e,#9c3b1b)",
+  "linear-gradient(#e8d8a8,#5a9a6a)",
+  "linear-gradient(#222,#a33)",
+  "#7a5c8f",
+];
 
 /* ---------- Landing / auth ---------- */
 // The page lives in Landing.tsx, the sign in/up popup in AuthModal.tsx.
-export const Auth = (props: Omit<React.ComponentProps<typeof Landing>, 'lamp'>) => <Landing {...props} lamp={<Lamp />} />;
+export const Auth = (
+  props: Omit<React.ComponentProps<typeof Landing>, "lamp">,
+) => <Landing {...props} lamp={<Lamp />} />;
 
 /* ---------- Home ---------- */
 const FLOW_STEPS = [
   {
-    to: '/courses',
-    label: 'Find a course',
-    sub: 'Browse playlists & Q&A',
-    paths: ['M22 10 12 5 2 10l10 5 10-5z', 'M6 12v5c3 2 9 2 12 0v-5'],
+    to: "/courses",
+    label: "Find a course",
+    sub: "Browse playlists & Q&A",
+    paths: ["M22 10 12 5 2 10l10 5 10-5z", "M6 12v5c3 2 9 2 12 0v-5"],
   },
   {
-    to: '/notes',
-    label: 'Organize notes',
-    sub: 'Notebooks & daily to-dos',
-    paths: ['M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z', 'M14 3v5h5', 'M9 13h6', 'M9 17h6'],
+    to: "/notes",
+    label: "Organize notes",
+    sub: "Notebooks & daily to-dos",
+    paths: [
+      "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z",
+      "M14 3v5h5",
+      "M9 13h6",
+      "M9 17h6",
+    ],
   },
   {
-    to: '/assistant',
-    label: 'Ask the AI',
-    sub: 'Explain a topic fast',
+    to: "/assistant",
+    label: "Ask the AI",
+    sub: "Explain a topic fast",
     center: true,
-    paths: ['M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z', 'M19 16l.7 1.8 1.8.7-1.8.7L19 21l-.7-1.8-1.8-.7 1.8-.7z'],
+    paths: [
+      "M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z",
+      "M19 16l.7 1.8 1.8.7-1.8.7L19 21l-.7-1.8-1.8-.7 1.8-.7z",
+    ],
   },
   {
-    to: '/books',
-    label: 'Build your shelf',
-    sub: 'Save books & papers',
-    paths: ['M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z', 'M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z'],
+    to: "/books",
+    label: "Build your shelf",
+    sub: "Save books & papers",
+    paths: [
+      "M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z",
+      "M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z",
+    ],
   },
   {
-    to: '/messages',
-    label: 'Study together',
-    sub: 'Chat & request resources',
-    paths: ['M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-3.6-.8L3 21l1.9-5.1A8.4 8.4 0 0 1 3.5 11.5 8.5 8.5 0 0 1 12 3a8.5 8.5 0 0 1 9 8.5Z', 'M8 10.5h8', 'M8 14h5'],
+    to: "/messages",
+    label: "Study together",
+    sub: "Chat & request resources",
+    paths: [
+      "M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-3.6-.8L3 21l1.9-5.1A8.4 8.4 0 0 1 3.5 11.5 8.5 8.5 0 0 1 12 3a8.5 8.5 0 0 1 9 8.5Z",
+      "M8 10.5h8",
+      "M8 14h5",
+    ],
   },
 ];
 
 export function Home({ me }: { me: any }) {
   const n = useNavigate();
-  const [q, setQ] = useState('');
-  const [pop] = useLoad('/courses');
-  const [mine] = useLoad('/my-courses');
+  const [q, setQ] = useState("");
+  const [pop] = useLoad("/courses");
+  const [mine] = useLoad("/my-courses");
 
-  const displayName = me?.full_name || me?.username || 'Student';
+  const displayName = me?.full_name || me?.username || "Student";
   const streak = Number(me?.streak || 0);
   const myCourses = L(mine);
   const featured = (myCourses.length ? myCourses : L(pop)).slice(0, 4);
-  const coursesTitle = 'Course Progress';
+  const coursesTitle = "Course Progress";
 
   const onSearch = (e: React.FormEvent) => {
     e.preventDefault();
-    n('/courses?q=' + encodeURIComponent(q));
+    n("/courses?q=" + encodeURIComponent(q));
   };
 
   return (
@@ -181,12 +330,18 @@ export function Home({ me }: { me: any }) {
       <section className="home-hero">
         <div className="home-hero__body">
           <h1>Welcome {displayName}</h1>
-          <p>{me?.bio || 'Pick up where you left off — explore courses, organize notes, and keep your study flow steady.'}</p>
+          <p>
+            {me?.bio ||
+              "Pick up where you left off — explore courses, organize notes, and keep your study flow steady."}
+          </p>
           <div className="home-hero__meta">
             <span className="home-streak">
-              🔥 {streak > 0 ? `${streak}-day streak` : 'Start your streak today'}
+              🔥{" "}
+              {streak > 0 ? `${streak}-day streak` : "Start your streak today"}
             </span>
-            <Link className="pill alt sm" to="/profile">Visit My Profile</Link>
+            <Link className="pill alt sm" to="/profile">
+              Visit My Profile
+            </Link>
           </div>
         </div>
         <div className="home-hero__art" aria-hidden="true">
@@ -201,15 +356,24 @@ export function Home({ me }: { me: any }) {
         </div>
         <div className="home-flow">
           <div className="home-flow__track">
-            {FLOW_STEPS.map(s => (
+            {FLOW_STEPS.map((s) => (
               <Link
                 key={s.to}
                 to={s.to}
-                className={`home-flow__step${s.center ? ' is-center' : ''}`}
+                className={`home-flow__step${s.center ? " is-center" : ""}`}
               >
                 <span className="home-flow__dot" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    {s.paths.map(d => <path key={d} d={d} />)}
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    {s.paths.map((d) => (
+                      <path key={d} d={d} />
+                    ))}
                   </svg>
                 </span>
                 <span className="home-flow__label">{s.label}</span>
@@ -223,19 +387,24 @@ export function Home({ me }: { me: any }) {
       <section className="home-sec">
         <div className="home-sec__head">
           <h2 className="home-sec__title">{coursesTitle}</h2>
-          <Link className="pill alt sm" to={myCourses.length ? '/courses' : '/courses?all=1'}>
+          <Link
+            className="pill alt sm"
+            to={myCourses.length ? "/courses" : "/courses?all=1"}
+          >
             See all
           </Link>
         </div>
         {featured.length ? (
           <div className="home-courses">
             {featured.map((c: any) => (
-              <Link key={c.id} className="home-course" to={'/courses/' + c.id}>
-                <span className="home-course__tag">{c.category || 'Course'}</span>
+              <Link key={c.id} className="home-course" to={"/courses/" + c.id}>
+                <span className="home-course__tag">
+                  {c.category || "Course"}
+                </span>
                 <div>
                   <div className="home-course__title">{c.title}</div>
                   <div className="home-course__desc">
-                    {c.description || 'Explore playlists, topics, and Q&A →'}
+                    {c.description || "Explore playlists, topics, and Q&A →"}
                   </div>
                 </div>
               </Link>
@@ -243,7 +412,9 @@ export function Home({ me }: { me: any }) {
           </div>
         ) : (
           <div className="card c">
-            <p style={{ margin: 0, color: 'var(--ink2)' }}>Courses will appear here once loaded.</p>
+            <p style={{ margin: 0, color: "var(--ink2)" }}>
+              Courses will appear here once loaded.
+            </p>
           </div>
         )}
       </section>
@@ -253,14 +424,18 @@ export function Home({ me }: { me: any }) {
           <h2 className="home-sec__title">Search</h2>
         </div>
         <form className="home-search" onSubmit={onSearch}>
-          <span className="home-search__icon" aria-hidden="true">🔍</span>
+          <span className="home-search__icon" aria-hidden="true">
+            🔍
+          </span>
           <input
             value={q}
             placeholder="Search courses, playlists, or topics…"
             aria-label="Search courses"
-            onChange={e => setQ(e.target.value)}
+            onChange={(e) => setQ(e.target.value)}
           />
-          <button type="submit" className="pill sm">Search</button>
+          <button type="submit" className="pill sm">
+            Search
+          </button>
         </form>
       </section>
     </div>
@@ -269,12 +444,18 @@ export function Home({ me }: { me: any }) {
 
 /* ---------- Profile ---------- */
 const TIER_MEDAL: Record<string, string> = {
-  Bronze: '🥉',
-  Silver: '🥈',
-  Golden: '🥇',
+  Bronze: "🥉",
+  Silver: "🥈",
+  Golden: "🥇",
 };
 
-export function Profile({ me, setMe }: { me: any; setMe: (profile: any) => void }) {
+export function Profile({
+  me,
+  setMe,
+}: {
+  me: any;
+  setMe: (profile: any) => void;
+}) {
   const [ed, setEd] = useState(false);
   const [f, setF] = useState<{
     full_name?: string;
@@ -282,70 +463,132 @@ export function Profile({ me, setMe }: { me: any; setMe: (profile: any) => void 
     bio?: string;
     status?: string;
   }>({});
-  const [er, setEr] = useState('');
+  const [er, setEr] = useState("");
   const [busy, setBusy] = useState(false);
   const multipart = useMultipartUpload();
+  const [usernameAvailable, setUsernameAvailable] = useState<boolean | null>(
+    null,
+  );
+  const [usernameChecking, setUsernameChecking] = useState(false);
 
-  const [mem] = useLoad('/membership');
-  const [myCourses] = useLoad('/my-courses');
-  const [myBooks] = useLoad('/items?kind=book');
-  const [myPapers] = useLoad('/items?kind=paper');
-  const [myNotes] = useLoad('/notes');
+  const [mem] = useLoad("/membership");
+  const [myCourses] = useLoad("/my-courses");
+  const [myBooks] = useLoad("/items?kind=book");
+  const [myPapers] = useLoad("/items?kind=paper");
+  const [myNotes] = useLoad("/notes");
+  useEffect(() => {
+    if (!ed || !me) {
+      setUsernameAvailable(null);
+      setUsernameChecking(false);
+      return;
+    }
 
+    const username = (f.username || "").trim();
+
+    // নিজের বর্তমান username হলে available
+    if (username === me.username) {
+      setUsernameAvailable(true);
+      setUsernameChecking(false);
+      return;
+    }
+
+    // Validate before sending API request
+    if (!/^[A-Za-z0-9_.-]{3,30}$/.test(username)) {
+      setUsernameAvailable(null);
+      setUsernameChecking(false);
+      return;
+    }
+
+    let cancelled = false;
+
+    setUsernameAvailable(null);
+    setUsernameChecking(true);
+
+    const timer = window.setTimeout(async () => {
+      try {
+        const result = await api(
+          `/me/username-availability?username=${encodeURIComponent(username)}`,
+        );
+
+        if (!cancelled) {
+          setUsernameAvailable(result.available);
+        }
+      } catch {
+        if (!cancelled) {
+          setUsernameAvailable(null);
+        }
+      } finally {
+        if (!cancelled) {
+          setUsernameChecking(false);
+        }
+      }
+    }, 500);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [ed, f.username, me?.username]);
   if (!me) return null;
 
-  
-const save = async () => {
-  setEr('');
+  const save = async () => {
+    setEr("");
 
-  const username = (f.username || '').trim();
+    const username = (f.username || "").trim();
 
-  if (wordCount(f.bio || '') > 60) {
-    setEr('Bio must be 60 words or fewer');
-    return;
-  }
+    if (wordCount(f.bio || "") > 60) {
+      setEr("Bio must be 60 words or fewer");
+      return;
+    }
 
-  if (!/^[A-Za-z0-9_.-]{3,30}$/.test(username)) {
-    setEr(
-      'Username must be 3-30 characters and use letters, digits, dot, dash, or underscore'
-    );
-    return;
-  }
+    if (!/^[A-Za-z0-9_.-]{3,30}$/.test(username)) {
+      setEr(
+        "Username must be 3-30 characters and use letters, digits, dot, dash, or underscore",
+      );
+      return;
+    }
+    if (username !== me.username && usernameAvailable !== true) {
+      setEr(
+        usernameAvailable === false
+          ? "Username already taken"
+          : "Please wait until username availability is checked",
+      );
+      return;
+    }
 
-  if (
-    f.status !== 'Open For Research' &&
-    f.status !== 'Not Open For Research'
-  ) {
-    setEr('Please select a valid study status');
-    return;
-  }
+    if (
+      f.status !== "Open For Research" &&
+      f.status !== "Not Open For Research"
+    ) {
+      setEr("Please select a valid study status");
+      return;
+    }
 
-  setBusy(true);
-
-  try {
-    const updated = await api('/me', {
-      method: 'PATCH',
-      body: {
-        ...f,
-        username,
-      },
-    });
-
-    setMe(updated);
-    setEd(false);
-  } catch (x: any) {
-    setEr(x.message || 'Could not update profile');
-  } finally {
-    setBusy(false);
-  }
-};
-
-
-  const changeSharing = async (sharing: boolean) => {
-    setEr('');
+    setBusy(true);
 
     try {
-      setMe(await api('/me', { method: 'PATCH', body: { sharing } }));
+      const updated = await api("/me", {
+        method: "PATCH",
+        body: {
+          ...f,
+          username,
+        },
+      });
+
+      setMe(updated);
+      setEd(false);
+    } catch (x: any) {
+      setEr(x.message || "Could not update profile");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const changeSharing = async (sharing: boolean) => {
+    setEr("");
+
+    try {
+      setMe(await api("/me", { method: "PATCH", body: { sharing } }));
     } catch (x: any) {
       setEr(x.message);
     }
@@ -354,27 +597,31 @@ const save = async () => {
   const changeAvatar = async (file?: File) => {
     if (!file) return;
 
-    setEr('');
+    setEr("");
     setBusy(true);
 
     try {
       if (file.size > 20 * 1024 * 1024) {
-        validateMultipartFile(file, 'image');
+        validateMultipartFile(file, "image");
 
-        const uploaded = await multipart.upload(file, 'image');
+        const uploaded = await multipart.upload(file, "image");
 
-        setMe(await api('/me/avatar', {
-          method: 'POST',
-          body: { file_id: uploaded.fileId },
-        }));
+        setMe(
+          await api("/me/avatar", {
+            method: "POST",
+            body: { file_id: uploaded.fileId },
+          }),
+        );
       } else {
         const form = new FormData();
-        form.append('file', file);
+        form.append("file", file);
 
-        setMe(await api('/me/avatar', {
-          method: 'POST',
-          form,
-        }));
+        setMe(
+          await api("/me/avatar", {
+            method: "POST",
+            form,
+          }),
+        );
       }
     } catch (x: any) {
       setEr(x.message);
@@ -383,47 +630,60 @@ const save = async () => {
     }
   };
 
-  const tier = mem?.tier || me.tier || 'Bronze';
+  const tier = mem?.tier || me.tier || "Bronze";
   const points = Number(mem?.points ?? me.points ?? 0);
   const progress = mem?.progress;
   const tiers = L(mem?.tiers).length
     ? L(mem?.tiers)
     : [
-        { name: 'Bronze', min_points: 0 },
-        { name: 'Silver', min_points: 50 },
-        { name: 'Golden', min_points: 150 },
+        { name: "Bronze", min_points: 0 },
+        { name: "Silver", min_points: 50 },
+        { name: "Golden", min_points: 150 },
       ];
   const rightCount = Number(mem?.stats?.right_count || 0);
   const wrongCount = Number(mem?.stats?.wrong_count || 0);
   const ratedTotal = rightCount + wrongCount;
-  const rightRate = ratedTotal > 0 ? `${Math.round((rightCount / ratedTotal) * 100)}%` : '—';
+  const rightRate =
+    ratedTotal > 0 ? `${Math.round((rightCount / ratedTotal) * 100)}%` : "—";
   const streak = Number(me.streak || 0);
   const streakBest = Number(me.streak_best || streak);
 
   const library = [
     {
-      title: 'My Courses',
-      to: '/courses',
-      count: `${L(myCourses).length} course${L(myCourses).length === 1 ? '' : 's'}`,
-      paths: ['M22 10 12 5 2 10l10 5 10-5z', 'M6 12v5c3 2 9 2 12 0v-5'],
+      title: "My Courses",
+      to: "/courses",
+      count: `${L(myCourses).length} course${L(myCourses).length === 1 ? "" : "s"}`,
+      paths: ["M22 10 12 5 2 10l10 5 10-5z", "M6 12v5c3 2 9 2 12 0v-5"],
     },
     {
-      title: 'My Books',
-      to: '/books',
-      count: `${L(myBooks).length} book${L(myBooks).length === 1 ? '' : 's'}`,
-      paths: ['M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z', 'M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z'],
+      title: "My Books",
+      to: "/books",
+      count: `${L(myBooks).length} book${L(myBooks).length === 1 ? "" : "s"}`,
+      paths: [
+        "M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z",
+        "M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z",
+      ],
     },
     {
-      title: 'Research Papers',
-      to: '/research',
-      count: `${L(myPapers).length} paper${L(myPapers).length === 1 ? '' : 's'}`,
-      paths: ['M9 3h6', 'M10 3v6L4.5 19a1.5 1.5 0 0 0 1.3 2.2h12.4a1.5 1.5 0 0 0 1.3-2.2L14 9V3', 'M7.5 14h9'],
+      title: "Research Papers",
+      to: "/research",
+      count: `${L(myPapers).length} paper${L(myPapers).length === 1 ? "" : "s"}`,
+      paths: [
+        "M9 3h6",
+        "M10 3v6L4.5 19a1.5 1.5 0 0 0 1.3 2.2h12.4a1.5 1.5 0 0 0 1.3-2.2L14 9V3",
+        "M7.5 14h9",
+      ],
     },
     {
-      title: 'My Notes',
-      to: '/notes',
-      count: `${L(myNotes).length} note${L(myNotes).length === 1 ? '' : 's'}`,
-      paths: ['M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z', 'M14 3v5h5', 'M9 13h6', 'M9 17h6'],
+      title: "My Notes",
+      to: "/notes",
+      count: `${L(myNotes).length} note${L(myNotes).length === 1 ? "" : "s"}`,
+      paths: [
+        "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z",
+        "M14 3v5h5",
+        "M9 13h6",
+        "M9 17h6",
+      ],
     },
   ];
 
@@ -436,19 +696,23 @@ const save = async () => {
               {me.avatar_url ? (
                 <img src={me.avatar_url} alt="Profile" />
               ) : (
-                <span>{(me.full_name || me.username || '?').slice(0, 1).toUpperCase()}</span>
+                <span>
+                  {(me.full_name || me.username || "?")
+                    .slice(0, 1)
+                    .toUpperCase()}
+                </span>
               )}
             </div>
 
             <label className="pill alt sm avatar-upload">
-              {busy ? 'Uploading...' : 'Change picture'}
+              {busy ? "Uploading..." : "Change picture"}
               <input
                 type="file"
                 accept="image/png,image/jpeg,image/gif,image/webp"
                 disabled={busy}
-                onChange={e => {
+                onChange={(e) => {
                   changeAvatar(e.target.files?.[0]);
-                  e.currentTarget.value = '';
+                  e.currentTarget.value = "";
                 }}
               />
             </label>
@@ -459,9 +723,15 @@ const save = async () => {
               onPause={multipart.pause}
               onResume={multipart.resume}
               onCancel={() => {
-                void multipart.cancel().catch(e =>
-                  setEr(e instanceof Error ? e.message : 'Could not cancel avatar upload')
-                );
+                void multipart
+                  .cancel()
+                  .catch((e) =>
+                    setEr(
+                      e instanceof Error
+                        ? e.message
+                        : "Could not cancel avatar upload",
+                    ),
+                  );
               }}
             />
           </div>
@@ -472,28 +742,29 @@ const save = async () => {
             <p className="profile-email">{me.email}</p>
 
             <p className="profile-bio">
-              {me.bio || 'No bio added yet. Add a short summary of your study focuses and academic goals.'}
+              {me.bio ||
+                "No bio added yet. Add a short summary of your study focuses and academic goals."}
             </p>
 
             <div className="profile-actions-row">
-              <span className="profile-chip">{me.status || 'Studying'}</span>
-              <span className={`profile-chip${me.sharing ? ' is-on' : ''}`}>
-                {me.sharing ? 'Sharing on' : 'Sharing off'}
+              <span className="profile-chip">{me.status || "Studying"}</span>
+              <span className={`profile-chip${me.sharing ? " is-on" : ""}`}>
+                {me.sharing ? "Sharing on" : "Sharing off"}
               </span>
               <button
                 type="button"
                 className="pill sm"
                 onClick={() => {
-                  setEr('');
+                  setEr("");
                   setF({
-  full_name: me.full_name || '',
-  username: me.username || '',
-  bio: me.bio || '',
-  status:
-    me.status === 'Open For Research'
-      ? 'Open For Research'
-      : 'Not Open For Research',
-});
+                    full_name: me.full_name || "",
+                    username: me.username || "",
+                    bio: me.bio || "",
+                    status:
+                      me.status === "Open For Research"
+                        ? "Open For Research"
+                        : "Not Open For Research",
+                  });
                   setEd(true);
                 }}
               >
@@ -505,12 +776,16 @@ const save = async () => {
 
         <div className="profile-tier-card">
           <div className="profile-tier-head">
-            <span className="profile-tier-medal" aria-hidden="true">{TIER_MEDAL[tier] || '🏅'}</span>
+            <span className="profile-tier-medal" aria-hidden="true">
+              {TIER_MEDAL[tier] || "🏅"}
+            </span>
             <div>
               <h2>{tier} member</h2>
               <p>
-                {points} point{points === 1 ? '' : 's'}
-                {progress?.next ? ` · ${progress.pointsToNext} to ${progress.next}` : ' · Top tier'}
+                {points} point{points === 1 ? "" : "s"}
+                {progress?.next
+                  ? ` · ${progress.pointsToNext} to ${progress.next}`
+                  : " · Top tier"}
               </p>
             </div>
           </div>
@@ -521,7 +796,7 @@ const save = async () => {
 
           <div className="profile-tier-steps">
             {tiers.map((t: any) => (
-              <span key={t.name} className={t.name === tier ? 'is-cur' : ''}>
+              <span key={t.name} className={t.name === tier ? "is-cur" : ""}>
                 {t.name} · {t.min_points}
               </span>
             ))}
@@ -533,7 +808,7 @@ const save = async () => {
 
       <div className="profile-stats">
         <div className="card profile-stat">
-          <b>{mem?.rank ? `#${mem.rank}` : '—'}</b>
+          <b>{mem?.rank ? `#${mem.rank}` : "—"}</b>
           <span>Community rank</span>
         </div>
         <div className="card profile-stat">
@@ -553,26 +828,33 @@ const save = async () => {
       <div className="profile-mid">
         <div className="card profile-streak-card">
           <div className="profile-streak-main">
-            <span className="profile-streak-flame" aria-hidden="true">🔥</span>
+            <span className="profile-streak-flame" aria-hidden="true">
+              🔥
+            </span>
             <div>
-              <b>{streak} day{streak === 1 ? '' : 's'}</b>
+              <b>
+                {streak} day{streak === 1 ? "" : "s"}
+              </b>
               <small>Current streak · best {streakBest}</small>
             </div>
           </div>
-          <span className="badge">{me.timezone || 'Daily streak'}</span>
+          <span className="badge">{me.timezone || "Daily streak"}</span>
         </div>
 
         <div className="card profile-sharing">
           <div>
             <b>Resource Sharing</b>
-            <p>Classmates can find books and papers in your collection. You appear in search as {tier}.</p>
+            <p>
+              Classmates can find books and papers in your collection. You
+              appear in search as {tier}.
+            </p>
           </div>
           <button
             type="button"
             role="switch"
             aria-checked={!!me.sharing}
             aria-label="Toggle resource sharing"
-            className={`profile-switch${me.sharing ? ' is-on' : ''}`}
+            className={`profile-switch${me.sharing ? " is-on" : ""}`}
             onClick={() => changeSharing(!me.sharing)}
           />
         </div>
@@ -581,11 +863,20 @@ const save = async () => {
       <section className="profile-library">
         <h2>My Library</h2>
         <div className="profile-lib-grid">
-          {library.map(item => (
+          {library.map((item) => (
             <Link key={item.to} className="profile-lib-card" to={item.to}>
               <span className="profile-lib-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  {item.paths.map(d => <path key={d} d={d} />)}
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  {item.paths.map((d) => (
+                    <path key={d} d={d} />
+                  ))}
                 </svg>
               </span>
               <span className="profile-lib-meta">
@@ -597,9 +888,11 @@ const save = async () => {
         </div>
       </section>
 
-      {me.role === 'admin' && (
+      {me.role === "admin" && (
         <div className="profile-admin">
-          <Link to="/admin" className="pill alt">Open Administrator Panel</Link>
+          <Link to="/admin" className="pill alt">
+            Open Administrator Panel
+          </Link>
         </div>
       )}
 
@@ -608,38 +901,45 @@ const save = async () => {
           <h3>Edit Profile</h3>
 
           <label>
-  Full name
-  <input
-    type="text"
-    maxLength={80}
-    autoComplete="name"
-    placeholder="Enter your full name"
-    value={f.full_name || ""}
-    onChange={e =>
-      setF(prev => ({ ...prev, full_name: e.target.value }))
-    }
-  />
-</label>
+            Full name
+            <input
+              type="text"
+              maxLength={80}
+              autoComplete="name"
+              placeholder="Enter your full name"
+              value={f.full_name || ""}
+              onChange={(e) =>
+                setF((prev) => ({ ...prev, full_name: e.target.value }))
+              }
+            />
+          </label>
           <label>
-  Username
-  <input
-    type="text"
-    minLength={3}
-    maxLength={30}
-    autoComplete="username"
-    placeholder="Enter username"
-    value={f.username || ""}
-    onChange={e =>
-      setF(prev => ({
-        ...prev,
-        username: e.target.value.trimStart(),
-      }))
-    }
-  />
- <small>
-  3–30 characters. Letters, numbers, dot, dash and underscore only.
-</small>
-</label>
+            Username
+            <input
+              type="text"
+              minLength={3}
+              maxLength={30}
+              autoComplete="username"
+              placeholder="Enter username"
+              value={f.username || ""}
+              onChange={(e) =>
+                setF((prev) => ({
+                  ...prev,
+                  username: e.target.value.trimStart(),
+                }))
+              }
+            />
+            <small>
+              3–30 characters. Letters, numbers, dot, dash and underscore only.
+            </small>
+            {usernameChecking && <small>Checking availability...</small>}
+            {!usernameChecking && usernameAvailable === true && (
+              <small style={{ color: "green" }}>✓ Username available</small>
+            )}
+            {!usernameChecking && usernameAvailable === false && (
+              <small style={{ color: "red" }}>✕ Username already taken</small>
+            )}
+          </label>
 
           <label>
             Student Bio
@@ -647,50 +947,60 @@ const save = async () => {
               rows={3}
               maxLength={600}
               placeholder="Tell other students about yourself"
-              value={f.bio || ''}
-              onChange={e =>
-  setF(prev => ({
-    ...prev,
-    bio: e.target.value,
-  }))
-}
+              value={f.bio || ""}
+              onChange={(e) =>
+                setF((prev) => ({
+                  ...prev,
+                  bio: e.target.value,
+                }))
+              }
             />
           </label>
 
-          <p className="c">{wordCount(f.bio || '')}/60 words</p>
+          <p className="c">{wordCount(f.bio || "")}/60 words</p>
 
           <label>
-  Study Status
-  <select
-    value={
-      f.status === "Open For Research"
-        ? "Open For Research"
-        : "Not Open For Research"
-    }
-    onChange={e =>
-      setF(prev => ({
-        ...prev,
-        status: e.target.value,
-      }))
-    }
-  >
-    <option value="Open For Research">
-      Open For Research
-    </option>
-    <option value="Not Open For Research">
-      Not Open For Research
-    </option>
-  </select>
-</label>
+            Study Status
+            <select
+              value={
+                f.status === "Open For Research"
+                  ? "Open For Research"
+                  : "Not Open For Research"
+              }
+              onChange={(e) =>
+                setF((prev) => ({
+                  ...prev,
+                  status: e.target.value,
+                }))
+              }
+            >
+              <option value="Open For Research">Open For Research</option>
+              <option value="Not Open For Research">
+                Not Open For Research
+              </option>
+            </select>
+          </label>
 
           <Err e={er} />
 
           <div className="row2" style={{ marginTop: 18 }}>
-            <button className="pill alt" disabled={busy} onClick={() => setEd(false)}>
+            <button
+              className="pill alt"
+              disabled={busy}
+              onClick={() => setEd(false)}
+            >
               Cancel
             </button>
-            <button className="pill" disabled={busy} onClick={save}>
-              {busy ? 'Saving...' : 'Save Changes'}
+            <button
+              className="pill"
+              disabled={busy || usernameChecking}
+              onClick={save}
+            >
+              {busy
+                ? "Saving..."
+                : usernameChecking
+                  ? "Checking..."
+                  : "Save Changes"}
             </button>
           </div>
         </Modal>
@@ -701,188 +1011,157 @@ const save = async () => {
 
 //notifications
 export function Notifications() {
-
-const n = useNavigate(), [ns, rl] = useLoad('/notifications');
-
-const [busy, setBusy] = useState(false);
-
-useEffect(() => {
-
-const t = setTimeout(() => api('/notifications/read', { method: 'POST' }).catch(() => {}), 1500);
-
-return () => clearTimeout(t);
-
-}, []);
-
-const list = L(ns);
-
-const unreadList = list.filter(x => !x.read);
-
-const readList = list.filter(x => x.read);
-
-const markAllRead = async () => {
-
-setBusy(true);
-
-try {
-
-await api('/notifications/read', { method: 'POST' });
-
-rl();
-
-} finally {
-
-setBusy(false);
-
-}
-
-};
-
-const targetOf = (x: any) => {
-
-if (x.type === 'todo_reset_reminder') return '/notes';
-
-if (x.question_id) return '/questions/' + x.question_id;
-
-if (x.request_id || x.message_id) return '/messages';
-
-return null;
-
-};
-
-const renderRow = (x: any, unread: boolean) => {
-
-const target = targetOf(x);
-
-const icon = x.type === 'todo_reset_reminder' ? '📝' : x.question_id ? '💬' : '🔔';
-
-return (
-
-<button
-
-key={x.id}
-
-type="button"
-
-className={`notif-row${unread ? ' is-unread' : ''}${target ? ' is-clickable' : ''}`}
-
-onClick={target ? () => n(target) : undefined}
-
-disabled={!target}
-
->
-
-{unread && <span className="notif-row__dot" aria-hidden="true" />}
-
-<span className="notif-row__icon" aria-hidden="true">{icon}</span>
-
-<span className="notif-row__body">{x.text}</span>
-
-{x.created_at && <span className="notif-row__time">{ago(x.created_at)}</span>}
-
-</button>
-
-);
-
-};
-
-return (
-
-<div>
-
-<div className="page-head">
-
-<h1>Notifications</h1>
-
-<p>{unreadList.length ? `${unreadList.length} unread update${unreadList.length === 1 ? '' : 's'}` : 'You are all caught up.'}</p>
-
-{unreadList.length > 0 && (
-
-<div className="page-hero__actions">
-
-<button className="pill alt sm" disabled={busy} onClick={markAllRead}>
-
-{busy ? 'Marking…' : 'Mark all read'}
-
-</button>
-
-</div>
-
-)}
-
-</div>
-
-{ns === null ? (
-
-<p className="c">Loading notifications…</p>
-
-) : list.length === 0 ? (
-
-<div className="card c" style={{ padding: '34px 18px' }}>
-
-<p className="b" style={{ margin: '0 0 4px' }}>No notifications yet</p>
-
-<p style={{ margin: 0, color: 'var(--ink2)' }}>Updates from study reminders, Q&A, and resource requests will appear here.</p>
-
-</div>
-
-) : (
-
-<>
-
-{unreadList.length > 0 && (
-
-<section className="notif-section">
-
-<h2 className="notif-section__title">New</h2>
-
-{unreadList.map(x => renderRow(x, true))}
-
-</section>
-
-)}
-
-{readList.length > 0 && (
-
-<section className="notif-section">
-
-<h2 className="notif-section__title">Earlier</h2>
-
-{readList.map(x => renderRow(x, false))}
-
-</section>
-
-)}
-
-</>
-
-)}
-
-</div>
-
-);
-
+  const n = useNavigate(),
+    [ns, rl] = useLoad("/notifications");
+
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const t = setTimeout(
+      () => api("/notifications/read", { method: "POST" }).catch(() => {}),
+      1500,
+    );
+
+    return () => clearTimeout(t);
+  }, []);
+
+  const list = L(ns);
+
+  const unreadList = list.filter((x) => !x.read);
+
+  const readList = list.filter((x) => x.read);
+
+  const markAllRead = async () => {
+    setBusy(true);
+
+    try {
+      await api("/notifications/read", { method: "POST" });
+
+      rl();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const targetOf = (x: any) => {
+    if (x.type === "todo_reset_reminder") return "/notes";
+
+    if (x.question_id) return "/questions/" + x.question_id;
+
+    if (x.request_id || x.message_id) return "/messages";
+
+    return null;
+  };
+
+  const renderRow = (x: any, unread: boolean) => {
+    const target = targetOf(x);
+
+    const icon =
+      x.type === "todo_reset_reminder" ? "📝" : x.question_id ? "💬" : "🔔";
+
+    return (
+      <button
+        key={x.id}
+        type="button"
+        className={`notif-row${unread ? " is-unread" : ""}${target ? " is-clickable" : ""}`}
+        onClick={target ? () => n(target) : undefined}
+        disabled={!target}
+      >
+        {unread && <span className="notif-row__dot" aria-hidden="true" />}
+
+        <span className="notif-row__icon" aria-hidden="true">
+          {icon}
+        </span>
+
+        <span className="notif-row__body">{x.text}</span>
+
+        {x.created_at && (
+          <span className="notif-row__time">{ago(x.created_at)}</span>
+        )}
+      </button>
+    );
+  };
+
+  return (
+    <div>
+      <div className="page-head">
+        <h1>Notifications</h1>
+
+        <p>
+          {unreadList.length
+            ? `${unreadList.length} unread update${unreadList.length === 1 ? "" : "s"}`
+            : "You are all caught up."}
+        </p>
+
+        {unreadList.length > 0 && (
+          <div className="page-hero__actions">
+            <button
+              className="pill alt sm"
+              disabled={busy}
+              onClick={markAllRead}
+            >
+              {busy ? "Marking…" : "Mark all read"}
+            </button>
+          </div>
+        )}
+      </div>
+
+      {ns === null ? (
+        <p className="c">Loading notifications…</p>
+      ) : list.length === 0 ? (
+        <div className="card c" style={{ padding: "34px 18px" }}>
+          <p className="b" style={{ margin: "0 0 4px" }}>
+            No notifications yet
+          </p>
+
+          <p style={{ margin: 0, color: "var(--ink2)" }}>
+            Updates from study reminders, Q&A, and resource requests will appear
+            here.
+          </p>
+        </div>
+      ) : (
+        <>
+          {unreadList.length > 0 && (
+            <section className="notif-section">
+              <h2 className="notif-section__title">New</h2>
+
+              {unreadList.map((x) => renderRow(x, true))}
+            </section>
+          )}
+
+          {readList.length > 0 && (
+            <section className="notif-section">
+              <h2 className="notif-section__title">Earlier</h2>
+
+              {readList.map((x) => renderRow(x, false))}
+            </section>
+          )}
+        </>
+      )}
+    </div>
+  );
 }
 
 /* ---------- Notes ---------- */
 function Upload({ onClose, done }: { onClose: () => void; done: () => void }) {
-  const [col, setCol] = useState(''), [er, setEr] = useState('');
+  const [col, setCol] = useState(""),
+    [er, setEr] = useState("");
   const multipart = useMultipartUpload();
   const up = async (file?: File) => {
     if (!file) return;
     try {
       if (file.size > 20 * 1024 * 1024) {
-        validateMultipartFile(file, 'lecture_notes');
-        const uploaded = await multipart.upload(file, 'lecture_notes');
-        await api('/notes/upload', {
-          method: 'POST',
-          body: { file_id: uploaded.fileId, collection: col || 'General' },
+        validateMultipartFile(file, "lecture_notes");
+        const uploaded = await multipart.upload(file, "lecture_notes");
+        await api("/notes/upload", {
+          method: "POST",
+          body: { file_id: uploaded.fileId, collection: col || "General" },
         });
       } else {
         const form = new FormData();
-        form.append('file', file);
-        form.append('collection', col || 'General');
-        await api('/notes/upload', { method: 'POST', form });
+        form.append("file", file);
+        form.append("collection", col || "General");
+        await api("/notes/upload", { method: "POST", form });
       }
       done();
       onClose();
@@ -897,25 +1176,46 @@ function Upload({ onClose, done }: { onClose: () => void; done: () => void }) {
       <input
         placeholder="Course / Collection name (e.g. CSE 3109)"
         value={col}
-        onChange={e => setCol(e.target.value)}
+        onChange={(e) => setCol(e.target.value)}
       />
       <div
         className="drop"
-        onDragOver={e => e.preventDefault()}
-        onDrop={e => {
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={(e) => {
           e.preventDefault();
           up(e.dataTransfer.files[0]);
         }}
       >
         <span style={{ fontSize: 52 }}>☁️</span>
         <b>Drag and drop your notes or slides here</b>
-        <span style={{ opacity: 0.75, fontSize: 13 }}>Supported: PDF, TXT, DOCX</span>
-        <label className="pill sm" style={{ cursor: 'pointer', marginTop: 8 }}>
+        <span style={{ opacity: 0.75, fontSize: 13 }}>
+          Supported: PDF, TXT, DOCX
+        </span>
+        <label className="pill sm" style={{ cursor: "pointer", marginTop: 8 }}>
           📁 Browse Files from Device
-          <input type="file" hidden onChange={e => { up(e.target.files?.[0]); e.currentTarget.value = ''; }} />
+          <input
+            type="file"
+            hidden
+            onChange={(e) => {
+              up(e.target.files?.[0]);
+              e.currentTarget.value = "";
+            }}
+          />
         </label>
       </div>
-      <MultipartUploadStatus progress={multipart.progress} paused={multipart.paused} onPause={multipart.pause} onResume={multipart.resume} onCancel={() => { void multipart.cancel().catch(e => setEr(e instanceof Error ? e.message : 'Could not cancel upload')); }} />
+      <MultipartUploadStatus
+        progress={multipart.progress}
+        paused={multipart.paused}
+        onPause={multipart.pause}
+        onResume={multipart.resume}
+        onCancel={() => {
+          void multipart
+            .cancel()
+            .catch((e) =>
+              setEr(e instanceof Error ? e.message : "Could not cancel upload"),
+            );
+        }}
+      />
       <Err e={er} />
     </Modal>
   );
@@ -923,14 +1223,21 @@ function Upload({ onClose, done }: { onClose: () => void; done: () => void }) {
 
 function Paper({ onClose, done }: { onClose: () => void; done: () => void }) {
   const navigate = useNavigate();
-  const [p, setP] = useState('plain'), [c, setC] = useState('white'), [col, setCol] = useState(''), [er, setEr] = useState(''), [busy, setBusy] = useState(false);
+  const [p, setP] = useState("plain"),
+    [c, setC] = useState("white"),
+    [col, setCol] = useState(""),
+    [er, setEr] = useState(""),
+    [busy, setBusy] = useState(false);
   const ok = async () => {
     setBusy(true);
     try {
-      const note = await api<{ id: number }>('/notes', { method: 'POST', body: { collection: col || 'General', paper: p, color: c } });
+      const note = await api<{ id: number }>("/notes", {
+        method: "POST",
+        body: { collection: col || "General", paper: p, color: c },
+      });
       done();
       onClose();
-      navigate('/notes/edit/' + note.id);
+      navigate("/notes/edit/" + note.id);
     } catch (x: any) {
       setEr(x.message);
       setBusy(false);
@@ -943,123 +1250,182 @@ function Paper({ onClose, done }: { onClose: () => void; done: () => void }) {
       <input
         placeholder="Course collection (e.g. CSE 3109)"
         value={col}
-        onChange={e => setCol(e.target.value)}
+        onChange={(e) => setCol(e.target.value)}
       />
 
-      <p style={{ fontWeight: 700, fontSize: 13, margin: '16px 0 8px' }}>Paper Grid Layout</p>
+      <p style={{ fontWeight: 700, fontSize: 13, margin: "16px 0 8px" }}>
+        Paper Grid Layout
+      </p>
       <div className="grid">
-        {['plain', 'grid', 'graph'].map(t => (
+        {["plain", "grid", "graph"].map((t) => (
           <div key={t} className="pp">
-            <div className="paper" style={paperStyle(t, c)} onClick={() => setP(t)}>
-              {p === t && '✔'}
+            <div
+              className="paper"
+              style={paperStyle(t, c)}
+              onClick={() => setP(t)}
+            >
+              {p === t && "✔"}
             </div>
-            {t === 'plain' ? 'Plain' : t[0].toUpperCase() + t.slice(1)}
+            {t === "plain" ? "Plain" : t[0].toUpperCase() + t.slice(1)}
           </div>
         ))}
       </div>
 
-      <p style={{ fontWeight: 700, fontSize: 13, margin: '16px 0 8px' }}>Paper Background Tint</p>
+      <p style={{ fontWeight: 700, fontSize: 13, margin: "16px 0 8px" }}>
+        Paper Background Tint
+      </p>
       <div className="dots">
         {[
-          ['white', '#fff'],
-          ['peach', '#fdd8a8'],
-          ['blue', '#8fd3f6'],
+          ["white", "#fff"],
+          ["peach", "#fdd8a8"],
+          ["blue", "#8fd3f6"],
         ].map(([n, h]) => (
           <i
             key={n}
-            style={{ background: h, outline: c === n ? '3px solid var(--pill)' : 'none', outlineOffset: 2 }}
+            style={{
+              background: h,
+              outline: c === n ? "3px solid var(--pill)" : "none",
+              outlineOffset: 2,
+            }}
             onClick={() => setC(n)}
             title={n}
           >
-            {c === n && '✔'}
+            {c === n && "✔"}
           </i>
         ))}
       </div>
 
       <Err e={er} />
       <div className="row2" style={{ marginTop: 20 }}>
-        <button className="pill alt" onClick={onClose} disabled={busy}>Cancel</button>
-        <button className="pill" onClick={ok} disabled={busy}>{busy ? 'Creating…' : 'Create Note'}</button>
+        <button className="pill alt" onClick={onClose} disabled={busy}>
+          Cancel
+        </button>
+        <button className="pill" onClick={ok} disabled={busy}>
+          {busy ? "Creating…" : "Create Note"}
+        </button>
       </div>
     </Modal>
   );
 }
 
 function Todo({ onClose }: { onClose: () => void }) {
-  const [t, setT] = useState(''), [td, rl] = useLoad('/todos');
-  const [er, setEr] = useState(''), [busy, setBusy] = useState(false);
-  const [showBulk, setShowBulk] = useState(false), [bulk, setBulk] = useState('');
-  const [editId, setEditId] = useState<number | null>(null), [editVal, setEditVal] = useState('');
+  const [t, setT] = useState(""),
+    [td, rl] = useLoad("/todos");
+  const [er, setEr] = useState(""),
+    [busy, setBusy] = useState(false);
+  const [showBulk, setShowBulk] = useState(false),
+    [bulk, setBulk] = useState("");
+  const [editId, setEditId] = useState<number | null>(null),
+    [editVal, setEditVal] = useState("");
 
   // The list only shows "today", so re-fetch every minute: it empties by itself after 12:00 AM.
-  useEffect(() => { const id = setInterval(rl, 60_000); return () => clearInterval(id); }, []);
+  useEffect(() => {
+    const id = setInterval(rl, 60_000);
+    return () => clearInterval(id);
+  }, []);
 
   // One place for loading / error handling: every button goes through run().
   const run = async (fn: () => Promise<unknown>) => {
     if (busy) return;
-    setBusy(true); setEr('');
-    try { await fn(); await rl(); }
-    catch (e) { setEr(e instanceof Error ? e.message : 'Something went wrong'); }
-    finally { setBusy(false); }
+    setBusy(true);
+    setEr("");
+    try {
+      await fn();
+      await rl();
+    } catch (e) {
+      setEr(e instanceof Error ? e.message : "Something went wrong");
+    } finally {
+      setBusy(false);
+    }
   };
 
-  const add = () => t.trim() && run(async () => {
-    await api('/todos', { method: 'POST', body: { text: t.trim() } });
-    setT('');
-  });
-  const toggle = (id: number) => run(() => api('/todos/' + id, { method: 'PATCH' }));
-  const del = (id: number) => run(() => api('/todos/' + id, { method: 'DELETE' }));
+  const add = () =>
+    t.trim() &&
+    run(async () => {
+      await api("/todos", { method: "POST", body: { text: t.trim() } });
+      setT("");
+    });
+  const toggle = (id: number) =>
+    run(() => api("/todos/" + id, { method: "PATCH" }));
+  const del = (id: number) =>
+    run(() => api("/todos/" + id, { method: "DELETE" }));
   const saveEdit = () => {
     const text = editVal.trim();
     if (editId === null || !text) return setEditId(null);
-    run(async () => { await api('/todos/' + editId, { method: 'PUT', body: { text } }); setEditId(null); });
+    run(async () => {
+      await api("/todos/" + editId, { method: "PUT", body: { text } });
+      setEditId(null);
+    });
   };
-  const fresh = () => window.confirm("Delete all of today's tasks?") &&
-    run(() => api('/todos/schedule', { method: 'POST', body: { tasks: [] } }));
-  const saveSchedule = () => run(async () => {
-    const tasks = bulk.split('\n').map(s => s.trim()).filter(Boolean);
-    await api('/todos/schedule', { method: 'POST', body: { tasks } });
-    setBulk(''); setShowBulk(false);
-  });
+  const fresh = () =>
+    window.confirm("Delete all of today's tasks?") &&
+    run(() => api("/todos/schedule", { method: "POST", body: { tasks: [] } }));
+  const saveSchedule = () =>
+    run(async () => {
+      const tasks = bulk
+        .split("\n")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      await api("/todos/schedule", { method: "POST", body: { tasks } });
+      setBulk("");
+      setShowBulk(false);
+    });
 
-  const total = L(td).length, done = L(td).filter(x => x.done).length;
+  const total = L(td).length,
+    done = L(td).filter((x) => x.done).length;
 
   return (
     <Modal onClose={onClose}>
-      <h3>Daily Study To-Do{total ? ` (${done}/${total})` : ''}</h3>
+      <h3>Daily Study To-Do{total ? ` (${done}/${total})` : ""}</h3>
       <div className="scroll" style={{ maxHeight: 320 }}>
         {total ? (
-          L(td).map(x => (
+          L(td).map((x) => (
             <div key={x.id} className="li">
               {editId === x.id ? (
                 <input
                   autoFocus
                   value={editVal}
                   maxLength={300}
-                  onChange={e => setEditVal(e.target.value)}
-                  onKeyDown={e => { if (e.key === 'Enter') saveEdit(); if (e.key === 'Escape') setEditId(null); }}
+                  onChange={(e) => setEditVal(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") saveEdit();
+                    if (e.key === "Escape") setEditId(null);
+                  }}
                   onBlur={saveEdit}
                 />
               ) : (
                 <span
-  style={{
-    opacity: x.done ? 0.65 : 1,
-    cursor: 'pointer',
-    fontWeight: 600,
-    fontSize: 15,
-  }}
-  onClick={() => toggle(x.id)}
->
-  {x.done ? '☑' : '☐'} {x.text}
-</span>
+                  style={{
+                    opacity: x.done ? 0.65 : 1,
+                    cursor: "pointer",
+                    fontWeight: 600,
+                    fontSize: 15,
+                  }}
+                  onClick={() => toggle(x.id)}
+                >
+                  {x.done ? "☑" : "☐"} {x.text}
+                </span>
               )}
-              <button className="x" title="Edit" onClick={() => { setEditId(x.id); setEditVal(x.text); }}>✎</button>
-              <button className="x" title="Delete" onClick={() => del(x.id)}>✕</button>
+              <button
+                className="x"
+                title="Edit"
+                onClick={() => {
+                  setEditId(x.id);
+                  setEditVal(x.text);
+                }}
+              >
+                ✎
+              </button>
+              <button className="x" title="Delete" onClick={() => del(x.id)}>
+                ✕
+              </button>
             </div>
           ))
         ) : (
-          <p className="c b" style={{ padding: '24px 0', opacity: 0.8 }}>
-            Nothing on your study list for today.<br />Add a study goal below!
+          <p className="c b" style={{ padding: "24px 0", opacity: 0.8 }}>
+            Nothing on your study list for today.
+            <br />
+            Add a study goal below!
           </p>
         )}
       </div>
@@ -1071,31 +1437,45 @@ function Todo({ onClose }: { onClose: () => void }) {
           placeholder="New task (e.g. Finish Chapter 4 exercises)…"
           value={t}
           maxLength={300}
-          onChange={e => setT(e.target.value)}
-          onKeyDown={e => e.key === 'Enter' && add()}
+          onChange={(e) => setT(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && add()}
         />
-        <button className="pill sm" onClick={add} disabled={busy}>Add</button>
+        <button className="pill sm" onClick={add} disabled={busy}>
+          Add
+        </button>
       </div>
 
       {showBulk ? (
         <>
           <textarea
             rows={5}
-            style={{ width: '100%', marginTop: 12 }}
+            style={{ width: "100%", marginTop: 12 }}
             value={bulk}
-            placeholder={'One task per line, e.g.\nRead Lecture 2\nFinish OS lab'}
-            onChange={e => setBulk(e.target.value)}
+            placeholder={
+              "One task per line, e.g.\nRead Lecture 2\nFinish OS lab"
+            }
+            onChange={(e) => setBulk(e.target.value)}
           />
-          <p className="c" style={{ fontSize: 12, opacity: 0.7 }}>This replaces today's current list.</p>
+          <p className="c" style={{ fontSize: 12, opacity: 0.7 }}>
+            This replaces today's current list.
+          </p>
           <div className="row" style={{ marginTop: 8 }}>
-            <button className="pill alt" onClick={() => setShowBulk(false)}>Cancel</button>
-            <button className="pill" onClick={saveSchedule} disabled={busy}>Save schedule</button>
+            <button className="pill alt" onClick={() => setShowBulk(false)}>
+              Cancel
+            </button>
+            <button className="pill" onClick={saveSchedule} disabled={busy}>
+              Save schedule
+            </button>
           </div>
         </>
       ) : (
         <div className="row" style={{ marginTop: 14 }}>
-          <button className="pill alt" onClick={() => setShowBulk(true)}>Create New Schedule</button>
-          <button className="pill alt" onClick={fresh} disabled={busy}>Reset All Daily Tasks</button>
+          <button className="pill alt" onClick={() => setShowBulk(true)}>
+            Create New Schedule
+          </button>
+          <button className="pill alt" onClick={fresh} disabled={busy}>
+            Reset All Daily Tasks
+          </button>
         </div>
       )}
       <p className="c" style={{ fontSize: 12, opacity: 0.7, marginTop: 8 }}>
@@ -1106,16 +1486,18 @@ function Todo({ onClose }: { onClose: () => void }) {
 }
 
 export function Notes() {
-  const [q, setQ] = useState(''), [notes, rl] = useLoad('/notes?q=' + encodeURIComponent(q), [q]), [m, setM] = useState<string | null>(null);
-  const cols = [...new Set(L(notes).map(x => x.collection))] as string[];
+  const [q, setQ] = useState(""),
+    [notes, rl] = useLoad("/notes?q=" + encodeURIComponent(q), [q]),
+    [m, setM] = useState<string | null>(null);
+  const cols = [...new Set(L(notes).map((x) => x.collection))] as string[];
   const [renameCol, setRenameCol] = useState<string | null>(null);
-  const [renameVal, setRenameVal] = useState('');
-  const [renameErr, setRenameErr] = useState('');
+  const [renameVal, setRenameVal] = useState("");
+  const [renameErr, setRenameErr] = useState("");
   const [renameBusy, setRenameBusy] = useState(false);
   const handleRenameCol = async () => {
     const trimmed = renameVal.trim();
     if (!trimmed) {
-      setRenameErr('Folder name is required');
+      setRenameErr("Folder name is required");
       return;
     }
     if (trimmed === renameCol) {
@@ -1123,34 +1505,36 @@ export function Notes() {
       return;
     }
     setRenameBusy(true);
-    setRenameErr('');
+    setRenameErr("");
     try {
-      await api('/notes/collections/' + encodeURIComponent(renameCol || ''), {
-        method: 'PATCH',
+      await api("/notes/collections/" + encodeURIComponent(renameCol || ""), {
+        method: "PATCH",
         body: { name: trimmed },
       });
       setRenameCol(null);
       setRenameBusy(false);
       rl();
     } catch (e: any) {
-      setRenameErr(e?.message || 'Failed to rename folder');
+      setRenameErr(e?.message || "Failed to rename folder");
       setRenameBusy(false);
     }
   };
   const [delCol, setDelCol] = useState<string | null>(null);
   const [delBusy, setDelBusy] = useState(false);
-  const [delErr, setDelErr] = useState('');
+  const [delErr, setDelErr] = useState("");
   const handleDeleteCol = async () => {
     if (!delCol) return;
     setDelBusy(true);
-    setDelErr('');
+    setDelErr("");
     try {
-      const inFolder = L(notes).filter(x => x.collection === delCol);
-      await Promise.all(inFolder.map(x => api('/notes/' + x.id, { method: 'DELETE' })));
+      const inFolder = L(notes).filter((x) => x.collection === delCol);
+      await Promise.all(
+        inFolder.map((x) => api("/notes/" + x.id, { method: "DELETE" })),
+      );
       setDelCol(null);
       rl();
     } catch (e: any) {
-      setDelErr(e?.message || 'Failed to delete folder');
+      setDelErr(e?.message || "Failed to delete folder");
     } finally {
       setDelBusy(false);
     }
@@ -1158,17 +1542,17 @@ export function Notes() {
   return (
     <div>
       <div className="page-head">
-          <h1>My Study Notes</h1>
-          <p>Organize, create, and review class notes and daily schedules.</p>
+        <h1>My Study Notes</h1>
+        <p>Organize, create, and review class notes and daily schedules.</p>
       </div>
       <Search v={q} set={setQ} ph="Search by note title or keyword…" />
       {q ? (
         L(notes).length ? (
-          L(notes).map(x => (
+          L(notes).map((x) => (
             <Link
               key={x.id}
               className="card"
-              to={'/notes/' + encodeURIComponent(x.collection)}
+              to={"/notes/" + encodeURIComponent(x.collection)}
             >
               <div className="row">
                 <b>{x.title}</b>
@@ -1177,27 +1561,37 @@ export function Notes() {
             </Link>
           ))
         ) : (
-          <div className="card c"><p style={{ margin: 0, color: 'var(--ink2)' }}>No notes match "{q}".</p></div>
+          <div className="card c">
+            <p style={{ margin: 0, color: "var(--ink2)" }}>
+              No notes match "{q}".
+            </p>
+          </div>
         )
       ) : (
         <>
           <div className="notes-actions">
-            <button className="notes-action" onClick={() => setM('up')}>
-              <span className="notes-action__icon" aria-hidden="true">☁️</span>
+            <button className="notes-action" onClick={() => setM("up")}>
+              <span className="notes-action__icon" aria-hidden="true">
+                ☁️
+              </span>
               <span className="notes-action__text">
                 <strong>Upload a Note</strong>
                 <small>Import PDF, TXT, or DOCX</small>
               </span>
             </button>
-            <button className="notes-action" onClick={() => setM('paper')}>
-              <span className="notes-action__icon" aria-hidden="true">➕</span>
+            <button className="notes-action" onClick={() => setM("paper")}>
+              <span className="notes-action__icon" aria-hidden="true">
+                ➕
+              </span>
               <span className="notes-action__text">
                 <strong>Create a Note</strong>
                 <small>Start a blank or grid notebook</small>
               </span>
             </button>
-            <button className="notes-action" onClick={() => setM('todo')}>
-              <span className="notes-action__icon" aria-hidden="true">📅</span>
+            <button className="notes-action" onClick={() => setM("todo")}>
+              <span className="notes-action__icon" aria-hidden="true">
+                📅
+              </span>
               <span className="notes-action__text">
                 <strong>Daily To-Do List</strong>
                 <small>Plan and track today’s tasks</small>
@@ -1209,24 +1603,46 @@ export function Notes() {
           </div>
           {cols.length ? (
             <div className="grid">
-              {cols.map(c => (
-                <div key={c} style={{ position: 'relative' }}>
-                  <Link className="tile" to={'/notes/' + encodeURIComponent(c)}>
+              {cols.map((c) => (
+                <div key={c} style={{ position: "relative" }}>
+                  <Link className="tile" to={"/notes/" + encodeURIComponent(c)}>
                     <span style={{ fontWeight: 800 }}>{c}</span>
                   </Link>
                   <KebabMenu
                     items={[
-                      { label: 'Rename', icon: '✏️', onClick: () => { setRenameCol(c); setRenameVal(c); setRenameErr(''); setRenameBusy(false); } },
-                      { label: 'Delete', icon: '🗑️', danger: true, onClick: () => { setDelErr(''); setDelCol(c); } },
+                      {
+                        label: "Rename",
+                        icon: "✏️",
+                        onClick: () => {
+                          setRenameCol(c);
+                          setRenameVal(c);
+                          setRenameErr("");
+                          setRenameBusy(false);
+                        },
+                      },
+                      {
+                        label: "Delete",
+                        icon: "🗑️",
+                        danger: true,
+                        onClick: () => {
+                          setDelErr("");
+                          setDelCol(c);
+                        },
+                      },
                     ]}
                   />
                 </div>
               ))}
             </div>
           ) : (
-            <div className="card c" style={{ padding: '36px 16px' }}>
-              <p className="b" style={{ fontSize: 16, margin: '0 0 4px' }}>No note collections yet.</p>
-              <p style={{ fontSize: 14, color: 'var(--ink2)', margin: 0 }}>Click "Create a Note" or "Upload a Note" above to begin your first notebook.</p>
+            <div className="card c" style={{ padding: "36px 16px" }}>
+              <p className="b" style={{ fontSize: 16, margin: "0 0 4px" }}>
+                No note collections yet.
+              </p>
+              <p style={{ fontSize: 14, color: "var(--ink2)", margin: 0 }}>
+                Click "Create a Note" or "Upload a Note" above to begin your
+                first notebook.
+              </p>
             </div>
           )}
         </>
@@ -1234,67 +1650,95 @@ export function Notes() {
       {renameCol && (
         <Modal onClose={() => !renameBusy && setRenameCol(null)}>
           <h3>Rename Folder</h3>
-          <p style={{ fontSize: 13, color: 'var(--ink2)', marginBottom: 12 }}>
+          <p style={{ fontSize: 13, color: "var(--ink2)", marginBottom: 12 }}>
             Enter a new name for <b>"{renameCol}"</b>:
           </p>
           <input
             placeholder="Folder name (e.g. CSE 3109)"
             value={renameVal}
-            onChange={e => { setRenameVal(e.target.value); setRenameErr(''); }}
-            onKeyDown={e => e.key === 'Enter' && handleRenameCol()}
+            onChange={(e) => {
+              setRenameVal(e.target.value);
+              setRenameErr("");
+            }}
+            onKeyDown={(e) => e.key === "Enter" && handleRenameCol()}
             maxLength={30}
             autoFocus
           />
           <Err e={renameErr} />
           <div className="row2" style={{ marginTop: 20 }}>
-            <button className="pill alt" onClick={() => setRenameCol(null)} disabled={renameBusy}>Cancel</button>
-            <button className="pill" onClick={handleRenameCol} disabled={renameBusy}>{renameBusy ? 'Renaming…' : 'Rename'}</button>
+            <button
+              className="pill alt"
+              onClick={() => setRenameCol(null)}
+              disabled={renameBusy}
+            >
+              Cancel
+            </button>
+            <button
+              className="pill"
+              onClick={handleRenameCol}
+              disabled={renameBusy}
+            >
+              {renameBusy ? "Renaming…" : "Rename"}
+            </button>
           </div>
         </Modal>
       )}
       {delCol && (
         <ConfirmModal
           title="Delete Folder"
-          message={<>Delete <b>"{delCol}"</b> and all {L(notes).filter(x => x.collection === delCol).length} note(s) inside it? This cannot be undone.</>}
+          message={
+            <>
+              Delete <b>"{delCol}"</b> and all{" "}
+              {L(notes).filter((x) => x.collection === delCol).length} note(s)
+              inside it? This cannot be undone.
+            </>
+          }
           busy={delBusy}
           error={delErr}
           onConfirm={handleDeleteCol}
           onClose={() => setDelCol(null)}
         />
       )}
-      {m === 'up' && <Upload onClose={() => setM(null)} done={rl} />}
-      {m === 'paper' && <Paper onClose={() => setM(null)} done={rl} />}
-      {m === 'todo' && <Todo onClose={() => setM(null)} />}
+      {m === "up" && <Upload onClose={() => setM(null)} done={rl} />}
+      {m === "paper" && <Paper onClose={() => setM(null)} done={rl} />}
+      {m === "todo" && <Todo onClose={() => setM(null)} />}
     </div>
   );
 }
 export function Collection() {
   const { name } = useParams();
   const navigate = useNavigate();
-  const [ns, rl] = useLoad('/notes?collection=' + encodeURIComponent(name || ''), [name]);
-  const [allCols] = useLoad('/notes/collections');
+  const [ns, rl] = useLoad(
+    "/notes?collection=" + encodeURIComponent(name || ""),
+    [name],
+  );
+  const [allCols] = useLoad("/notes/collections");
   const [renameModal, setRenameModal] = useState(false);
-  const [renameVal, setRenameVal] = useState(name || '');
-  const [renameErr, setRenameErr] = useState('');
+  const [renameVal, setRenameVal] = useState(name || "");
+  const [renameErr, setRenameErr] = useState("");
   const [renameBusy, setRenameBusy] = useState(false);
   const [moveNote, setMoveNote] = useState<any | null>(null);
-  const [moveTarget, setMoveTarget] = useState(name || '');
-  const [newFolderName, setNewFolderName] = useState('');
-  const [moveErr, setMoveErr] = useState('');
+  const [moveTarget, setMoveTarget] = useState(name || "");
+  const [newFolderName, setNewFolderName] = useState("");
+  const [moveErr, setMoveErr] = useState("");
   const [moveBusy, setMoveBusy] = useState(false);
   // The API may return plain strings or objects, so handle both shapes.
   const existingFolders: string[] = Array.from(
     new Set([
-      name || '',
+      name || "",
       ...L(allCols)
-        .map((c: any) => (typeof c === 'string' ? c : c?.name || c?.collection || c?.title || c?.course_code || ''))
+        .map((c: any) =>
+          typeof c === "string"
+            ? c
+            : c?.name || c?.collection || c?.title || c?.course_code || "",
+        )
         .filter(Boolean),
-    ])
+    ]),
   );
   const handleRename = async () => {
     const trimmed = renameVal.trim();
     if (!trimmed) {
-      setRenameErr('Folder name is required');
+      setRenameErr("Folder name is required");
       return;
     }
     if (trimmed === name) {
@@ -1302,24 +1746,25 @@ export function Collection() {
       return;
     }
     setRenameBusy(true);
-    setRenameErr('');
+    setRenameErr("");
     try {
-      await api('/notes/collections/' + encodeURIComponent(name || ''), {
-        method: 'PATCH',
+      await api("/notes/collections/" + encodeURIComponent(name || ""), {
+        method: "PATCH",
         body: { name: trimmed },
       });
       setRenameModal(false);
       setRenameBusy(false);
-      navigate('/notes/' + encodeURIComponent(trimmed), { replace: true });
+      navigate("/notes/" + encodeURIComponent(trimmed), { replace: true });
     } catch (err: any) {
-      setRenameErr(err?.message || 'Failed to rename folder');
+      setRenameErr(err?.message || "Failed to rename folder");
       setRenameBusy(false);
     }
   };
   const handleMove = async () => {
-    const finalFolder = moveTarget === '__NEW__' ? newFolderName.trim() : moveTarget.trim();
+    const finalFolder =
+      moveTarget === "__NEW__" ? newFolderName.trim() : moveTarget.trim();
     if (!finalFolder) {
-      setMoveErr('Folder name is required');
+      setMoveErr("Folder name is required");
       return;
     }
     if (finalFolder === name) {
@@ -1327,33 +1772,33 @@ export function Collection() {
       return;
     }
     setMoveBusy(true);
-    setMoveErr('');
+    setMoveErr("");
     try {
-      await api('/notes/' + moveNote.id, {
-        method: 'PUT',
+      await api("/notes/" + moveNote.id, {
+        method: "PUT",
         body: { collection: finalFolder },
       });
       setMoveNote(null);
       setMoveBusy(false);
       rl();
     } catch (err: any) {
-      setMoveErr(err?.message || 'Failed to move note');
+      setMoveErr(err?.message || "Failed to move note");
       setMoveBusy(false);
     }
   };
   const [delNote, setDelNote] = useState<any | null>(null);
   const [delBusy, setDelBusy] = useState(false);
-  const [delErr, setDelErr] = useState('');
+  const [delErr, setDelErr] = useState("");
   const handleDeleteNote = async () => {
     if (!delNote) return;
     setDelBusy(true);
-    setDelErr('');
+    setDelErr("");
     try {
-      await api('/notes/' + delNote.id, { method: 'DELETE' });
+      await api("/notes/" + delNote.id, { method: "DELETE" });
       setDelNote(null);
       rl();
     } catch (e: any) {
-      setDelErr(e?.message || 'Failed to delete note');
+      setDelErr(e?.message || "Failed to delete note");
     } finally {
       setDelBusy(false);
     }
@@ -1363,15 +1808,18 @@ export function Collection() {
       <div className="page-hero">
         <div className="page-hero__info">
           <h1>{name}</h1>
-          <p>{L(ns).length} note{L(ns).length === 1 ? '' : 's'} in this collection</p>
+          <p>
+            {L(ns).length} note{L(ns).length === 1 ? "" : "s"} in this
+            collection
+          </p>
         </div>
         <div className="page-hero__actions">
           <button
             type="button"
             className="pill sm alt"
             onClick={() => {
-              setRenameVal(name || '');
-              setRenameErr('');
+              setRenameVal(name || "");
+              setRenameErr("");
               setRenameModal(true);
             }}
           >
@@ -1386,28 +1834,57 @@ export function Collection() {
             <div key={n.id} className="note-card">
               <div
                 className="pp"
-                style={{ cursor: 'pointer' }}
-                onClick={() => navigate('/notes/edit/' + n.id)}
+                style={{ cursor: "pointer" }}
+                onClick={() => navigate("/notes/edit/" + n.id)}
               >
                 <div className="paper" style={paperStyle(n.paper, n.color)} />
-                <span style={{ display: 'block', marginTop: 10, fontWeight: 700 }}>{n.title}</span>
+                <span
+                  style={{ display: "block", marginTop: 10, fontWeight: 700 }}
+                >
+                  {n.title}
+                </span>
               </div>
               <KebabMenu
                 items={[
-                  { label: 'Move', icon: '📁', onClick: () => { setMoveNote(n); setMoveTarget(name || ''); setNewFolderName(''); setMoveErr(''); } },
-                  { label: 'Delete', icon: '🗑️', danger: true, onClick: () => { setDelErr(''); setDelNote(n); } },
+                  {
+                    label: "Move",
+                    icon: "📁",
+                    onClick: () => {
+                      setMoveNote(n);
+                      setMoveTarget(name || "");
+                      setNewFolderName("");
+                      setMoveErr("");
+                    },
+                  },
+                  {
+                    label: "Delete",
+                    icon: "🗑️",
+                    danger: true,
+                    onClick: () => {
+                      setDelErr("");
+                      setDelNote(n);
+                    },
+                  },
                 ]}
               />
             </div>
           ))}
         </div>
       ) : (
-        <div className="card c"><p style={{ margin: 0, color: 'var(--ink2)' }}>This folder is empty.</p></div>
+        <div className="card c">
+          <p style={{ margin: 0, color: "var(--ink2)" }}>
+            This folder is empty.
+          </p>
+        </div>
       )}
       {delNote && (
         <ConfirmModal
           title="Delete Note"
-          message={<>Delete <b>"{delNote.title}"</b>? This cannot be undone.</>}
+          message={
+            <>
+              Delete <b>"{delNote.title}"</b>? This cannot be undone.
+            </>
+          }
           busy={delBusy}
           error={delErr}
           onConfirm={handleDeleteNote}
@@ -1417,59 +1894,92 @@ export function Collection() {
       {renameModal && (
         <Modal onClose={() => !renameBusy && setRenameModal(false)}>
           <h3>Rename Folder</h3>
-          <p style={{ fontSize: 13, color: 'var(--ink2)', marginBottom: 12 }}>
+          <p style={{ fontSize: 13, color: "var(--ink2)", marginBottom: 12 }}>
             Enter a new name for <b>"{name}"</b>:
           </p>
           <input
             placeholder="Folder name (e.g. CSE 3109)"
             value={renameVal}
-            onChange={e => { setRenameVal(e.target.value); setRenameErr(''); }}
-            onKeyDown={e => e.key === 'Enter' && handleRename()}
+            onChange={(e) => {
+              setRenameVal(e.target.value);
+              setRenameErr("");
+            }}
+            onKeyDown={(e) => e.key === "Enter" && handleRename()}
             maxLength={30}
             autoFocus
           />
           <Err e={renameErr} />
           <div className="row2" style={{ marginTop: 20 }}>
-            <button className="pill alt" onClick={() => setRenameModal(false)} disabled={renameBusy}>Cancel</button>
-            <button className="pill" onClick={handleRename} disabled={renameBusy}>{renameBusy ? 'Renaming…' : 'Rename'}</button>
+            <button
+              className="pill alt"
+              onClick={() => setRenameModal(false)}
+              disabled={renameBusy}
+            >
+              Cancel
+            </button>
+            <button
+              className="pill"
+              onClick={handleRename}
+              disabled={renameBusy}
+            >
+              {renameBusy ? "Renaming…" : "Rename"}
+            </button>
           </div>
         </Modal>
       )}
       {moveNote && (
         <Modal onClose={() => !moveBusy && setMoveNote(null)}>
           <h3>Move Note</h3>
-          <p style={{ fontSize: 13, color: 'var(--ink2)', marginBottom: 12 }}>
+          <p style={{ fontSize: 13, color: "var(--ink2)", marginBottom: 12 }}>
             Move <b>"{moveNote.title}"</b> to another folder:
           </p>
-          <label style={{ fontSize: 13, fontWeight: 700, display: 'block', marginBottom: 6 }}>
+          <label
+            style={{
+              fontSize: 13,
+              fontWeight: 700,
+              display: "block",
+              marginBottom: 6,
+            }}
+          >
             Destination folder:
           </label>
           <select
             value={moveTarget}
-            onChange={e => setMoveTarget(e.target.value)}
-            style={{ width: '100%', marginBottom: 12 }}
+            onChange={(e) => setMoveTarget(e.target.value)}
+            style={{ width: "100%", marginBottom: 12 }}
           >
-            {existingFolders.map(fo => (
+            {existingFolders.map((fo) => (
               <option key={fo} value={fo}>
-                {fo} {fo === name ? '(current)' : ''}
+                {fo} {fo === name ? "(current)" : ""}
               </option>
             ))}
             <option value="__NEW__">+ Create a new folder…</option>
           </select>
-          {moveTarget === '__NEW__' && (
+          {moveTarget === "__NEW__" && (
             <input
               placeholder="New folder name (e.g. STAT 3107)"
               value={newFolderName}
-              onChange={e => { setNewFolderName(e.target.value); setMoveErr(''); }}
-              onKeyDown={e => e.key === 'Enter' && handleMove()}
+              onChange={(e) => {
+                setNewFolderName(e.target.value);
+                setMoveErr("");
+              }}
+              onKeyDown={(e) => e.key === "Enter" && handleMove()}
               maxLength={30}
               autoFocus
             />
           )}
           <Err e={moveErr} />
           <div className="row2" style={{ marginTop: 20 }}>
-            <button className="pill alt" onClick={() => setMoveNote(null)} disabled={moveBusy}>Cancel</button>
-            <button className="pill" onClick={handleMove} disabled={moveBusy}>{moveBusy ? 'Moving…' : 'Move Note'}</button>
+            <button
+              className="pill alt"
+              onClick={() => setMoveNote(null)}
+              disabled={moveBusy}
+            >
+              Cancel
+            </button>
+            <button className="pill" onClick={handleMove} disabled={moveBusy}>
+              {moveBusy ? "Moving…" : "Move Note"}
+            </button>
           </div>
         </Modal>
       )}
@@ -1477,75 +1987,137 @@ export function Collection() {
   );
 }
 
-
 /* ---------- Books & research ---------- */
-export function Items({ kind }: { kind: 'book' | 'paper' }) {
-  const book = kind === 'book';
-  const [mine, rl] = useLoad('/items?kind=' + kind);
-  const [q, setQ] = useState('');
+export function Items({ kind }: { kind: "book" | "paper" }) {
+  const book = kind === "book";
+  const [mine, rl] = useLoad("/items?kind=" + kind);
+  const [q, setQ] = useState("");
   const [res, setRes] = useState<any[] | null>(null);
   const [sel, setSel] = useState<string | null>(null);
   const [add, setAdd] = useState(false);
   const [f, setF] = useState<any>({});
-  const [msg, setMsg] = useState('');
-  const search = () => api(`/items/search?kind=${kind}&q=${encodeURIComponent(q)}`).then(setRes);
-  const del = async (id: string | number) => { await api('/items/' + id, { method: 'DELETE' }); rl(); };
-  const fields = [...new Set(L(mine).map(x => x.field || 'General'))] as string[];
+  const [msg, setMsg] = useState("");
+  const search = () =>
+    api(`/items/search?kind=${kind}&q=${encodeURIComponent(q)}`).then(setRes);
+  const del = async (id: string | number) => {
+    await api("/items/" + id, { method: "DELETE" });
+    rl();
+  };
+  const fields = [
+    ...new Set(L(mine).map((x) => x.field || "General")),
+  ] as string[];
 
   return (
     <div>
-      <h1>{book ? 'Search A Book' : 'Research Papers'}</h1>
-      <Search v={q} set={setQ} ph={book ? 'Type a book title or author name' : "Type a research topic or publication's name"} onEnter={search} />
-      {res && (res.length === 0
-        ? <p className="c">No members with sharing enabled have this.</p>
-        : res.map((x: any) => (
-          <div key={x.resource_id + '-' + x.owner_id} className="card row">
-            <span><b>{x.title}</b> {x.author}<br /><small>{x.username} · {x.tier}</small></span>
-            <button
-              className="pill sm"
-              onClick={() => api('/requests', { method: 'POST', body: { resource_id: x.resource_id, owner_id: x.owner_id } })
-                .then(() => setMsg('Request sent!'))
-                .catch((e: any) => setMsg(e.message))}
-            >
-              Request
-            </button>
-          </div>
-        )))}
+      <h1>{book ? "Search A Book" : "Research Papers"}</h1>
+      <Search
+        v={q}
+        set={setQ}
+        ph={
+          book
+            ? "Type a book title or author name"
+            : "Type a research topic or publication's name"
+        }
+        onEnter={search}
+      />
+      {res &&
+        (res.length === 0 ? (
+          <p className="c">No members with sharing enabled have this.</p>
+        ) : (
+          res.map((x: any) => (
+            <div key={x.resource_id + "-" + x.owner_id} className="card row">
+              <span>
+                <b>{x.title}</b> {x.author}
+                <br />
+                <small>
+                  {x.username} · {x.tier}
+                </small>
+              </span>
+              <button
+                className="pill sm"
+                onClick={() =>
+                  api("/requests", {
+                    method: "POST",
+                    body: { resource_id: x.resource_id, owner_id: x.owner_id },
+                  })
+                    .then(() => setMsg("Request sent!"))
+                    .catch((e: any) => setMsg(e.message))
+                }
+              >
+                Request
+              </button>
+            </div>
+          ))
+        ))}
       <Err e={msg} />
-      <h2>{book ? 'My Books' : 'My Personal Collection'}</h2>
+      <h2>{book ? "My Books" : "My Personal Collection"}</h2>
       {book ? (
         <div className="grid">
           {L(mine).map((x, i) => (
             <div key={x.id} className="pp">
-              <div className="cover" style={{ background: COV[i % COV.length] }}>{x.title}</div>
+              <div
+                className="cover"
+                style={{ background: COV[i % COV.length] }}
+              >
+                {x.title}
+              </div>
               {x.title}
-              <button className="x" onClick={() => del(x.id)}>✕</button>
+              <button className="x" onClick={() => del(x.id)}>
+                ✕
+              </button>
             </div>
           ))}
-          <button className="tile" onClick={() => setAdd(true)}>＋</button>
+          <button className="tile" onClick={() => setAdd(true)}>
+            ＋
+          </button>
         </div>
       ) : (
         <>
           <div className="grid">
-            {fields.map(t => <button key={t} className="tile" onClick={() => setSel(t)}>{t}</button>)}
-            <button className="tile" onClick={() => setAdd(true)}>＋</button>
+            {fields.map((t) => (
+              <button key={t} className="tile" onClick={() => setSel(t)}>
+                {t}
+              </button>
+            ))}
+            <button className="tile" onClick={() => setAdd(true)}>
+              ＋
+            </button>
           </div>
-          {sel && L(mine).filter(x => (x.field || 'General') === sel).map(x => (
-            <div key={x.id} className="card row">{x.title}<button className="x" onClick={() => del(x.id)}>✕</button></div>
-          ))}
+          {sel &&
+            L(mine)
+              .filter((x) => (x.field || "General") === sel)
+              .map((x) => (
+                <div key={x.id} className="card row">
+                  {x.title}
+                  <button className="x" onClick={() => del(x.id)}>
+                    ✕
+                  </button>
+                </div>
+              ))}
         </>
       )}
       {add && (
         <Modal onClose={() => setAdd(false)}>
-          <h3>Add {book ? 'a book' : 'a paper'}</h3>
-          <input placeholder="Title" onChange={e => setF({ ...f, title: e.target.value })} />
-          <input placeholder="Author" onChange={e => setF({ ...f, author: e.target.value })} />
-          {!book && <input placeholder="Field (AI/ML, Cyber Security, Data Science…)" onChange={e => setF({ ...f, field: e.target.value })} />}
+          <h3>Add {book ? "a book" : "a paper"}</h3>
+          <input
+            placeholder="Title"
+            onChange={(e) => setF({ ...f, title: e.target.value })}
+          />
+          <input
+            placeholder="Author"
+            onChange={(e) => setF({ ...f, author: e.target.value })}
+          />
+          {!book && (
+            <input
+              placeholder="Field (AI/ML, Cyber Security, Data Science…)"
+              onChange={(e) => setF({ ...f, field: e.target.value })}
+            />
+          )}
           <button
             className="pill"
-            style={{ width: '100%' }}
+            style={{ width: "100%" }}
             onClick={async () => {
-              await api('/items', { method: 'POST', body: { ...f, kind } });
+              await api("/items", { method: "POST", body: { ...f, kind } });
               setAdd(false);
               setF({});
               rl();
@@ -1561,32 +2133,43 @@ export function Items({ kind }: { kind: 'book' | 'paper' }) {
 
 /* ---------- Courses & Q&A ---------- */
 export function Courses() {
-  const [sp] = useSearchParams(), [q, setQ] = useState(sp.get('q') || ''), showAll = q || sp.get('all');
-  const [res] = useLoad('/courses?all=1&q=' + encodeURIComponent(q), [q]), [mine] = useLoad('/my-courses');
+  const [sp] = useSearchParams(),
+    [q, setQ] = useState(sp.get("q") || ""),
+    showAll = q || sp.get("all");
+  const [res] = useLoad("/courses?all=1&q=" + encodeURIComponent(q), [q]),
+    [mine] = useLoad("/my-courses");
   return (
     <div>
       <div className="page-head">
-          <h1>Courses</h1>
-          <p>Browse courses, explore video playlists, and save favorites to your collection.</p>
+        <h1>Courses</h1>
+        <p>
+          Browse courses, explore video playlists, and save favorites to your
+          collection.
+        </p>
       </div>
       <Search v={q} set={setQ} ph="Type a course or playlist name…" />
       {showAll && (
         <>
-          <h2>{q ? `Search Results for "${q}"` : 'All Courses'}</h2>
+          <h2>{q ? `Search Results for "${q}"` : "All Courses"}</h2>
           {L(res).length ? (
-            <Tiles list={res} to={c => '/courses/' + c.id} />
+            <Tiles list={res} to={(c) => "/courses/" + c.id} />
           ) : (
-            <div className="card c"><p style={{ margin: 0, color: 'var(--ink2)' }}>No matching courses found.</p></div>
+            <div className="card c">
+              <p style={{ margin: 0, color: "var(--ink2)" }}>
+                No matching courses found.
+              </p>
+            </div>
           )}
         </>
       )}
       <h2>My Personal Collection</h2>
       {L(mine).length ? (
-        <Tiles list={mine} to={c => '/courses/' + c.id} />
+        <Tiles list={mine} to={(c) => "/courses/" + c.id} />
       ) : (
         <div className="card c">
-          <p style={{ margin: 0, color: 'var(--ink2)' }}>
-            You haven’t saved any courses yet. Search above or open a course to add it here.
+          <p style={{ margin: 0, color: "var(--ink2)" }}>
+            You haven’t saved any courses yet. Search above or open a course to
+            add it here.
           </p>
         </div>
       )}
@@ -1596,22 +2179,24 @@ export function Courses() {
 
 export function Course() {
   const { id } = useParams(),
-    [d] = useLoad('/courses/' + id),
+    [d] = useLoad("/courses/" + id),
     [pl, setPl] = useState<any>(null),
-    [q, setQ] = useState('');
+    [q, setQ] = useState("");
 
   const [qs, rl] = useLoad(
-    pl ? `/playlists/${pl}/questions?q=${encodeURIComponent(q)}` : '/my-courses',
-    [pl, q]
+    pl
+      ? `/playlists/${pl}/questions?q=${encodeURIComponent(q)}`
+      : "/my-courses",
+    [pl, q],
   );
 
-  const [t, setT] = useState(''),
-    [b, setB] = useState(''),
-    [er, setEr] = useState(''),
+  const [t, setT] = useState(""),
+    [b, setB] = useState(""),
+    [er, setEr] = useState(""),
     [all, setAll] = useState(false);
 
   const [questionFile, setQuestionFile] = useState<File | null>(null);
-  const [courseMsg, setCourseMsg] = useState('');
+  const [courseMsg, setCourseMsg] = useState("");
   const [asking, setAsking] = useState(false);
   const multipart = useMultipartUpload();
 
@@ -1625,16 +2210,16 @@ export function Course() {
     if (!pl || asking) return;
 
     setAsking(true);
-    setEr('');
+    setEr("");
 
     try {
       if (questionFile && questionFile.size > 20 * 1024 * 1024) {
-        validateMultipartFile(questionFile, 'lecture_notes');
+        validateMultipartFile(questionFile, "lecture_notes");
 
-        const uploaded = await multipart.upload(questionFile, 'lecture_notes');
+        const uploaded = await multipart.upload(questionFile, "lecture_notes");
 
         await api(`/playlists/${pl}/questions`, {
-          method: 'POST',
+          method: "POST",
           body: {
             title: t,
             body: b,
@@ -1643,25 +2228,25 @@ export function Course() {
         });
       } else if (questionFile) {
         const form = new FormData();
-        form.append('title', t);
-        form.append('body', b);
-        form.append('file', questionFile);
+        form.append("title", t);
+        form.append("body", b);
+        form.append("file", questionFile);
 
         await api(`/playlists/${pl}/questions`, {
-          method: 'POST',
+          method: "POST",
           form,
         });
       } else {
         await api(`/playlists/${pl}/questions`, {
-          method: 'POST',
+          method: "POST",
           body: { title: t, body: b },
         });
       }
 
-      setT('');
-      setB('');
+      setT("");
+      setB("");
       setQuestionFile(null);
-      setEr('');
+      setEr("");
       rl();
     } catch (x: any) {
       setEr(x.message);
@@ -1671,26 +2256,28 @@ export function Course() {
   };
 
   const toggleCourse = (add: boolean) => {
-    setCourseMsg('');
+    setCourseMsg("");
 
-    api('/my-courses/' + id, {
-      method: add ? 'POST' : 'DELETE',
+    api("/my-courses/" + id, {
+      method: add ? "POST" : "DELETE",
     })
-      .then(() => setCourseMsg(add ? 'Added to My Courses.' : 'Removed from My Courses.'))
+      .then(() =>
+        setCourseMsg(add ? "Added to My Courses." : "Removed from My Courses."),
+      )
       .catch((x: any) => setEr(x.message));
   };
 
   const related = L(d?.related);
-  const questions = L(qs).filter(x => x.snippet !== undefined);
+  const questions = L(qs).filter((x) => x.snippet !== undefined);
 
   return (
     <div>
       <div className="page-hero">
         <div className="page-hero__info">
-          <h1>{d?.course?.title || 'Course'}</h1>
+          <h1>{d?.course?.title || "Course"}</h1>
           <p>
             {d?.course?.description ||
-              'Select a playlist to explore Q&A and related study topics.'}
+              "Select a playlist to explore Q&A and related study topics."}
           </p>
         </div>
 
@@ -1705,32 +2292,36 @@ export function Course() {
         </div>
       </div>
 
-      {courseMsg && <p className="okmsg" role="status">{courseMsg}</p>}
+      {courseMsg && (
+        <p className="okmsg" role="status">
+          {courseMsg}
+        </p>
+      )}
 
       <h2>Playlists</h2>
 
       {L(d?.playlists).length ? (
         <div className="playlist-grid">
-          {L(d?.playlists).map(p => (
+          {L(d?.playlists).map((p) => (
             <div
               key={p.id}
               role="button"
               tabIndex={0}
-              className={'playlist-card' + (p.id === pl ? ' on' : '')}
+              className={"playlist-card" + (p.id === pl ? " on" : "")}
               onClick={() => setPl(p.id)}
-              onKeyDown={e =>
-                (e.key === 'Enter' || e.key === ' ') && setPl(p.id)
+              onKeyDown={(e) =>
+                (e.key === "Enter" || e.key === " ") && setPl(p.id)
               }
             >
               <div className="playlist-card__top">
-                <span>▶ {p.id === pl ? 'Selected' : 'Playlist'}</span>
+                <span>▶ {p.id === pl ? "Selected" : "Playlist"}</span>
                 {p.lesson_count ? <span>{p.lesson_count} lessons</span> : null}
               </div>
 
-              <b>{p.title || 'Course Playlist'}</b>
+              <b>{p.title || "Course Playlist"}</b>
 
-              <small style={{ color: 'var(--ink2)' }}>
-                by {p.creator || 'Instructor'}
+              <small style={{ color: "var(--ink2)" }}>
+                by {p.creator || "Instructor"}
               </small>
 
               {p.url && (
@@ -1738,7 +2329,7 @@ export function Course() {
                   href={p.url}
                   target="_blank"
                   rel="noreferrer"
-                  onClick={e => e.stopPropagation()}
+                  onClick={(e) => e.stopPropagation()}
                 >
                   Open playlist ↗
                 </a>
@@ -1748,7 +2339,7 @@ export function Course() {
         </div>
       ) : (
         <div className="card c">
-          <p style={{ margin: 0, color: 'var(--ink2)' }}>
+          <p style={{ margin: 0, color: "var(--ink2)" }}>
             No playlists available yet.
           </p>
         </div>
@@ -1760,17 +2351,14 @@ export function Course() {
             <h2>Related Topics</h2>
 
             {related.length > 3 && (
-              <button
-                className="pill alt sm"
-                onClick={() => setAll(!all)}
-              >
-                {all ? 'Show less' : `View all (${related.length})`}
+              <button className="pill alt sm" onClick={() => setAll(!all)}>
+                {all ? "Show less" : `View all (${related.length})`}
               </button>
             )}
           </div>
 
           <div className="topic-chips">
-            {related.slice(0, all ? related.length : 3).map(r => (
+            {related.slice(0, all ? related.length : 3).map((r) => (
               <span key={r.topic} className="topic-chip">
                 {r.topic}
               </span>
@@ -1784,25 +2372,27 @@ export function Course() {
       <Search v={q} set={setQ} ph="Search earlier questions…" />
 
       {questions.length ? (
-        questions.map(x => (
-          <Link key={x.id} to={'/questions/' + x.id} className="card">
+        questions.map((x) => (
+          <Link key={x.id} to={"/questions/" + x.id} className="card">
             <b style={{ fontSize: 16 }}>{x.title}</b>
 
-            <p style={{ margin: '6px 0 0', color: 'var(--ink2)', fontSize: 14 }}>
+            <p
+              style={{ margin: "6px 0 0", color: "var(--ink2)", fontSize: 14 }}
+            >
               {x.snippet}
             </p>
 
             <div className="qa-meta">
               <span>Asked by {x.username}</span>
               <span className="badge">
-                {x.answers} answer{x.answers === 1 ? '' : 's'}
+                {x.answers} answer{x.answers === 1 ? "" : "s"}
               </span>
             </div>
           </Link>
         ))
       ) : (
         <div className="card c">
-          <p style={{ margin: 0, color: 'var(--ink2)' }}>
+          <p style={{ margin: 0, color: "var(--ink2)" }}>
             No questions yet for this playlist. Ask the first one below!
           </p>
         </div>
@@ -1814,14 +2404,14 @@ export function Course() {
         <input
           placeholder="Question title"
           value={t}
-          onChange={e => setT(e.target.value)}
+          onChange={(e) => setT(e.target.value)}
         />
 
         <textarea
           rows={3}
           placeholder="Describe your doubt…"
           value={b}
-          onChange={e => setB(e.target.value)}
+          onChange={(e) => setB(e.target.value)}
         />
 
         <label className="pill alt sm">
@@ -1829,9 +2419,9 @@ export function Course() {
           <input
             type="file"
             accept=".pdf,.txt,.md,application/pdf,text/plain,text/markdown"
-            onChange={e => {
+            onChange={(e) => {
               setQuestionFile(e.target.files?.[0] ?? null);
-              e.currentTarget.value = '';
+              e.currentTarget.value = "";
             }}
           />
         </label>
@@ -1844,9 +2434,13 @@ export function Course() {
           onPause={multipart.pause}
           onResume={multipart.resume}
           onCancel={() => {
-            void multipart.cancel().catch(e =>
-              setEr(e instanceof Error ? e.message : 'Could not cancel upload')
-            );
+            void multipart
+              .cancel()
+              .catch((e) =>
+                setEr(
+                  e instanceof Error ? e.message : "Could not cancel upload",
+                ),
+              );
           }}
         />
 
@@ -1854,11 +2448,11 @@ export function Course() {
 
         <button
           className="pill"
-          style={{ width: '100%' }}
+          style={{ width: "100%" }}
           disabled={asking || !t.trim() || !b.trim() || !pl}
           onClick={ask}
         >
-          {asking ? 'Posting…' : 'Post Question'}
+          {asking ? "Posting…" : "Post Question"}
         </button>
       </div>
     </div>
@@ -1866,22 +2460,32 @@ export function Course() {
 }
 
 export function Question() {
-  const { id } = useParams(), [d, rl] = useLoad('/questions/' + id), [a, setA] = useState('');
-  const [er, setEr] = useState(''), [info, setInfo] = useState(''), [busy, setBusy] = useState(false);
+  const { id } = useParams(),
+    [d, rl] = useLoad("/questions/" + id),
+    [a, setA] = useState("");
+  const [er, setEr] = useState(""),
+    [info, setInfo] = useState(""),
+    [busy, setBusy] = useState(false);
   const rep = (kind: string, target_id: string | number) => {
-    setEr('');
-    setInfo('');
-    api('/reports', { method: 'POST', body: { kind, target_id, reason: 'inappropriate' } })
-      .then(() => setInfo('Thanks — this content was reported for review.'))
+    setEr("");
+    setInfo("");
+    api("/reports", {
+      method: "POST",
+      body: { kind, target_id, reason: "inappropriate" },
+    })
+      .then(() => setInfo("Thanks — this content was reported for review."))
       .catch((e: any) => setEr(e.message));
   };
   const postAnswer = async () => {
     if (!a.trim()) return;
     setBusy(true);
-    setEr('');
+    setEr("");
     try {
-      await api(`/questions/${id}/answers`, { method: 'POST', body: { body: a } });
-      setA('');
+      await api(`/questions/${id}/answers`, {
+        method: "POST",
+        body: { body: a },
+      });
+      setA("");
       rl();
     } catch (e: any) {
       setEr(e.message);
@@ -1902,12 +2506,21 @@ export function Question() {
         </div>
       </div>
       <Err e={er} />
-      {info && <p className="okmsg" role="status">{info}</p>}
+      {info && (
+        <p className="okmsg" role="status">
+          {info}
+        </p>
+      )}
       <div className="card">
         <p style={{ margin: 0 }}>{d.question.body}</p>
         <div className="qa-meta">
           <span>Question by {d.question.username}</span>
-          <button className="pill alt sm" onClick={() => rep('question', Number(id))}>Report</button>
+          <button
+            className="pill alt sm"
+            onClick={() => rep("question", Number(id))}
+          >
+            Report
+          </button>
         </div>
       </div>
       <h2>Answers ({L(d.answers).length})</h2>
@@ -1917,18 +2530,37 @@ export function Question() {
             <p style={{ margin: 0 }}>{x.body}</p>
             <div className="qa-meta">
               <span>Answered by {x.username}</span>
-              <button className="pill alt sm" onClick={() => rep('answer', x.id)}>Report</button>
+              <button
+                className="pill alt sm"
+                onClick={() => rep("answer", x.id)}
+              >
+                Report
+              </button>
             </div>
           </div>
         ))
       ) : (
-        <div className="card c"><p style={{ margin: 0, color: 'var(--ink2)' }}>No answers yet. Share yours below!</p></div>
+        <div className="card c">
+          <p style={{ margin: 0, color: "var(--ink2)" }}>
+            No answers yet. Share yours below!
+          </p>
+        </div>
       )}
       <div className="card" style={{ marginTop: 18 }}>
         <h3 style={{ marginTop: 0 }}>Your Answer</h3>
-        <textarea rows={3} placeholder="Write a clear explanation…" value={a} onChange={e => setA(e.target.value)} />
-        <button className="pill" style={{ width: '100%' }} disabled={busy || !a.trim()} onClick={postAnswer}>
-          {busy ? 'Submitting…' : 'Submit Answer'}
+        <textarea
+          rows={3}
+          placeholder="Write a clear explanation…"
+          value={a}
+          onChange={(e) => setA(e.target.value)}
+        />
+        <button
+          className="pill"
+          style={{ width: "100%" }}
+          disabled={busy || !a.trim()}
+          onClick={postAnswer}
+        >
+          {busy ? "Submitting…" : "Submit Answer"}
         </button>
       </div>
     </div>
@@ -1937,32 +2569,47 @@ export function Question() {
 
 /* ---------- Messages ---------- */
 export function Messages() {
-  const [tab, setTab] = useState('in'), [dir, setDir] = useState('to'), [inbox] = useLoad('/inbox', [tab]);
-  const [to, rt] = useLoad('/requests?dir=to', [tab, dir]), [from, rf] = useLoad('/requests?dir=from', [tab, dir]);
-  const [q, setQ] = useState(''), [us, setUs] = useState<any[]>([]);
+  const [tab, setTab] = useState("in"),
+    [dir, setDir] = useState("to"),
+    [inbox] = useLoad("/inbox", [tab]);
+  const [to, rt] = useLoad("/requests?dir=to", [tab, dir]),
+    [from, rf] = useLoad("/requests?dir=from", [tab, dir]);
+  const [q, setQ] = useState(""),
+    [us, setUs] = useState<any[]>([]);
   const [busyId, setBusyId] = useState<string | number | null>(null);
   const multipart = useMultipartUpload();
   const act = (id: string | number, action: string) =>
-    api('/requests/' + id, { method: 'PATCH', body: { action } }).then(() => { rt(); rf(); });
-  const send = async (id: string | number, kind: 'book' | 'paper', ev: React.ChangeEvent<HTMLInputElement>) => {
+    api("/requests/" + id, { method: "PATCH", body: { action } }).then(() => {
+      rt();
+      rf();
+    });
+  const send = async (
+    id: string | number,
+    kind: "book" | "paper",
+    ev: React.ChangeEvent<HTMLInputElement>,
+  ) => {
     const file = ev.target.files?.[0];
-    ev.target.value = '';
+    ev.target.value = "";
     if (!file) return;
     setBusyId(id);
     try {
       if (file.size > 20 * 1024 * 1024) {
-        const category: MultipartCategory = kind === 'book' ? 'textbook' : 'paper';
+        const category: MultipartCategory =
+          kind === "book" ? "textbook" : "paper";
         validateMultipartFile(file, category);
         const uploaded = await multipart.upload(file, category);
-        await api(`/requests/${id}/send`, { method: 'POST', body: { file_id: uploaded.fileId } });
+        await api(`/requests/${id}/send`, {
+          method: "POST",
+          body: { file_id: uploaded.fileId },
+        });
       } else {
         const form = new FormData();
-        form.append('file', file);
-        await api(`/requests/${id}/send`, { method: 'POST', form });
+        form.append("file", file);
+        await api(`/requests/${id}/send`, { method: "POST", form });
       }
       rt();
       rf();
-      alert('File sent');
+      alert("File sent");
     } catch (e: any) {
       alert(e.message);
     } finally {
@@ -1970,16 +2617,26 @@ export function Messages() {
     }
   };
   const rate = (id: string | number, right: boolean) => {
-    if (!window.confirm(right
-      ? 'Mark this file as the RIGHT resource? The sender earns points and you cannot undo this.'
-      : 'Mark this file as the WRONG resource? The sender loses points and you cannot undo this.')) return;
-    api(`/requests/${id}/rate`, { method: 'POST', body: { right } }).then(rf).catch((e: any) => alert(e.message));
+    if (
+      !window.confirm(
+        right
+          ? "Mark this file as the RIGHT resource? The sender earns points and you cannot undo this."
+          : "Mark this file as the WRONG resource? The sender loses points and you cannot undo this.",
+      )
+    )
+      return;
+    api(`/requests/${id}/rate`, { method: "POST", body: { right } })
+      .then(rf)
+      .catch((e: any) => alert(e.message));
   };
   const sendSaved = (id: string | number) =>
-    api(`/requests/${id}/send`, { method: 'POST' })
-      .then(() => { rt(); alert('File sent'); })
+    api(`/requests/${id}/send`, { method: "POST" })
+      .then(() => {
+        rt();
+        alert("File sent");
+      })
       .catch((e: any) => alert(e.message));
-  const list = dir === 'to' ? L(to) : L(from);
+  const list = dir === "to" ? L(to) : L(from);
   return (
     <div>
       <h1>Messages</h1>
@@ -1988,76 +2645,182 @@ export function Messages() {
         paused={multipart.paused}
         onPause={multipart.pause}
         onResume={multipart.resume}
-        onCancel={() => { void multipart.cancel().catch((e: unknown) => alert(e instanceof Error ? e.message : 'Could not cancel upload')); }}
+        onCancel={() => {
+          void multipart
+            .cancel()
+            .catch((e: unknown) =>
+              alert(e instanceof Error ? e.message : "Could not cancel upload"),
+            );
+        }}
       />
       <Search
         v={q}
-        set={v => { setQ(v); if (v.length > 1) api('/users/search?q=' + encodeURIComponent(v)).then(setUs); }}
+        set={(v) => {
+          setQ(v);
+          if (v.length > 1)
+            api("/users/search?q=" + encodeURIComponent(v)).then(setUs);
+        }}
         ph="Type a username or mail address"
       />
-      {q && L(us).map(u => (
-        <Link key={u.id} to={'/chat/' + u.id} state={{ name: u.username }} className="card row" style={{ color: 'inherit', textDecoration: 'none' }}>
-          <Av n={u.username} />{u.username}
-        </Link>
-      ))}
+      {q &&
+        L(us).map((u) => (
+          <Link
+            key={u.id}
+            to={"/chat/" + u.id}
+            state={{ name: u.username }}
+            className="card row"
+            style={{ color: "inherit", textDecoration: "none" }}
+          >
+            <Av n={u.username} />
+            {u.username}
+          </Link>
+        ))}
       <div className="row2">
-        <button className={'pill' + (tab === 'in' ? '' : ' alt')} onClick={() => setTab('in')}>Inbox</button>
-        <button className={'pill' + (tab === 'req' ? '' : ' alt')} onClick={() => setTab('req')}>Requests</button>
+        <button
+          className={"pill" + (tab === "in" ? "" : " alt")}
+          onClick={() => setTab("in")}
+        >
+          Inbox
+        </button>
+        <button
+          className={"pill" + (tab === "req" ? "" : " alt")}
+          onClick={() => setTab("req")}
+        >
+          Requests
+        </button>
       </div>
-      {tab === 'in' ? (
-        L(inbox).map(m => (
-          <Link key={m.partner_id} to={'/chat/' + m.partner_id} state={{ name: m.username }} className="row" style={{ color: 'inherit', textDecoration: 'none', margin: '14px 0' }}>
+      {tab === "in" ? (
+        L(inbox).map((m) => (
+          <Link
+            key={m.partner_id}
+            to={"/chat/" + m.partner_id}
+            state={{ name: m.username }}
+            className="row"
+            style={{
+              color: "inherit",
+              textDecoration: "none",
+              margin: "14px 0",
+            }}
+          >
             <Av n={m.username} />
             <div style={{ flex: 1 }}>
-              <div className="row"><b>{m.username}</b><b>{ago(m.created_at)}</b></div>
-              <small>{m.attachment ? 'Sent an attachment' : m.body}</small>
+              <div className="row">
+                <b>{m.username}</b>
+                <b>{ago(m.created_at)}</b>
+              </div>
+              <small>{m.attachment ? "Sent an attachment" : m.body}</small>
             </div>
           </Link>
         ))
       ) : (
         <>
           <div className="cap">
-            <button className={dir === 'to' ? 'on' : ''} onClick={() => setDir('to')}>To Me</button>
-            <button className={dir === 'from' ? 'on' : ''} onClick={() => setDir('from')}>From Me</button>
+            <button
+              className={dir === "to" ? "on" : ""}
+              onClick={() => setDir("to")}
+            >
+              To Me
+            </button>
+            <button
+              className={dir === "from" ? "on" : ""}
+              onClick={() => setDir("from")}
+            >
+              From Me
+            </button>
           </div>
-          {list.map(x => (
-            <div key={x.id} className="row" style={{ margin: '14px 0', alignItems: 'flex-start' }}>
+          {list.map((x) => (
+            <div
+              key={x.id}
+              className="row"
+              style={{ margin: "14px 0", alignItems: "flex-start" }}
+            >
               <Av n={x.username} />
               <div style={{ flex: 1 }}>
-                <div className="row"><b>{x.username}</b><b>{ago(x.created_at)}</b></div>
-                <small>"{x.title}" · {x.status}</small><br />
-                {dir === 'to' && x.status === 'pending' && (
-                  <>
-                    <button className="pill sm" onClick={() => act(x.id, 'accept')}>Accept</button>
-                    <button className="pill alt sm" onClick={() => act(x.id, 'reject')}>Reject</button>
-                  </>
-                )}
-                {dir === 'to' && x.status === 'accepted' && (
-                  <>
-                    {x.has_stored_file && (
-                      <button className="pill sm" disabled={busyId === x.id || multipart.busy} onClick={() => sendSaved(x.id)}>Send my saved file</button>
-                    )}
-                    <label className={'pill sm' + (x.has_stored_file ? ' alt' : '')}>
-                      {x.has_stored_file ? 'Send a different file' : 'Send file'}
-                      <input type="file" hidden disabled={busyId === x.id || multipart.busy} onChange={ev => { void send(x.id, x.kind, ev); }} />
-                    </label>
-                  </>
-                )}
-                {dir === 'from' && (x.status === 'pending' || x.status === 'accepted') && (
-                  <button className="pill sm" onClick={() => act(x.id, 'cancel')}>Cancel Request</button>
-                )}
-                {dir === 'from' && x.status === 'sent' && (
+                <div className="row">
+                  <b>{x.username}</b>
+                  <b>{ago(x.created_at)}</b>
+                </div>
+                <small>
+                  "{x.title}" · {x.status}
+                </small>
+                <br />
+                {dir === "to" && x.status === "pending" && (
                   <>
                     <button
                       className="pill sm"
-                      onClick={() => api(`/requests/${x.id}/save`, { method: 'POST' })
-                        .then(() => alert('Saved to your collection'))
-                        .catch((e: any) => alert(e.message))}
+                      onClick={() => act(x.id, "accept")}
+                    >
+                      Accept
+                    </button>
+                    <button
+                      className="pill alt sm"
+                      onClick={() => act(x.id, "reject")}
+                    >
+                      Reject
+                    </button>
+                  </>
+                )}
+                {dir === "to" && x.status === "accepted" && (
+                  <>
+                    {x.has_stored_file && (
+                      <button
+                        className="pill sm"
+                        disabled={busyId === x.id || multipart.busy}
+                        onClick={() => sendSaved(x.id)}
+                      >
+                        Send my saved file
+                      </button>
+                    )}
+                    <label
+                      className={"pill sm" + (x.has_stored_file ? " alt" : "")}
+                    >
+                      {x.has_stored_file
+                        ? "Send a different file"
+                        : "Send file"}
+                      <input
+                        type="file"
+                        hidden
+                        disabled={busyId === x.id || multipart.busy}
+                        onChange={(ev) => {
+                          void send(x.id, x.kind, ev);
+                        }}
+                      />
+                    </label>
+                  </>
+                )}
+                {dir === "from" &&
+                  (x.status === "pending" || x.status === "accepted") && (
+                    <button
+                      className="pill sm"
+                      onClick={() => act(x.id, "cancel")}
+                    >
+                      Cancel Request
+                    </button>
+                  )}
+                {dir === "from" && x.status === "sent" && (
+                  <>
+                    <button
+                      className="pill sm"
+                      onClick={() =>
+                        api(`/requests/${x.id}/save`, { method: "POST" })
+                          .then(() => alert("Saved to your collection"))
+                          .catch((e: any) => alert(e.message))
+                      }
                     >
                       Save
                     </button>
-                    <button className="pill sm" onClick={() => rate(x.id, true)}>Right resource</button>
-                    <button className="pill alt sm" onClick={() => rate(x.id, false)}>Wrong resource</button>
+                    <button
+                      className="pill sm"
+                      onClick={() => rate(x.id, true)}
+                    >
+                      Right resource
+                    </button>
+                    <button
+                      className="pill alt sm"
+                      onClick={() => rate(x.id, false)}
+                    >
+                      Wrong resource
+                    </button>
                   </>
                 )}
               </div>
@@ -2070,7 +2833,11 @@ export function Messages() {
 }
 
 export function Chat({ me }: { me: any }) {
-  const { uid } = useParams(), { state } = useLocation(), [ms, rl] = useLoad('/messages/' + uid), [t, setT] = useState(''), [er, setEr] = useState('');
+  const { uid } = useParams(),
+    { state } = useLocation(),
+    [ms, rl] = useLoad("/messages/" + uid),
+    [t, setT] = useState(""),
+    [er, setEr] = useState("");
   const [busy, setBusy] = useState(false);
   const multipart = useMultipartUpload();
   useEffect(() => {
@@ -2082,37 +2849,69 @@ export function Chat({ me }: { me: any }) {
     setBusy(true);
     try {
       if (file && file.size > 20 * 1024 * 1024) {
-        const category: MultipartCategory = /\.zip$/i.test(file.name) ? 'source_archive'
-          : /\.(pptx?)$/i.test(file.name) ? 'presentation'
-            : /^video\//i.test(file.type) ? 'video'
-              : 'lecture_notes';
+        const category: MultipartCategory = /\.zip$/i.test(file.name)
+          ? "source_archive"
+          : /\.(pptx?)$/i.test(file.name)
+            ? "presentation"
+            : /^video\//i.test(file.type)
+              ? "video"
+              : "lecture_notes";
         validateMultipartFile(file, category);
         const uploaded = await multipart.upload(file, category);
-        await api('/messages/' + uid, { method: 'POST', body: { body: t, file_id: uploaded.fileId } });
+        await api("/messages/" + uid, {
+          method: "POST",
+          body: { body: t, file_id: uploaded.fileId },
+        });
       } else if (file) {
         const form = new FormData();
-        form.append('file', file);
-        if (t) form.append('body', t);
-        await api('/messages/' + uid, { method: 'POST', form });
+        form.append("file", file);
+        if (t) form.append("body", t);
+        await api("/messages/" + uid, { method: "POST", form });
       } else {
-        await api('/messages/' + uid, { method: 'POST', body: { body: t } });
+        await api("/messages/" + uid, { method: "POST", body: { body: t } });
       }
-      setT(''); setEr(''); rl();
-    } catch (x: any) { setEr(x.message); }
-    finally { setBusy(false); }
+      setT("");
+      setEr("");
+      rl();
+    } catch (x: any) {
+      setEr(x.message);
+    } finally {
+      setBusy(false);
+    }
   };
   return (
     <div>
       <div className="row">
-        <Back /><Av n={state?.name} />
-        <h2 style={{ flex: 1, textAlign: 'left' }}>{state?.name || 'Chat'}</h2>
-        <button className="pill alt sm" onClick={() => api('/blocks/' + uid, { method: 'POST' }).then(() => alert('Blocked'))}>Block</button>
+        <Back />
+        <Av n={state?.name} />
+        <h2 style={{ flex: 1, textAlign: "left" }}>{state?.name || "Chat"}</h2>
+        <button
+          className="pill alt sm"
+          onClick={() =>
+            api("/blocks/" + uid, { method: "POST" }).then(() =>
+              alert("Blocked"),
+            )
+          }
+        >
+          Block
+        </button>
       </div>
-      {L(ms).map(m => (
-        <div key={m.id} className={'msg' + (m.sender_id === me?.id ? ' me' : '')}>
+      {L(ms).map((m) => (
+        <div
+          key={m.id}
+          className={"msg" + (m.sender_id === me?.id ? " me" : "")}
+        >
           {m.body}
-          {m.attachment && <><br /><a href={m.attachment} target="_blank" rel="noreferrer">📎 Attachment</a></>}
-          <br /><small>{new Date(m.created_at).toLocaleString()}</small>
+          {m.attachment && (
+            <>
+              <br />
+              <a href={m.attachment} target="_blank" rel="noreferrer">
+                📎 Attachment
+              </a>
+            </>
+          )}
+          <br />
+          <small>{new Date(m.created_at).toLocaleString()}</small>
         </div>
       ))}
       <MultipartUploadStatus
@@ -2120,22 +2919,39 @@ export function Chat({ me }: { me: any }) {
         paused={multipart.paused}
         onPause={multipart.pause}
         onResume={multipart.resume}
-        onCancel={() => { void multipart.cancel().catch((x: unknown) => setEr(x instanceof Error ? x.message : 'Could not cancel upload')); }}
+        onCancel={() => {
+          void multipart
+            .cancel()
+            .catch((x: unknown) =>
+              setEr(x instanceof Error ? x.message : "Could not cancel upload"),
+            );
+        }}
       />
       <Err e={er} />
-      <input value={t} placeholder="Message" onChange={e => setT(e.target.value)} onKeyDown={e => e.key === 'Enter' && send()} />
+      <input
+        value={t}
+        placeholder="Message"
+        onChange={(e) => setT(e.target.value)}
+        onKeyDown={(e) => e.key === "Enter" && send()}
+      />
       <div className="row">
-        <button className="pill sm" disabled={busy || (!t.trim() && !multipart.busy)} onClick={() => send()}>Send</button>
+        <button
+          className="pill sm"
+          disabled={busy || (!t.trim() && !multipart.busy)}
+          onClick={() => send()}
+        >
+          Send
+        </button>
         <label className="pill alt sm">
           📎 Attach
           <input
             type="file"
             hidden
             disabled={busy}
-            onChange={ev => {
+            onChange={(ev) => {
               const file = ev.target.files?.[0];
               if (!file) return;
-              ev.target.value = '';
+              ev.target.value = "";
               void send(file);
             }}
           />
@@ -2147,30 +2963,51 @@ export function Chat({ me }: { me: any }) {
 
 /* ---------- AI assistant ---------- */
 export function Assistant() {
-  const [h, setH] = useState<{ role: string; content: string }[]>([]), [t, setT] = useState(''), [busy, setBusy] = useState(false);
+  const [h, setH] = useState<{ role: string; content: string }[]>([]),
+    [t, setT] = useState(""),
+    [busy, setBusy] = useState(false);
   const ask = async () => {
-    const hist = h, question = t;
-    setH([...h, { role: 'user', content: question }]);
+    const hist = h,
+      question = t;
+    setH([...h, { role: "user", content: question }]);
     setBusy(true);
-    setT('');
+    setT("");
     try {
-      const { answer } = await api('/ai', { method: 'POST', body: { question, history: hist } });
-      setH(x => [...x, { role: 'assistant', content: answer }]);
+      const { answer } = await api("/ai", {
+        method: "POST",
+        body: { question, history: hist },
+      });
+      setH((x) => [...x, { role: "assistant", content: answer }]);
     } catch (e: any) {
-      setH(x => [...x, { role: 'assistant', content: e.message }]);
+      setH((x) => [...x, { role: "assistant", content: e.message }]);
     }
     setBusy(false);
   };
   return (
     <div>
       <h1>🤖 Study Assistant</h1>
-      <p className="c"><small>AI answers may be inaccurate.</small></p>
-      {h.map((m, i) => <div key={i} className={'msg' + (m.role === 'user' ? ' me' : '')}>{m.content}</div>)}
+      <p className="c">
+        <small>AI answers may be inaccurate.</small>
+      </p>
+      {h.map((m, i) => (
+        <div key={i} className={"msg" + (m.role === "user" ? " me" : "")}>
+          {m.content}
+        </div>
+      ))}
       {busy && <p className="c">Thinking…</p>}
-      <input value={t} placeholder="Explain Tchebysheff’s theorem…" onChange={e => setT(e.target.value)} onKeyDown={e => e.key === 'Enter' && t && !busy && ask()} />
+      <input
+        value={t}
+        placeholder="Explain Tchebysheff’s theorem…"
+        onChange={(e) => setT(e.target.value)}
+        onKeyDown={(e) => e.key === "Enter" && t && !busy && ask()}
+      />
       <div className="row">
-        <button className="pill sm" disabled={busy || !t} onClick={ask}>Ask</button>
-        <button className="pill alt sm" onClick={() => setH([])}>Clear</button>
+        <button className="pill sm" disabled={busy || !t} onClick={ask}>
+          Ask
+        </button>
+        <button className="pill alt sm" onClick={() => setH([])}>
+          Clear
+        </button>
       </div>
     </div>
   );
@@ -2179,644 +3016,504 @@ export function Assistant() {
 /* ---------- Settings ---------- */
 
 export function Settings({ setMe }: { setMe: (profile: any) => void }) {
+  const [m, setM] = useState<string | null>(null);
 
-const [m, setM] = useState<string | null>(null);
+  const [f, setF] = useState<any>({});
 
-const [f, setF] = useState<any>({});
+  const [msg, setMsg] = useState("");
 
-const [msg, setMsg] = useState('');
+  const [err, setErr] = useState("");
 
-const [err, setErr] = useState('');
+  const [bl, setBl] = useState<any[] | null>(null);
 
-const [bl, setBl] = useState<any[] | null>(null);
+  const [cn, setCn] = useState<any[] | null>(null);
 
-const [cn, setCn] = useState<any[] | null>(null);
+  const [listError, setListError] = useState("");
 
-const [listError, setListError] = useState('');
+  const [listLoading, setListLoading] = useState(false);
 
-const [listLoading, setListLoading] = useState(false);
+  const [currentTheme, setCurrentTheme] = useState(getSavedThemeId());
 
-const [currentTheme, setCurrentTheme] = useState(getSavedThemeId());
+  useEffect(() => {
+    if (m !== "blk" && m !== "conn") return;
 
-useEffect(() => {
+    setListLoading(true);
 
-if (m !== 'blk' && m !== 'conn') return;
+    setListError("");
 
-setListLoading(true);
+    api(m === "blk" ? "/blocks" : "/connections")
+      .then((data: any) => (m === "blk" ? setBl(data) : setCn(data)))
 
-setListError('');
+      .catch((e: any) => setListError(e.message))
 
-api(m === 'blk' ? '/blocks' : '/connections')
+      .finally(() => setListLoading(false));
+  }, [m]);
 
-.then((data: any) => (m === 'blk' ? setBl(data) : setCn(data)))
+  const close = () => {
+    setM(null);
 
-.catch((e: any) => setListError(e.message))
+    setMsg("");
 
-.finally(() => setListLoading(false));
+    setErr("");
 
-}, [m]);
+    setF({});
 
-const close = () => {
+    setListError("");
+  };
 
-setM(null);
+  const submit = (path: string) => {
+    setMsg("");
 
-setMsg('');
+    setErr("");
 
-setErr('');
-
-setF({});
-
-setListError('');
-
-};
-
-const submit = (path: string) => {
-
-setMsg('');
-
-setErr('');
-
-return api(path, { method: 'POST', body: f })
-
-.then((d: any) => {
-
-if (path === '/me/password') {
-
-setMsg('Password updated, please sign in again.');
+    return api(path, { method: "POST", body: f })
+      .then((d: any) => {
+        if (path === "/me/password") {
+          setMsg("Password updated, please sign in again.");
 
           window.setTimeout(() => logout(), 600);
 
-return;
+          return;
+        }
 
-}
-
-setMsg(
-
+        setMsg(
           d?.needs_code
+            ? "A verification code was sent to the new e-mail. Enter it below to confirm."
+            : "Updated!",
+        );
+      })
 
-? 'A verification code was sent to the new e-mail. Enter it below to confirm.'
+      .catch((e: any) => setErr(e.message));
+  };
 
-: 'Updated!'
+  const pickTheme = async (themeDef: ThemeDefinition) => {
+    applyTheme(themeDef.id);
 
-);
+    setCurrentTheme(themeDef.id);
 
-})
+    setMsg("");
 
-.catch((e: any) => setErr(e.message));
+    setErr("");
 
-};
-
-const pickTheme = async (themeDef: ThemeDefinition) => {
-
-applyTheme(themeDef.id);
-
-setCurrentTheme(themeDef.id);
-
-setMsg('');
-
-setErr('');
-
-try {
-
-const updated = await api('/me', {
-
-        method: 'PATCH',
+    try {
+      const updated = await api("/me", {
+        method: "PATCH",
 
         body: { theme: themeDef.mode },
-
-});
-
-setMe(updated);
-
-setMsg('Theme updated.');
-
-} catch {
-
-setMsg('Theme applied locally. Server preference could not be saved.');
-
-}
-
-};
-
-const rows = [
-
-['theme', '🎨', 'Theme & Color Palette', 'Customize StudyPath colors'],
-
-['pw', '🔒', 'Change Password', 'Update your login password securely'],
-
-['mail', '✉️', 'Change Mail Address', 'Change or verify your registered email'],
-
-['conn', '👥', 'My Connections', 'Classmates and study buddies'],
-
-['blk', '🚫', 'Blocked Accounts', 'Manage blocked users'],
-
-];
-
-return (
-
-<div>
-
-<div className="page-head">
-
-
-<h1>Settings & Preferences</h1>
-
-<p>Manage themes, account credentials, and study network preferences.</p>
-
-</div>
-
-<div>
-
-{rows.map(([k, icon, title, desc]) => (
-
-<button key={k} className="set" onClick={() => setM(k)}>
-
-<div className="settings-row-content">
-
-<span className="settings-row-icon">{icon}</span>
-
-<div className="settings-row-info">
-
-<b>{title}</b>
-
-<span>{desc}</span>
-
-</div>
-
-</div>
-
-<span aria-hidden="true">›</span>
-
-</button>
-
-))}
-
-</div>
-
-{m && (
-
-<Modal onClose={close}>
-
-{m === 'theme' && (
-
-<>
-
-<h3>Choose Theme Palette</h3>
-
-<p className="theme-description">Select a comfortable color scheme for reading and focus.</p>
-
-<div className="theme-picker-grid">
-
-{THEMES.map(th => {
-
-const isActive = currentTheme === th.id;
-
-return (
-
-<button
-
-key={th.id}
-
-type="button"
-
-className={`theme-option ${isActive ? 'active' : ''}`}
-
-onClick={() => pickTheme(th)}
-
->
-
-{isActive && <span className="theme-check">✓ Active</span>}
-
-<div
-
-className="theme-swatch"
-
-style={{ background: `linear-gradient(135deg, ${th.preview.bg1}, ${th.preview.bg2})` }}
-
->
-
-<div className="theme-swatch-dot" style={{ background: th.preview.ink }} />
-
-<div className="theme-swatch-dot" style={{ background: th.preview.tile }} />
-
-<div className="theme-swatch-dot" style={{ background: th.preview.pill }} />
-
-</div>
-
-<div className="theme-info">
-
-<b>{th.name}</b>
-
-<small>{th.tagline}</small>
-
-</div>
-
-</button>
-
-);
-
-})}
-
-</div>
-
-</>
-
-)}
-
-{m === 'pw' && (
-
-<>
-
-<h3>Change Password</h3>
-
-<input
-
-type="password"
-
-autoComplete="current-password"
-
-placeholder="Current password"
-
-onChange={e => setF({ ...f, current_password: e.target.value })}
-
-/>
-
-<input
-
-type="password"
-
-autoComplete="new-password"
-
-placeholder="New password (8+ characters, letter, number, special character)"
-
-onChange={e => setF({ ...f, password: e.target.value })}
-
-/>
-
-<input
-
-type="password"
-
-autoComplete="new-password"
-
-placeholder="Confirm new password"
-
-onChange={e => setF({ ...f, confirm: e.target.value })}
-
-/>
-
-<button className="pill" style={{ width: '100%' }} onClick={() => submit('/me/password')}>
-
+      });
+
+      setMe(updated);
+
+      setMsg("Theme updated.");
+    } catch {
+      setMsg("Theme applied locally. Server preference could not be saved.");
+    }
+  };
+
+  const rows = [
+    ["theme", "🎨", "Theme & Color Palette", "Customize StudyPath colors"],
+
+    ["pw", "🔒", "Change Password", "Update your login password securely"],
+
+    [
+      "mail",
+      "✉️",
+      "Change Mail Address",
+      "Change or verify your registered email",
+    ],
+
+    ["conn", "👥", "My Connections", "Classmates and study buddies"],
+
+    ["blk", "🚫", "Blocked Accounts", "Manage blocked users"],
+  ];
+
+  return (
+    <div>
+      <div className="page-head">
+        <h1>Settings & Preferences</h1>
+
+        <p>
+          Manage themes, account credentials, and study network preferences.
+        </p>
+      </div>
+
+      <div>
+        {rows.map(([k, icon, title, desc]) => (
+          <button key={k} className="set" onClick={() => setM(k)}>
+            <div className="settings-row-content">
+              <span className="settings-row-icon">{icon}</span>
+
+              <div className="settings-row-info">
+                <b>{title}</b>
+
+                <span>{desc}</span>
+              </div>
+            </div>
+
+            <span aria-hidden="true">›</span>
+          </button>
+        ))}
+      </div>
+
+      {m && (
+        <Modal onClose={close}>
+          {m === "theme" && (
+            <>
+              <h3>Choose Theme Palette</h3>
+
+              <p className="theme-description">
+                Select a comfortable color scheme for reading and focus.
+              </p>
+
+              <div className="theme-picker-grid">
+                {THEMES.map((th) => {
+                  const isActive = currentTheme === th.id;
+
+                  return (
+                    <button
+                      key={th.id}
+                      type="button"
+                      className={`theme-option ${isActive ? "active" : ""}`}
+                      onClick={() => pickTheme(th)}
+                    >
+                      {isActive && (
+                        <span className="theme-check">✓ Active</span>
+                      )}
+
+                      <div
+                        className="theme-swatch"
+                        style={{
+                          background: `linear-gradient(135deg, ${th.preview.bg1}, ${th.preview.bg2})`,
+                        }}
+                      >
+                        <div
+                          className="theme-swatch-dot"
+                          style={{ background: th.preview.ink }}
+                        />
+
+                        <div
+                          className="theme-swatch-dot"
+                          style={{ background: th.preview.tile }}
+                        />
+
+                        <div
+                          className="theme-swatch-dot"
+                          style={{ background: th.preview.pill }}
+                        />
+                      </div>
+
+                      <div className="theme-info">
+                        <b>{th.name}</b>
+
+                        <small>{th.tagline}</small>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          )}
+
+          {m === "pw" && (
+            <>
+              <h3>Change Password</h3>
+
+              <input
+                type="password"
+                autoComplete="current-password"
+                placeholder="Current password"
+                onChange={(e) =>
+                  setF({ ...f, current_password: e.target.value })
+                }
+              />
+
+              <input
+                type="password"
+                autoComplete="new-password"
+                placeholder="New password (8+ characters, letter, number, special character)"
+                onChange={(e) => setF({ ...f, password: e.target.value })}
+              />
+
+              <input
+                type="password"
+                autoComplete="new-password"
+                placeholder="Confirm new password"
+                onChange={(e) => setF({ ...f, confirm: e.target.value })}
+              />
+
+              <button
+                className="pill"
+                style={{ width: "100%" }}
+                onClick={() => submit("/me/password")}
+              >
                 Change Password
+              </button>
+            </>
+          )}
 
-</button>
+          {m === "mail" && (
+            <>
+              <h3>Change Mail Address</h3>
 
-</>
+              <input
+                placeholder="New email address"
+                onChange={(e) => setF({ ...f, email: e.target.value })}
+              />
 
-)}
+              <input
+                placeholder="Confirm new email address"
+                onChange={(e) => setF({ ...f, confirm: e.target.value })}
+              />
 
-{m === 'mail' && (
-
-<>
-
-<h3>Change Mail Address</h3>
-
-<input
-
-placeholder="New email address"
-
-onChange={e => setF({ ...f, email: e.target.value })}
-
-/>
-
-<input
-
-placeholder="Confirm new email address"
-
-onChange={e => setF({ ...f, confirm: e.target.value })}
-
-/>
-
-<button className="pill" style={{ width: '100%' }} onClick={() => submit('/me/email')}>
-
+              <button
+                className="pill"
+                style={{ width: "100%" }}
+                onClick={() => submit("/me/email")}
+              >
                 Send Verification Code
+              </button>
 
-</button>
+              <input
+                placeholder="Verification code from the new email"
+                onChange={(e) => setF({ ...f, code: e.target.value })}
+              />
 
-<input
-
-placeholder="Verification code from the new email"
-
-onChange={e => setF({ ...f, code: e.target.value })}
-
-/>
-
-<button className="pill alt" style={{ width: '100%' }} onClick={() => submit('/me/email/confirm')}>
-
+              <button
+                className="pill alt"
+                style={{ width: "100%" }}
+                onClick={() => submit("/me/email/confirm")}
+              >
                 Confirm Email Change
+              </button>
+            </>
+          )}
 
-</button>
+          {m === "conn" && (
+            <>
+              <h3>My Connections</h3>
 
-</>
+              {listLoading ? (
+                <p className="c">Loading connections...</p>
+              ) : listError ? (
+                <Err e={listError} />
+              ) : L(cn).length ? (
+                L(cn).map((u) => (
+                  <div key={u.id} className="card row">
+                    <Av n={u.full_name || u.username} />
 
-)}
+                    <div style={{ flex: 1 }}>
+                      <b>{u.full_name || u.username}</b>
 
-{m === 'conn' && (
+                      <br />
 
-<>
+                      <small>
+                        @{u.username} · {u.status} · {u.tier}
+                      </small>
+                    </div>
+                  </div>
+                ))
+              ) : (
+                <p className="c">No connections yet.</p>
+              )}
+            </>
+          )}
 
-<h3>My Connections</h3>
+          {m === "blk" && (
+            <>
+              <h3>Blocked Accounts</h3>
 
-{listLoading ? (
+              {listLoading ? (
+                <p className="c">Loading blocked accounts...</p>
+              ) : listError ? (
+                <Err e={listError} />
+              ) : L(bl).length ? (
+                L(bl).map((u) => (
+                  <div key={u.id} className="card row">
+                    <div>
+                      <b>{u.full_name || u.username}</b>
 
-<p className="c">Loading connections...</p>
+                      <br />
 
-) : listError ? (
+                      <small>
+                        @{u.username} · {u.status}
+                      </small>
+                    </div>
 
-<Err e={listError} />
-
-) : L(cn).length ? (
-
-L(cn).map(u => (
-
-<div key={u.id} className="card row">
-
-<Av n={u.full_name || u.username} />
-
-<div style={{ flex: 1 }}>
-
-<b>{u.full_name || u.username}</b>
-
-<br />
-
-<small>@{u.username} · {u.status} · {u.tier}</small>
-
-</div>
-
-</div>
-
-))
-
-) : (
-
-<p className="c">No connections yet.</p>
-
-)}
-
-</>
-
-)}
-
-{m === 'blk' && (
-
-<>
-
-<h3>Blocked Accounts</h3>
-
-{listLoading ? (
-
-<p className="c">Loading blocked accounts...</p>
-
-) : listError ? (
-
-<Err e={listError} />
-
-) : L(bl).length ? (
-
-L(bl).map(u => (
-
-<div key={u.id} className="card row">
-
-<div>
-
-<b>{u.full_name || u.username}</b>
-
-<br />
-
-<small>@{u.username} · {u.status}</small>
-
-</div>
-
-<button
-
+                    <button
                       className="pill sm"
-
                       onClick={async () => {
+                        try {
+                          await api("/blocks/" + u.id, { method: "DELETE" });
 
-try {
-
-await api('/blocks/' + u.id, { method: 'DELETE' });
-
-setBl(L(bl).filter(x => x.id !== u.id));
-
-} catch (e: any) {
-
-setListError(e.message);
-
-}
-
-}}
-
->
-
+                          setBl(L(bl).filter((x) => x.id !== u.id));
+                        } catch (e: any) {
+                          setListError(e.message);
+                        }
+                      }}
+                    >
                       Unblock
+                    </button>
+                  </div>
+                ))
+              ) : (
+                <p className="c">No blocked accounts.</p>
+              )}
+            </>
+          )}
 
-</button>
+          <Err e={err} />
 
-</div>
-
-))
-
-) : (
-
-<p className="c">No blocked accounts.</p>
-
-)}
-
-</>
-
-)}
-
-<Err e={err} />
-
-{msg && <p className="okmsg" role="status">{msg}</p>}
-
-</Modal>
-
-)}
-
-</div>
-
-);
-
+          {msg && (
+            <p className="okmsg" role="status">
+              {msg}
+            </p>
+          )}
+        </Modal>
+      )}
+    </div>
+  );
 }
 
 /* ---------- Admin ---------- */
 
 export function Admin() {
+  const [rp, rl] = useLoad("/admin/reports"),
+    [st] = useLoad("/admin/stats");
 
-const [rp, rl] = useLoad('/admin/reports'), [st] = useLoad('/admin/stats');
+  const [c, setC] = useState(""),
+    [msg, setMsg] = useState(""),
+    [err, setErr] = useState("");
 
-const [c, setC] = useState(''), [msg, setMsg] = useState(''), [err, setErr] = useState('');
+  const act = (id: string | number, action: string) => {
+    setMsg("");
 
-const act = (id: string | number, action: string) => {
+    setErr("");
 
-setMsg('');
+    api("/admin/reports/" + id, { method: "POST", body: { action } })
+      .then(() => {
+        setMsg(
+          `Report #${id} ${action === "remove" ? "removed" : "dismissed"}.`,
+        );
+
+        rl();
+      })
+
+      .catch((e: any) => setErr(e?.message || "Action failed"));
+  };
 
-setErr('');
-
-api('/admin/reports/' + id, { method: 'POST', body: { action } })
-
-.then(() => {
-
-setMsg(`Report #${id} ${action === 'remove' ? 'removed' : 'dismissed'}.`);
-
-rl();
-
-})
-
-.catch((e: any) => setErr(e?.message || 'Action failed'));
-
-};
-
-const addCourse = () => {
-
-const title = c.trim();
-
-if (!title) return;
-
-setMsg('');
-
-setErr('');
-
-api('/admin/courses', { method: 'POST', body: { title } })
-
-.then(() => {
-
-setC('');
-
-setMsg(`Added course "${title}".`);
-
-})
-
-.catch((e: any) => setErr(e?.message || 'Could not add course'));
-
-};
-
-return (
-
-<div>
-
-<div className="page-hero">
-
-<div className="page-hero__info">
-
-<h1>Administrator Panel</h1>
-
-<p>Review moderation reports and add courses to StudyPath.</p>
-
-</div>
-
-<Back />
-
-</div>
-
-{st?.users !== undefined && (
-
-<div className="admin-stats">
-
-<div className="card admin-stat">
-
-<b>{st.users}</b>
-
-<span>Users</span>
-
-</div>
-
-<div className="card admin-stat">
-
-<b>{st.questions}</b>
-
-<span>Questions</span>
-
-</div>
-
-<div className="card admin-stat">
-
-<b>{st.requests}</b>
-
-<span>Requests</span>
-
-</div>
-
-</div>
-
-)}
-
-<Err e={err} />
-
-{msg && <p className="okmsg" role="status">{msg}</p>}
-
-<h2>Moderation Queue</h2>
-
-{L(rp).length ? (
-
-L(rp).map(x => (
-
-<div key={x.id} className="card">
-
-<b>{x.kind} #{x.target_id}</b>
-
-<p style={{ margin: '4px 0 0', opacity: 0.85 }}>{x.reason}</p>
-
-<div className="admin-actions">
-
-<button className="pill danger sm" onClick={() => act(x.id, 'remove')}>Remove</button>
-
-<button className="pill alt sm" onClick={() => act(x.id, 'dismiss')}>Dismiss</button>
-
-</div>
-
-</div>
-
-))
-
-) : (
-
-<div className="card c">
-
-<p style={{ margin: 0, opacity: 0.8 }}>No pending reports in the moderation queue.</p>
-
-</div>
-
-)}
-
-<h2>Add Course</h2>
-
-<div className="card">
-
-<div className="row">
-
-<input
-
-value={c}
-
-placeholder="Course title (e.g. Data Structures & Algorithms)"
-
-onChange={e => setC(e.target.value)}
-
-onKeyDown={e => e.key === 'Enter' && addCourse()}
-
-/>
-
-<button className="pill" disabled={!c.trim()} onClick={addCourse}>Add</button>
-
-</div>
-
-</div>
-
-</div>
-
-);
-
+  const addCourse = () => {
+    const title = c.trim();
+
+    if (!title) return;
+
+    setMsg("");
+
+    setErr("");
+
+    api("/admin/courses", { method: "POST", body: { title } })
+      .then(() => {
+        setC("");
+
+        setMsg(`Added course "${title}".`);
+      })
+
+      .catch((e: any) => setErr(e?.message || "Could not add course"));
+  };
+
+  return (
+    <div>
+      <div className="page-hero">
+        <div className="page-hero__info">
+          <h1>Administrator Panel</h1>
+
+          <p>Review moderation reports and add courses to StudyPath.</p>
+        </div>
+
+        <Back />
+      </div>
+
+      {st?.users !== undefined && (
+        <div className="admin-stats">
+          <div className="card admin-stat">
+            <b>{st.users}</b>
+
+            <span>Users</span>
+          </div>
+
+          <div className="card admin-stat">
+            <b>{st.questions}</b>
+
+            <span>Questions</span>
+          </div>
+
+          <div className="card admin-stat">
+            <b>{st.requests}</b>
+
+            <span>Requests</span>
+          </div>
+        </div>
+      )}
+
+      <Err e={err} />
+
+      {msg && (
+        <p className="okmsg" role="status">
+          {msg}
+        </p>
+      )}
+
+      <h2>Moderation Queue</h2>
+
+      {L(rp).length ? (
+        L(rp).map((x) => (
+          <div key={x.id} className="card">
+            <b>
+              {x.kind} #{x.target_id}
+            </b>
+
+            <p style={{ margin: "4px 0 0", opacity: 0.85 }}>{x.reason}</p>
+
+            <div className="admin-actions">
+              <button
+                className="pill danger sm"
+                onClick={() => act(x.id, "remove")}
+              >
+                Remove
+              </button>
+
+              <button
+                className="pill alt sm"
+                onClick={() => act(x.id, "dismiss")}
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        ))
+      ) : (
+        <div className="card c">
+          <p style={{ margin: 0, opacity: 0.8 }}>
+            No pending reports in the moderation queue.
+          </p>
+        </div>
+      )}
+
+      <h2>Add Course</h2>
+
+      <div className="card">
+        <div className="row">
+          <input
+            value={c}
+            placeholder="Course title (e.g. Data Structures & Algorithms)"
+            onChange={(e) => setC(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && addCourse()}
+          />
+
+          <button className="pill" disabled={!c.trim()} onClick={addCourse}>
+            Add
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 }
