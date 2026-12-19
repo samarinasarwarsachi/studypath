@@ -30,7 +30,63 @@
 .m-toast.ok{background:#e0f6e6;color:#16703a;border:1px solid #a9dfba}
 .m-toast.err{background:#fde4e4;color:#b32d2d;border:1px solid #f0b6b6}
 
-.m-grid{display:grid;grid-template-columns:minmax(300px,360px) 1fr;gap:0;height:calc(100dvh - 175px);min-height:520px;background:var(--soft);backdrop-filter:blur(10px);border:1px solid var(--line);border-radius:20px;box-shadow:0 6px 20px rgba(0,80,110,.08);overflow:hidden}
+.m-wrap {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.m-grid {
+  display: grid;
+  grid-template-columns: minmax(300px, 360px) 1fr;
+  gap: 0;
+  height: calc(100dvh - 175px);
+  min-height: 0;
+  background: var(--soft);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  box-shadow: 0 6px 20px rgba(0,80,110,.08);
+  overflow: hidden;
+}
+
+.m-side,
+.m-main {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.m-main {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  background: var(--mbox);
+}
+
+.m-thread {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.m-thread__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.m-composer {
+  position: relative;
+  flex: 0 0 auto;
+  z-index: 3;
+  background: var(--bar);
+}
 .m-side,.m-main{min-height:0;overflow:hidden;background:transparent}
 .m-side{display:flex;flex-direction:column;padding:14px 10px 10px 14px;border-right:1px solid var(--line)}
 .m-main{display:flex;flex-direction:column;position:relative;background:var(--mbox)}
