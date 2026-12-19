@@ -1221,6 +1221,41 @@ a.card:hover {
   gap: 8px;
   width: 100%;
 }
+/* Profile form field layout */
+.profile-field {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  gap: 8px;
+}
+
+/* Username helper text */
+.username-hint {
+  display: block;
+  line-height: 1.5;
+  margin-top: 2px;
+}
+
+/* Username availability message */
+.username-feedback {
+  display: block;
+  width: 100%;
+  font-size: 14px;
+  line-height: 1.5;
+  margin-top: 2px;
+}
+
+.username-feedback.checking {
+  color: #64748b;
+}
+
+.username-feedback.available {
+  color: #16803c;
+}
+
+.username-feedback.taken {
+  color: #dc2626;
+}
 .profile-chip,
 .profile-actions-row .pill {
   display: inline-flex;

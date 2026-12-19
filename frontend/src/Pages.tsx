@@ -913,49 +913,62 @@ export function Profile({
               }
             />
           </label>
-          <label>
-            Username
-            <input
-              type="text"
-              minLength={3}
-              maxLength={30}
-              autoComplete="username"
-              placeholder="Enter username"
-              value={f.username || ""}
-              onChange={(e) =>
-                setF((prev) => ({
-                  ...prev,
-                  username: e.target.value.trimStart(),
-                }))
-              }
-            />
-            <small>
-              3–30 characters. Letters, numbers, dot, dash and underscore only.
-            </small>
-            {usernameChecking && <small>Checking availability...</small>}
-            {!usernameChecking && usernameAvailable === true && (
-              <small style={{ color: "green" }}>✓ Username available</small>
-            )}
-            {!usernameChecking && usernameAvailable === false && (
-              <small style={{ color: "red" }}>✕ Username already taken</small>
-            )}
-          </label>
+          <label className="profile-field">
+  Username
 
-          <label>
-            Student Bio
-            <textarea
-              rows={3}
-              maxLength={600}
-              placeholder="Tell other students about yourself"
-              value={f.bio || ""}
-              onChange={(e) =>
-                setF((prev) => ({
-                  ...prev,
-                  bio: e.target.value,
-                }))
-              }
-            />
-          </label>
+  <input
+    type="text"
+    minLength={3}
+    maxLength={30}
+    autoComplete="username"
+    placeholder="Enter username"
+    value={f.username || ''}
+    onChange={e =>
+      setF(prev => ({
+        ...prev,
+        username: e.target.value.trimStart(),
+      }))
+    }
+  />
+
+  <small className="username-hint">
+    3–30 characters. Letters, numbers, dot, dash and underscore only.
+  </small>
+
+  {usernameChecking && (
+    <small className="username-feedback checking">
+      Checking availability...
+    </small>
+  )}
+
+  {!usernameChecking && usernameAvailable === true && (
+    <small className="username-feedback available">
+      ✓ Username available
+    </small>
+  )}
+
+  {!usernameChecking && usernameAvailable === false && (
+    <small className="username-feedback taken">
+      ✕ Username already taken
+    </small>
+  )}
+</label>
+<label className="profile-field">
+  Student Bio
+
+  <textarea
+    rows={3}
+    maxLength={600}
+    placeholder="Tell other students about yourself"
+    value={f.bio || ''}
+    onChange={e =>
+      setF(prev => ({
+        ...prev,
+        bio: e.target.value,
+      }))
+    }
+  />
+</label>
 
           <p className="c">{wordCount(f.bio || "")}/60 words</p>
 
