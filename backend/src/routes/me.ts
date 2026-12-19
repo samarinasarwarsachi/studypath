@@ -82,8 +82,22 @@ export default function meRoutes({ auth, storage }: Pick<AppDependencies, 'auth'
     const addUser = (col, val) => { userParams.push(val); userSets.push(`${col} = $${userParams.length}`); };
 
     if (username !== undefined) {
-      addUser('username', v.username(username));
-    }
+  const cleanUsername = v.username(username);
+
+  const existing = await one(
+    `SELECT 1
+       FROM users
+      WHERE username = $1
+        AND id <> $2`,
+    [cleanUsername, req.user.id],
+  );
+
+  if (existing) {
+    bad('Username already taken', 409);
+  }
+
+  addUser('username', cleanUsername);
+}
     if (full_name !== undefined) {
       addUser('full_name', v.str(full_name, { name: 'Full name', min: 1, max: 80 }));
     }

@@ -294,30 +294,52 @@ export function Profile({ me, setMe }: { me: any; setMe: (profile: any) => void 
 
   if (!me) return null;
 
-  const save = async () => {
-    setEr('');
+  
+const save = async () => {
+  setEr('');
 
-    if (wordCount(f.bio || '') > 60) {
-      setEr('Bio must be 60 words or fewer');
-      return;
-    }
+  const username = (f.username || '').trim();
 
-    if (!/^[A-Za-z0-9_.-]{3,30}$/.test(f.username || '')) {
-      setEr('Username must be 3-30 characters and use letters, digits, dot, dash, or underscore');
-      return;
-    }
+  if (wordCount(f.bio || '') > 60) {
+    setEr('Bio must be 60 words or fewer');
+    return;
+  }
 
-    setBusy(true);
+  if (!/^[A-Za-z0-9_.-]{3,30}$/.test(username)) {
+    setEr(
+      'Username must be 3-30 characters and use letters, digits, dot, dash, or underscore'
+    );
+    return;
+  }
 
-    try {
-      setMe(await api('/me', { method: 'PATCH', body: f }));
-      setEd(false);
-    } catch (x: any) {
-      setEr(x.message);
-    } finally {
-      setBusy(false);
-    }
-  };
+  if (
+    f.status !== 'Open For Research' &&
+    f.status !== 'Not Open For Research'
+  ) {
+    setEr('Please select a valid study status');
+    return;
+  }
+
+  setBusy(true);
+
+  try {
+    const updated = await api('/me', {
+      method: 'PATCH',
+      body: {
+        ...f,
+        username,
+      },
+    });
+
+    setMe(updated);
+    setEd(false);
+  } catch (x: any) {
+    setEr(x.message || 'Could not update profile');
+  } finally {
+    setBusy(false);
+  }
+};
+
 
   const changeSharing = async (sharing: boolean) => {
     setEr('');
@@ -464,11 +486,14 @@ export function Profile({ me, setMe }: { me: any; setMe: (profile: any) => void 
                 onClick={() => {
                   setEr('');
                   setF({
-                    full_name: me.full_name || '',
-                    username: me.username,
-                    bio: me.bio || '',
-                    status: me.status || '',
-                  });
+  full_name: me.full_name || '',
+  username: me.username || '',
+  bio: me.bio || '',
+  status:
+    me.status === 'Open For Research'
+      ? 'Open For Research'
+      : 'Not Open For Research',
+});
                   setEd(true);
                 }}
               >
@@ -583,22 +608,38 @@ export function Profile({ me, setMe }: { me: any; setMe: (profile: any) => void 
           <h3>Edit Profile</h3>
 
           <label>
-            Full name
-            <input
-              maxLength={80}
-              value={f.full_name || ''}
-              onChange={e => setF({ ...f, full_name: e.target.value })}
-            />
-          </label>
-
+  Full name
+  <input
+    type="text"
+    maxLength={80}
+    autoComplete="name"
+    placeholder="Enter your full name"
+    value={f.full_name || ""}
+    onChange={e =>
+      setF(prev => ({ ...prev, full_name: e.target.value }))
+    }
+  />
+</label>
           <label>
-            Username
-            <input
-              maxLength={30}
-              value={f.username || ''}
-              onChange={e => setF({ ...f, username: e.target.value })}
-            />
-          </label>
+  Username
+  <input
+    type="text"
+    minLength={3}
+    maxLength={30}
+    autoComplete="username"
+    placeholder="Enter username"
+    value={f.username || ""}
+    onChange={e =>
+      setF(prev => ({
+        ...prev,
+        username: e.target.value.trimStart(),
+      }))
+    }
+  />
+ <small>
+  3–30 characters. Letters, numbers, dot, dash and underscore only.
+</small>
+</label>
 
           <label>
             Student Bio
@@ -607,23 +648,40 @@ export function Profile({ me, setMe }: { me: any; setMe: (profile: any) => void 
               maxLength={600}
               placeholder="Tell other students about yourself"
               value={f.bio || ''}
-              onChange={e => setF({ ...f, bio: e.target.value })}
+              onChange={e =>
+  setF(prev => ({
+    ...prev,
+    bio: e.target.value,
+  }))
+}
             />
           </label>
 
           <p className="c">{wordCount(f.bio || '')}/60 words</p>
 
           <label>
-            Study Status
-            <select
-              value={f.status || 'Studying'}
-              onChange={e => setF({ ...f, status: e.target.value })}
-            >
-              
-              <option>Open For Research</option>
-              <option>Not Open For Research</option>
-            </select>
-          </label>
+  Study Status
+  <select
+    value={
+      f.status === "Open For Research"
+        ? "Open For Research"
+        : "Not Open For Research"
+    }
+    onChange={e =>
+      setF(prev => ({
+        ...prev,
+        status: e.target.value,
+      }))
+    }
+  >
+    <option value="Open For Research">
+      Open For Research
+    </option>
+    <option value="Not Open For Research">
+      Not Open For Research
+    </option>
+  </select>
+</label>
 
           <Err e={er} />
 
