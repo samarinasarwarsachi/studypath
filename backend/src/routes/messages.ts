@@ -326,7 +326,7 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
       [conv.id, req.user.id],
     );
 
-    res.json(await Promise.all(list.map(async ({
+    res.json(await Promise.all(list.reverse().map(async ({
       file_id,
       storage_key,
       storage_provider,
@@ -377,148 +377,148 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
   }));
 
   // ---- Get conversation messages
-  r.get('/messages/:uid', wrap(async (req, res) => {
-    const other = v.uuid(req.params.uid, 'user id');
+  // r.get('/messages/:uid', wrap(async (req, res) => {
+  //   const other = v.uuid(req.params.uid, 'user id');
 
-    const conv = await one(
-      `select id, user_low_id
-         from conversations
-        where user_low_id = least($1::uuid, $2::uuid)
-          and user_high_id = greatest($1::uuid, $2::uuid)`,
-      [req.user.id, other],
-    );
+  //   const conv = await one(
+  //     `select id, user_low_id
+  //        from conversations
+  //       where user_low_id = least($1::uuid, $2::uuid)
+  //         and user_high_id = greatest($1::uuid, $2::uuid)`,
+  //     [req.user.id, other],
+  //   );
 
-    if (!conv) return res.json([]);
+  //   if (!conv) return res.json([]);
 
-    const list = await rows(
-      `select
-         m.id,
-         m.sender_id,
-         case when m.is_removed then null else m.body end as body,
-         case when m.is_removed then null else m.share_kind end as share_kind,
-         m.is_removed,
-         m.reply_to_id,
-         m.created_at,
-         f.id as file_id,
-         f.storage_key,
-         f.storage_provider,
-         f.original_name,
-         f.mime_type,
-         r.display_name as reference_name,
-         r.mime_type as reference_mime,
+  //   const list = await rows(
+  //     `select
+  //        m.id,
+  //        m.sender_id,
+  //        case when m.is_removed then null else m.body end as body,
+  //        case when m.is_removed then null else m.share_kind end as share_kind,
+  //        m.is_removed,
+  //        m.reply_to_id,
+  //        m.created_at,
+  //        f.id as file_id,
+  //        f.storage_key,
+  //        f.storage_provider,
+  //        f.original_name,
+  //        f.mime_type,
+  //        r.display_name as reference_name,
+  //        r.mime_type as reference_mime,
 
-         case
-           when m.sender_id = $2 then
-             case
-               when (case when c.user_low_id = $2
-                          then c.last_read_high_at
-                          else c.last_read_low_at end) >= m.created_at
-                 then 'seen'
-               when (case when c.user_low_id = $2
-                          then c.last_delivered_high_at
-                          else c.last_delivered_low_at end) >= m.created_at
-                 then 'delivered'
-               else 'sent'
-             end
-         end as delivery_state,
+  //        case
+  //          when m.sender_id = $2 then
+  //            case
+  //              when (case when c.user_low_id = $2
+  //                         then c.last_read_high_at
+  //                         else c.last_read_low_at end) >= m.created_at
+  //                then 'seen'
+  //              when (case when c.user_low_id = $2
+  //                         then c.last_delivered_high_at
+  //                         else c.last_delivered_low_at end) >= m.created_at
+  //                then 'delivered'
+  //              else 'sent'
+  //            end
+  //        end as delivery_state,
 
-         rm.sender_id as reply_to_sender_id,
-         case when rm.is_removed then null else rm.body end as reply_to_body,
-         rm.is_removed as reply_to_is_removed,
-         ru.username as reply_to_username,
-         case when rm.is_removed then null else rm.share_kind end as reply_to_share_kind,
-         rrf.original_name as reply_to_file_name,
+  //        rm.sender_id as reply_to_sender_id,
+  //        case when rm.is_removed then null else rm.body end as reply_to_body,
+  //        rm.is_removed as reply_to_is_removed,
+  //        ru.username as reply_to_username,
+  //        case when rm.is_removed then null else rm.share_kind end as reply_to_share_kind,
+  //        rrf.original_name as reply_to_file_name,
 
-         rr.id as request_id,
-         rr.rating as request_rating,
-         (rr.requester_id = $2 and rr.status = 'sent' and rr.rating is null) as can_rate
+  //        rr.id as request_id,
+  //        rr.rating as request_rating,
+  //        (rr.requester_id = $2 and rr.status = 'sent' and rr.rating is null) as can_rate
 
-       from messages m
-       join conversations c on c.id = m.conversation_id
+  //      from messages m
+  //      join conversations c on c.id = m.conversation_id
 
-       left join files f
-         on f.id = m.file_id
-        and not m.is_removed
-        and f.deleted_at is null
-        and f.status = 'ready'
+  //      left join files f
+  //        on f.id = m.file_id
+  //       and not m.is_removed
+  //       and f.deleted_at is null
+  //       and f.status = 'ready'
 
-       left join messages rm on rm.id = m.reply_to_id
-       left join users ru on ru.id = rm.sender_id
+  //      left join messages rm on rm.id = m.reply_to_id
+  //      left join users ru on ru.id = rm.sender_id
 
-       left join files rrf
-         on rrf.id = rm.file_id
-        and not rm.is_removed
-        and rrf.deleted_at is null
-        and rrf.status = 'ready'
+  //      left join files rrf
+  //        on rrf.id = rm.file_id
+  //       and not rm.is_removed
+  //       and rrf.deleted_at is null
+  //       and rrf.status = 'ready'
 
-       left join lateral (
-         select fr.display_name, fr.mime_type
-           from public.file_references fr
-          where fr.file_id = m.file_id
-            and fr.user_id = $2
-            and fr.reference_kind = 'dm'
-            and fr.source_id = m.id::text
-          limit 1
-       ) r on true
+  //      left join lateral (
+  //        select fr.display_name, fr.mime_type
+  //          from public.file_references fr
+  //         where fr.file_id = m.file_id
+  //           and fr.user_id = $2
+  //           and fr.reference_kind = 'dm'
+  //           and fr.source_id = m.id::text
+  //         limit 1
+  //      ) r on true
 
-       left join resource_requests rr
-         on rr.delivered_message_id = m.id
+  //      left join resource_requests rr
+  //        on rr.delivered_message_id = m.id
 
-      where m.conversation_id = $1
-      order by m.created_at desc, m.id desc
-      limit 200`,
-      [conv.id, req.user.id],
-    );
+  //     where m.conversation_id = $1
+  //     order by m.created_at desc, m.id desc
+  //     limit 200`,
+  //     [conv.id, req.user.id],
+  //   );
 
-    res.json(await Promise.all(list.map(async ({
-      file_id,
-      storage_key,
-      storage_provider,
-      original_name,
-      mime_type,
-      reference_name,
-      reference_mime,
-      reply_to_sender_id,
-      reply_to_body,
-      reply_to_is_removed,
-      reply_to_username,
-      reply_to_share_kind,
-      reply_to_file_name,
-      ...m
-    }) => ({
-      ...m,
+  //   res.json(await Promise.all(list.map(async ({
+  //     file_id,
+  //     storage_key,
+  //     storage_provider,
+  //     original_name,
+  //     mime_type,
+  //     reference_name,
+  //     reference_mime,
+  //     reply_to_sender_id,
+  //     reply_to_body,
+  //     reply_to_is_removed,
+  //     reply_to_username,
+  //     reply_to_share_kind,
+  //     reply_to_file_name,
+  //     ...m
+  //   }) => ({
+  //     ...m,
 
-      attachment: !m.is_removed && file_id && storage_key
-        ? await createFileDeliveryUrl({
-            id: file_id,
-            storage_key,
-            storage_provider,
-            original_name: reference_name || original_name,
-            mime_type: reference_mime || mime_type,
-          }, req.user.id, storage)
-        : null,
+  //     attachment: !m.is_removed && file_id && storage_key
+  //       ? await createFileDeliveryUrl({
+  //           id: file_id,
+  //           storage_key,
+  //           storage_provider,
+  //           original_name: reference_name || original_name,
+  //           mime_type: reference_mime || mime_type,
+  //         }, req.user.id, storage)
+  //       : null,
 
-      attachment_name: m.is_removed
-        ? null
-        : reference_name || original_name || null,
+  //     attachment_name: m.is_removed
+  //       ? null
+  //       : reference_name || original_name || null,
 
-      attachment_file_id: m.is_removed ? null : file_id ?? null,
+  //     attachment_file_id: m.is_removed ? null : file_id ?? null,
 
-      attachment_mime: m.is_removed
-        ? null
-        : reference_mime || mime_type || null,
+  //     attachment_mime: m.is_removed
+  //       ? null
+  //       : reference_mime || mime_type || null,
 
-      reply_to: m.reply_to_id ? {
-        id: m.reply_to_id,
-        sender_id: reply_to_sender_id,
-        body: reply_to_body,
-        is_removed: reply_to_is_removed,
-        username: reply_to_username,
-        share_kind: reply_to_share_kind,
-        attachment_name: reply_to_file_name,
-      } : null,
-    }))));
-  }));
+  //     reply_to: m.reply_to_id ? {
+  //       id: m.reply_to_id,
+  //       sender_id: reply_to_sender_id,
+  //       body: reply_to_body,
+  //       is_removed: reply_to_is_removed,
+  //       username: reply_to_username,
+  //       share_kind: reply_to_share_kind,
+  //       attachment_name: reply_to_file_name,
+  //     } : null,
+  //   }))));
+  // }));
 
 
   // ---- Send message
