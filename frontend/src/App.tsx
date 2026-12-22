@@ -399,6 +399,17 @@ export default function App() {
     const {
       data: { subscription },
     } = getSupabaseClient().auth.onAuthStateChange((event, session) => {
+      if (event === "SIGNED_IN" && session && !recoveryCancelled.current) {
+        localStorage.token = session.access_token;
+        localStorage.refresh = session.refresh_token;
+        setAuthError("");
+        setProfileError("");
+        setProfileLoading(true);
+        setMe(null);
+        setAuthed(true);
+        setAuthReady(true);
+        return;
+      }
       if (event === "SIGNED_OUT") {
         clearRecoveryState(true);
         setAuthed(false);
