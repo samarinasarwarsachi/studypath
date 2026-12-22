@@ -470,6 +470,7 @@ export function Profile({
     null,
   );
   const [usernameChecking, setUsernameChecking] = useState(false);
+  const [usernameInvalid, setUsernameInvalid] = useState(false);
 
   const [mem] = useLoad("/membership");
   const [myCourses] = useLoad("/my-courses");
@@ -596,38 +597,20 @@ export function Profile({
 
   const changeAvatar = async (file?: File) => {
     if (!file) return;
-
     setEr("");
     setBusy(true);
-
     try {
       if (file.size > 20 * 1024 * 1024) {
         validateMultipartFile(file, "image");
-
         const uploaded = await multipart.upload(file, "image");
-
-        setMe(
-          await api("/me/avatar", {
-            method: "POST",
-            body: { file_id: uploaded.fileId },
-          }),
-        );
+        setMe(await api("/me/avatar", { method: "POST", body: { file_id: uploaded.fileId } }));
       } else {
         const form = new FormData();
         form.append("file", file);
-
-        setMe(
-          await api("/me/avatar", {
-            method: "POST",
-            form,
-          }),
-        );
+        setMe(await api("/me/avatar", { method: "POST", form }));
       }
-    } catch (x: any) {
-      setEr(x.message);
-    } finally {
-      setBusy(false);
-    }
+    } catch (x: any) { setEr(x.message); }
+    finally { setBusy(false); }
   };
 
   const tier = mem?.tier || me.tier || "Bronze";
@@ -748,9 +731,9 @@ export function Profile({
 
             <div className="profile-actions-row">
               <span className="profile-chip">{me.status || "Studying"}</span>
-              <span className={`profile-chip${me.sharing ? " is-on" : ""}`}>
+              <button type="button" className={`profile-chip profile-share-chip${me.sharing ? " is-on" : ""}`} onClick={() => changeSharing(!me.sharing)} aria-label={`Resource sharing ${me.sharing ? "on" : "off"}. Click to turn it ${me.sharing ? "off" : "on"}`}>
                 {me.sharing ? "Sharing on" : "Sharing off"}
-              </span>
+              </button>
               <button
                 type="button"
                 className="pill sm"
@@ -841,23 +824,6 @@ export function Profile({
           <span className="badge">{me.timezone || "Daily streak"}</span>
         </div>
 
-        <div className="card profile-sharing">
-          <div>
-            <b>Resource Sharing</b>
-            <p>
-              Classmates can find books and papers in your collection. You
-              appear in search as {tier}.
-            </p>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={!!me.sharing}
-            aria-label="Toggle resource sharing"
-            className={`profile-switch${me.sharing ? " is-on" : ""}`}
-            onClick={() => changeSharing(!me.sharing)}
-          />
-        </div>
       </div>
 
       <section className="profile-library">
@@ -923,13 +889,16 @@ export function Profile({
     autoComplete="username"
     placeholder="Enter username"
     value={f.username || ''}
-    onChange={e =>
+    onChange={e => {
       setF(prev => ({
         ...prev,
-        username: e.target.value.trimStart(),
-      }))
-    }
+        username: e.target.value,
+      }));
+      setUsernameInvalid(/[^A-Za-z0-9_.-]/.test(e.target.value));
+    }}
   />
+
+  {usernameInvalid && <small className="username-feedback taken">Invalid character. Use letters, numbers, dot, dash or underscore.</small>}
 
   <small className="username-hint">
     3–30 characters. Letters, numbers, dot, dash and underscore only.

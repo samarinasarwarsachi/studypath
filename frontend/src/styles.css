@@ -1278,6 +1278,8 @@ a.card:hover {
   background: var(--sp-faint);
   color: var(--ink);
 }
+.profile-share-chip { cursor: pointer; font-family: inherit; }
+.profile-share-chip:hover { border-color: var(--accent); }
 .profile-chip.is-on {
   border-color: var(--sp-accent-mid);
   background: var(--sp-accent-soft);

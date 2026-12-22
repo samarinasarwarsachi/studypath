@@ -894,18 +894,6 @@ export default function AuthModal({
           </p>
         )}
 
-        {mode === 'in' && (
-          <p className="c">
-            <button
-              type="button"
-              className="am__link"
-              onClick={() => switchTo('verify')}
-            >
-              Have a verification code?
-            </button>
-          </p>
-        )}
-
         {mode === 'verify' && lockSeconds <= 0 && (
           <section className="am__verify-resend" aria-label="Resend verification code">
             <p>Didn't receive a code?</p>

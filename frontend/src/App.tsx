@@ -299,7 +299,7 @@ export default function App() {
   const [unread, setUnread] = useState(0);
   const [dmCount, setDmCount] = useState(0);
   const [authReady, setAuthReady] = useState(
-    !waitingForAuthCallback && !!localStorage.token,
+    !waitingForAuthCallback && (!!localStorage.token || !isSupabaseConfigured),
   );
   const [authError, setAuthError] = useState("");
   const [profileLoading, setProfileLoading] = useState(!!localStorage.token);
