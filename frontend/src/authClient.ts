@@ -14,7 +14,7 @@ export const getSupabaseClient = () => {
     typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('code');
   client ??= createClient(supabaseUrl, supabaseAnonKey, {
     auth: {
-      autoRefreshToken: false,
+      autoRefreshToken: true,
       detectSessionInUrl: true,
       flowType: isPkceCallback ? 'pkce' : 'implicit',
       persistSession: true,

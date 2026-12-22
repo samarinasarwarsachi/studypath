@@ -221,6 +221,11 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
     }
     try {
       const note = await createNote({ userId: req.user.id, collection, paper: 'plain', color: '#FFFFFF', content: null, title: fileRow.original_name.slice(0, 150), fileId: fileRow.id });
+      await query(
+        `insert into public.file_references(file_id,user_id,reference_kind,source_id,display_name,mime_type)
+         values($1,$2,'note',$3,$4,$5) on conflict do nothing`,
+        [fileRow.id, req.user.id, note.id.toString(), fileRow.original_name, fileRow.mime_type],
+      );
       res.status(201).json({ id: note.id });
     } catch (err) { await discardFile({ db, storage, fileRow, userId: req.user.id }); throw err; }
   }));

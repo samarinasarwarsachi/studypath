@@ -56,19 +56,33 @@ export default function qaRoutes({ storage }: Pick<AppDependencies, 'storage'>) 
       fileRow = req.file ? await saveUpload({ db: { one, query }, storage, userId: req.user.id, file: req.file, idempotencyKey: req.headers['idempotency-key'] }) : null;
     }
     try {
-      const q = await tx(async t => {
-        const question = await t.one(
-          `insert into questions(playlist_id, author_id, attachment_file_id, title, body)
-           values ($1,$2,$3,$4,$5) returning id`, [playlistId, req.user.id, fileRow?.id ?? null, title, body]);
-        if (fileRow?.id) {
-          await t.query(
-            `insert into public.file_references(file_id,user_id,reference_kind,source_id,display_name,mime_type)
-             values($1,$2,'question',$3,$4,$5) on conflict do nothing`,
-            [fileRow.id, req.user.id, question.id.toString(), fileRow.original_name, fileRow.mime_type],
-          );
-        }
-        return question;
-      });
+const q = await tx(async t => {
+  const question = await t.one(
+    `insert into questions(playlist_id, author_id, attachment_file_id, title, body)
+     values ($1,$2,$3,$4,$5)
+     returning id`,
+    [playlistId, req.user.id, fileRow?.id ?? null, title, body],
+  );
+
+  if (fileRow?.id) {
+    await t.query(
+      `insert into public.file_references(
+         file_id, user_id, reference_kind, source_id, display_name, mime_type
+       )
+       values($1,$2,'question',$3,$4,$5)
+       on conflict do nothing`,
+      [
+        fileRow.id,
+        req.user.id,
+        question.id.toString(),
+        fileRow.original_name,
+        fileRow.mime_type,
+      ],
+    );
+  }
+
+  return question;
+});
       res.status(201).json(q);
     } catch (err) { await discardFile({ db: { query }, storage, fileRow, userId: req.user.id }); throw err; }
   }));

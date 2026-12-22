@@ -130,6 +130,61 @@ const PageLoading = () => (
   </div>
 );
 
+const ProfileLoading = ({
+  error,
+  onRetry,
+}: {
+  error: string;
+  onRetry: () => void;
+}) => {
+  const [confirmLogout, setConfirmLogout] = React.useState(false);
+  const [loggingOut, setLoggingOut] = React.useState(false);
+
+  const out = async () => {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    await logout();
+  };
+
+  return (
+    <div className="profile-loading-screen" role="status" aria-live="polite">
+      {error ? (
+        <div className="profile-loading-card">
+          <b>Could not load your profile</b>
+          <p>{error}</p>
+          <div className="profile-loading-actions">
+            <button className="pill" onClick={onRetry}>Try again</button>
+            <button className="pill alt" onClick={() => setConfirmLogout(true)}>Sign out</button>
+          </div>
+        </div>
+      ) : (
+        <div className="profile-loading-card profile-loading-card--loading">
+          <span className="profile-loading-avatar" aria-hidden="true" />
+          <span className="profile-loading-line profile-loading-line--name" aria-hidden="true" />
+          <span className="profile-loading-line profile-loading-line--short" aria-hidden="true" />
+          <p>Loading your StudyPath profile…</p>
+        </div>
+      )}
+      {confirmLogout && (
+        <div className="appnav-confirm-backdrop" role="presentation" onMouseDown={event => {
+          if (event.target === event.currentTarget && !loggingOut) setConfirmLogout(false);
+        }}>
+          <div className="appnav-confirm" role="alertdialog" aria-modal="true" aria-labelledby="profile-logout-title">
+            <h2 id="profile-logout-title">Log out of StudyPath?</h2>
+            <p>You will need to sign in again to access your account.</p>
+            <div className="appnav-confirm__actions">
+              <button type="button" className="appnav-confirm__cancel" onClick={() => setConfirmLogout(false)} disabled={loggingOut}>Cancel</button>
+              <button type="button" className="appnav-confirm__logout" onClick={out} disabled={loggingOut}>
+                {loggingOut ? "Signing out…" : "Log out"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
 function syncUserTheme(profileTheme?: string) {
   let hasSavedTheme = false;
 
@@ -213,7 +268,7 @@ function Shell({
                 {/* New AI Assistant from learning branch */}
                 {R("/assistant", <Assistant me={me} />)}
 
-                {R("/settings", <P.Settings setMe={setMe} />)}
+                {R("/settings", <P.Settings me={me} setMe={setMe} />)}
                 {R("/admin", <P.Admin />)}
                 {R("*", <Navigate to="/" />)}
               </Routes>
@@ -245,7 +300,7 @@ export default function App() {
   const [unread, setUnread] = useState(0);
   const [dmCount, setDmCount] = useState(0);
   const [authReady, setAuthReady] = useState(
-    !waitingForAuthCallback && !!localStorage.token,
+    !waitingForAuthCallback && (!!localStorage.token || !isSupabaseConfigured),
   );
   const [authError, setAuthError] = useState("");
   const [profileLoading, setProfileLoading] = useState(!!localStorage.token);
@@ -345,6 +400,17 @@ export default function App() {
     const {
       data: { subscription },
     } = getSupabaseClient().auth.onAuthStateChange((event, session) => {
+      if (event === "SIGNED_IN" && session && !recoveryCancelled.current) {
+        localStorage.token = session.access_token;
+        localStorage.refresh = session.refresh_token;
+        setAuthError("");
+        setProfileError("");
+        setProfileLoading(true);
+        setMe(null);
+        setAuthed(true);
+        setAuthReady(true);
+        return;
+      }
       if (event === "SIGNED_OUT") {
         clearRecoveryState(true);
         setAuthed(false);
@@ -468,13 +534,8 @@ export default function App() {
 
         localStorage.token = session.access_token;
         localStorage.refresh = session.refresh_token;
-
-        const profile = await api("/me");
-
         if (!active) return;
-
-        setMe(profile);
-        syncUserTheme(profile.theme);
+        setMe(null);
         setAuthed(true);
       } catch (error) {
         if (urlState.hasCallback) {
@@ -640,25 +701,7 @@ export default function App() {
   if (!me || profileLoading) {
     return (
       <div className="authpage">
-        <div className="authin">
-          {profileError ? (
-            <>
-              <p className="err">
-                Your profile could not be loaded: {profileError}
-              </p>
-
-              <button className="pill" onClick={retryProfile}>
-                Try again
-              </button>
-
-              <button className="pill alt" onClick={logout}>
-                Sign out
-              </button>
-            </>
-          ) : (
-            <p className="c">Loading your StudyPath profile…</p>
-          )}
-        </div>
+        <ProfileLoading error={profileError} onRetry={retryProfile} />
       </div>
     );
   }

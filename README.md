@@ -77,6 +77,12 @@ React (Vite :5173) ──/api──▶ Express (:4000) ──pg Pool──▶ Su
 
 8. In Connect → Session pooler, copy the PostgreSQL connection string if using the session pooler. Use the connection details appropriate for your network and deployment. URL-encode special characters in the database password (for example, `@` becomes `%40`).
 
+For Supabase's 15-client session pooler, keep `DB_POOL_MAX` conservative (default
+`3`) and ensure `DB_POOL_MAX × API instances`, plus any migration/admin connections,
+stays below the pooler's client limit. In a multi-instance deployment, enable
+`ENABLE_JOBS=1` on exactly one API instance and set it to `0` on the others; each
+instance otherwise starts its own background workers.
+
 The repository includes Supabase's public database CA certificate at `backend/certs/prod-ca-2021.crt`. Teammates do not need to download the certificate separately: the backend loads it automatically when `DATABASE_SSL_CA` is blank. To use a different CA, set `DATABASE_SSL_CA` to a certificate file path or inline PEM content. TLS certificate verification remains enabled.
 
 ## 3. Environment Variables and Running Locally
@@ -156,8 +162,9 @@ external production services are configured correctly:
   Cloudflare Worker HTTPS origin, matching HMAC secret, separate read-only
   Worker key, exact browser-origin allowlists, and B2 CORS. The base Worker
   bindings are placeholders; never deploy the `storage-test` environment.
-- Keep `ENABLE_JOBS=1` for storage cleanup, deletion, quota reconciliation,
-  and the remaining lifecycle workers. New uploads use server-side MIME and
+- Keep `ENABLE_JOBS=1` on exactly one API instance for storage cleanup, deletion,
+  quota reconciliation, and the remaining lifecycle workers. Set it to `0` on
+  other replicas. New uploads use server-side MIME and
   magic-byte validation plus size/checksum verification, then become available
   immediately. Legacy quarantined records remain unavailable and are never
   exposed or deleted by the new validation flow.

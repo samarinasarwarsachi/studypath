@@ -1,0 +1,455 @@
+/* =====================================================================
+   LANDING PAGE  (Landing.tsx)  -  design "C: Switch on your study light"
+   Every colour comes from the theme variables in styles.css, so the page
+   re-colours itself in all 6 themes (Ocean, Midnight, Forest, Sunset,
+   Lavender, Obsidian) with no per-theme code.
+   ===================================================================== */
+
+/* ---------- page shell fixes ---------- */
+/* "clip" (not "hidden") so the sticky top bar can still stick */
+.authpage {
+  overflow-x: clip;
+}
+/* the sign-in card styles on .authin must not box the landing page */
+.authin:has(> .lpage) {
+  padding: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: none;
+}
+.lpage {
+  position: relative;
+  z-index: 1; /* above the drifting background blobs */
+  width: 100%;
+}
+.lpage::after {
+  content: "";
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 40px;
+  z-index: 30;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--bg2) 82%, transparent);
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  border-top: 1px solid var(--line);
+}
+.lpage .landing {
+  gap: clamp(48px, 6vw, 84px);
+  padding-bottom: clamp(44px, 6vw, 72px);
+}
+
+/* colour of the lamp light on this page. Same as the theme's light,
+   except Ocean, whose yellow looked off, so Ocean gets a blue light. */
+.lpage {
+  --glow: var(--lamp-glow);
+}
+:root:not([data-theme]) .lpage,
+[data-theme="ocean"] .lpage {
+  --glow: rgba(48, 160, 200, 0.85);
+}
+:root:not([data-theme]) .authpage::after,
+[data-theme="ocean"] .authpage::after {
+  background: radial-gradient(circle, rgba(48, 160, 200, 0.7), transparent 70%);
+  opacity: 0.2;
+}
+
+/* ---------- top bar ---------- */
+.lnav {
+  position: sticky;
+  top: 0;
+  z-index: 60;
+  background: color-mix(in srgb, var(--bg1) 82%, transparent);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  border-bottom: 1px solid var(--line);
+}
+.lnav__inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  height: var(--topbar-h, 57px);
+  padding: 0 clamp(12px, 3vw, 28px);
+}
+.lnav__brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: 18px;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  cursor: pointer;
+}
+.lnav__logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.lnav__logo img {
+  width: 28px;
+  height: auto;
+  display: block;
+}
+.lbtn {
+  height: 36px;
+  padding: 0 18px;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.lbtn--soft {
+  border: 1px solid var(--sp-accent-mid);
+  background: var(--sp-bubble);
+  color: var(--ink);
+}
+.lbtn--soft:hover {
+  transform: translateY(-1px);
+  background: var(--soft-hover);
+  border-color: var(--sp-accent-strong);
+  box-shadow: 0 4px 12px rgba(0, 60, 90, 0.12);
+}
+
+/* ---------- hero ---------- */
+.lhero {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: clamp(18px, 3vh, 32px) 0 clamp(40px, 6vh, 64px);
+  text-align: center;
+}
+/* the beam of light falling from the lamp */
+.lhero__cone {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: min(780px, 96vw);
+  height: min(540px, 76vh);
+  transform: translateX(-50%);
+  clip-path: polygon(41% 0, 59% 0, 100% 100%, 0 100%);
+  background: linear-gradient(180deg, var(--glow) 0%, transparent 90%);
+  opacity: 0.34;
+  pointer-events: none;
+  animation: lcone 5s ease-in-out infinite;
+}
+@keyframes lcone {
+  0%, 100% { opacity: 0.28; }
+  50% { opacity: 0.42; }
+}
+.lhero__lamp {
+  position: relative;
+  z-index: 1;
+  width: clamp(104px, 12vw, 150px);
+  height: auto;
+  filter: drop-shadow(0 0 22px color-mix(in srgb, var(--glow) 55%, transparent))
+    drop-shadow(0 10px 16px rgba(0, 0, 0, 0.18));
+}
+.lhero__title {
+  position: relative;
+  display: block;
+  max-width: 11em;
+  margin: clamp(18px, 3vh, 30px) 0 0;
+  color: var(--ink);
+  font-size: clamp(2.6rem, 7.4vw, 5.6rem);
+  font-weight: 900;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+}
+.lhero__lead {
+  position: relative;
+  max-width: 30rem;
+  margin: 22px auto 0;
+  color: var(--ink);
+  font-size: clamp(1rem, 1.5vw, 1.2rem);
+  font-weight: 500;
+  line-height: 1.55;
+}
+.lhero__cta {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 14px;
+  margin-top: 28px;
+}
+.lhero__cta .pill {
+  padding: 16px 40px;
+  font-size: 16px;
+  font-weight: 700;
+}
+.pill.lsoft {
+  border: 1px solid var(--line);
+  background: var(--mbox);
+  color: var(--ink);
+  box-shadow: none;
+}
+.pill.lsoft:hover:not(:disabled) {
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.14);
+}
+
+/* ---------- cards (features AND courses share this style) ---------- */
+.lgrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(14px, 1.6vw, 22px);
+}
+.lcardx {
+  --spot: rgba(255, 255, 255, 0.3);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-height: 150px;
+  margin: 0;
+  padding: 22px 24px;
+  border: 1px solid var(--card-border);
+  border-radius: 26px;
+  /* same colour as the Sign Up button */
+  background: linear-gradient(145deg, color-mix(in srgb, var(--pill) 82%, #fff), var(--pill));
+  box-shadow: var(--sh);
+  color: var(--tx);
+  font: inherit;
+  text-align: left;
+}
+button.lcardx {
+  cursor: pointer;
+}
+.lcardx:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+}
+.lcardx__icon {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  margin-bottom: 26px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.2);
+  font-size: 21px;
+  line-height: 1;
+}
+.lcardx__icon svg {
+  width: 21px;
+  height: 21px;
+  display: block;
+}
+.lcardx__title {
+  margin: 0;
+  font-size: clamp(1.05rem, 1.5vw, 1.3rem);
+  font-weight: 700;
+  line-height: 1.25;
+}
+.lcardx__text {
+  margin: 4px 0 0;
+  font-size: 0.9rem;
+  font-weight: 500;
+  line-height: 1.4;
+  opacity: 0.92;
+}
+.lcardx__go {
+  position: absolute;
+  right: 22px;
+  bottom: 20px;
+  font-size: 20px;
+  font-style: normal;
+  opacity: 0.85;
+  transition: transform 0.25s var(--ease);
+}
+.lcardx--course:hover .lcardx__go {
+  transform: translateX(5px);
+}
+
+/* ---------- popular courses heading ---------- */
+.lsechead {
+  margin-bottom: clamp(18px, 2.4vw, 28px);
+  text-align: center;
+}
+.lsechead h2 {
+  display: block;
+  margin: 0;
+  color: var(--ink);
+  font-size: clamp(1.6rem, 3vw, 2.3rem);
+  font-weight: 900;
+  letter-spacing: -0.02em;
+}
+.lsechead h2::after {
+  content: "";
+  display: block;
+  width: 76px;
+  height: 5px;
+  margin: 14px auto 0;
+  border-radius: 9px;
+  background: linear-gradient(90deg, var(--pill), var(--glow));
+}
+
+/* ---------- full-bleed "Explore With Us" band (inverted cards) ---------- */
+.lfeatures {
+  position: relative;
+  overflow: hidden;
+  width: 100vw;
+  margin-left: calc(50% - 50vw);
+  margin-right: calc(50% - 50vw);
+  padding: clamp(44px, 6vw, 76px) clamp(16px, 3.5vw, 54px);
+  background: linear-gradient(135deg, var(--tile), var(--tile2));
+  border-top: 1px solid rgba(255, 255, 255, 0.18);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.18);
+  color: var(--tx);
+}
+.lfeatures::after {
+  content: "";
+  position: absolute;
+  right: -70px;
+  top: -70px;
+  width: clamp(220px, 28vw, 380px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  pointer-events: none;
+}
+.lfeatures .lsechead,
+.lfeatures .lgrid {
+  position: relative;
+  z-index: 1;
+  max-width: 1332px;
+  margin-left: auto;
+  margin-right: auto;
+}
+.lfeatures .lsechead h2 {
+  color: var(--tx);
+}
+.lfeatures .lsechead h2::after {
+  background: rgba(255, 255, 255, 0.85);
+}
+.lfeatures .lcardx {
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.16);
+  color: var(--tx);
+}
+.lfeatures .lcardx:hover {
+  background: rgba(255, 255, 255, 0.21);
+  border-color: rgba(255, 255, 255, 0.42);
+}
+.lfeatures .lcardx__icon {
+  background: rgba(255, 255, 255, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+}
+
+/* ---------- footer ---------- */
+.lfooter {
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg2) 50%, transparent);
+  padding: clamp(32px, 4.5vw, 48px) clamp(16px, 3.5vw, 54px) 76px;
+}
+.lfooter__inner {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 32px;
+  max-width: 1332px;
+  margin: 0 auto;
+}
+.lfooter__brand {
+  max-width: 340px;
+}
+.lfooter__brand strong {
+  display: block;
+  color: var(--ink);
+  font-size: 20px;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+}
+.lfooter__brand p {
+  margin: 8px 0 0;
+  color: var(--ink2);
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+.lfooter__col h2 {
+  margin: 0 0 12px;
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.lfooter__links {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(140px, auto));
+  gap: 10px 36px;
+}
+.lfooter__links button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink2);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: color 0.15s ease, transform 0.15s ease;
+}
+.lfooter__links button:hover {
+  color: var(--ink);
+  transform: translateX(2px);
+}
+.linfo__body p {
+  margin: 0 0 12px;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.6;
+}
+.linfo__body p:last-child {
+  margin-bottom: 0;
+}
+@media (max-width: 700px) {
+  .lfooter__inner {
+    flex-direction: column;
+    gap: 24px;
+  }
+  .lfooter__links {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 20px;
+  }
+}
+
+/* ---------- small screens ---------- */
+@media (max-width: 900px) {
+  .lgrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 560px) {
+  .lgrid {
+    grid-template-columns: 1fr;
+  }
+  .lcardx {
+    min-height: 128px;
+    padding: 18px 20px;
+  }
+  .lcardx__icon {
+    margin-bottom: 18px;
+  }
+  .lhero__cta .pill {
+    flex: 1;
+    padding: 15px 20px;
+  }
+}

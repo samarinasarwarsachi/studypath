@@ -41,7 +41,8 @@ const TOUCH_STREAK = `
      set streak_current = case when cont.yes then up.streak_current + 1 else 1 end,
          streak_best = greatest(up.streak_best, case when cont.yes then up.streak_current + 1 else 1 end)
     from ins, cont
-   where up.user_id = $1`;
+   where up.user_id = $1
+   returning up.streak_current, up.streak_best`;
 
 const COLORS = { white: '#FFFFFF', peach: '#FDD8A8', blue: '#8FD3F6' };
 export const colorToHex = c => (COLORS[c] ?? (/^#[0-9a-fA-F]{6}$/.test(c || '') ? c.toUpperCase() : COLORS.white));
@@ -71,10 +72,35 @@ export default function meRoutes({ auth, storage }: Pick<AppDependencies, 'auth'
   };
 
   r.get('/me', wrap(async (req, res) => {
-    await tx(t => t.query(TOUCH_STREAK, [req.user.id]));
-    res.json(await profile(req.user.id, storage));
+    const [streak, data] = await Promise.all([
+      query(TOUCH_STREAK, [req.user.id]),
+      profile(req.user.id, storage),
+    ]);
+    if (data && streak.rows[0]) {
+      data.streak = streak.rows[0].streak_current;
+      data.streak_best = streak.rows[0].streak_best;
+    }
+    res.json(data);
   }));
+// Check username availability while editing profile
+// Check username availability while editing profile
+r.get(
+  '/me/username-availability',
+  limit({ max: 60, windowMs: 15 * 60 * 1000, key: byUser }),
+  wrap(async (req, res) => {
+    const username = v.username(req.query.username);
 
+    const existing = await one(
+      `SELECT 1
+         FROM users
+        WHERE username = $1
+          AND id <> $2`,
+      [username, req.user.id],
+    );
+
+    res.json({ available: !existing });
+  }),
+);
   r.patch('/me', wrap(async (req, res) => {
     const { bio, status, sharing, theme, username, full_name } = req.body;
     const sets = [], params = [req.user.id], userSets = [], userParams = [req.user.id];
@@ -82,8 +108,22 @@ export default function meRoutes({ auth, storage }: Pick<AppDependencies, 'auth'
     const addUser = (col, val) => { userParams.push(val); userSets.push(`${col} = $${userParams.length}`); };
 
     if (username !== undefined) {
-      addUser('username', v.username(username));
-    }
+  const cleanUsername = v.username(username);
+
+  const existing = await one(
+    `SELECT 1
+       FROM users
+      WHERE username = $1
+        AND id <> $2`,
+    [cleanUsername, req.user.id],
+  );
+
+  if (existing) {
+    bad('Username already taken', 409);
+  }
+
+  addUser('username', cleanUsername);
+}
     if (full_name !== undefined) {
       addUser('full_name', v.str(full_name, { name: 'Full name', min: 1, max: 80 }));
     }
@@ -111,53 +151,145 @@ export default function meRoutes({ auth, storage }: Pick<AppDependencies, 'auth'
     res.json(await profile(req.user.id, storage));
   }));
 
-  r.post('/me/avatar', limit({ max: 10, key: byUser }), upload.single('file'), wrap(async (req, res) => {
-    if (!req.body.file_id && (!req.file || !['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(extOf(req.file.originalname)))) {
-      bad('Choose a PNG, JPEG, GIF, or WebP profile picture');
+ 
+
+r.post('/me/avatar', limit({ max: 10, key: byUser }), upload.single('file'), wrap(async (req, res) => {
+  if (!req.body.file_id && (!req.file || !['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(extOf(req.file.originalname)))) {
+    bad('Choose a PNG, JPEG, GIF, or WebP profile picture');
+  }
+
+  const db = { one, query };
+  let file;
+
+  if (req.body.file_id) {
+    const fileId = v.id(req.body.file_id, 'file id');
+
+    file = await one(
+      `select * from files f
+       where f.id=$1 and f.status='ready' and f.deleted_at is null
+         and (f.owner_id=$2 or exists (
+           select 1 from public.file_references r
+           where r.file_id=f.id and r.user_id=$2
+         ))`,
+      [fileId, req.user.id],
+    );
+
+    if (!file) notFound('Ready image');
+
+    if (!['legacy', 'image'].includes(file.file_category)
+      || !['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(file.mime_type)) {
+      bad('Avatar file must be a PNG, JPEG, GIF, or WebP image', 409);
     }
-    const db = { one, query };
-    let file;
-    if (req.body.file_id) {
-      const fileId = v.id(req.body.file_id, 'file id');
-      file = await one(
-        `select * from files f
-         where f.id=$1 and f.status='ready' and f.deleted_at is null
-           and (f.owner_id=$2 or exists (
-             select 1 from public.file_references r where r.file_id=f.id and r.user_id=$2
-           ))`,
-        [fileId, req.user.id],
-      );
-      if (!file) notFound('Ready image');
-      if (!['legacy', 'image'].includes(file.file_category)
-        || !['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(file.mime_type)) {
-        bad('Avatar file must be a PNG, JPEG, GIF, or WebP image', 409);
-      }
-    } else {
-      file = await saveUpload({ db, storage, userId: req.user.id, file: req.file, idempotencyKey: req.headers['idempotency-key'] });
-    }
-    try {
-      await tx(async t => {
-        const previous = await t.one('select avatar_file_id from user_profiles where user_id=$1 for update', [req.user.id]);
-        await t.query('update user_profiles set avatar_file_id = $2 where user_id = $1', [req.user.id, file.id]);
-        if (previous?.avatar_file_id && previous.avatar_file_id !== file.id) {
-          await t.query(
-            `delete from public.file_references
-              where file_id=$1 and user_id=$2 and reference_kind='avatar' and source_id=$2::text`,
-            [previous.avatar_file_id, req.user.id],
-          );
-        }
-        await t.query(
-          `insert into public.file_references(file_id,user_id,reference_kind,source_id,display_name,mime_type)
-           values($1,$2,'avatar',$2::text,$3,$4) on conflict do nothing`,
-          [file.id, req.user.id, file.original_name, file.mime_type],
-        );
+  }
+
+  let stage = 'save_upload';
+
+  try {
+    if (!req.body.file_id) {
+      file = await saveUpload({
+        db,
+        storage,
+        userId: req.user.id,
+        file: req.file,
+        idempotencyKey: req.headers['idempotency-key'],
       });
-    } catch (err) {
-      await discardFile({ db, storage, fileRow: file, userId: req.user.id });
-      throw err;
     }
-    res.json(await profile(req.user.id, storage));
-  }));
+
+    stage = 'lock_profile';
+
+    await tx(async t => {
+      const previous = await t.one(
+        'select avatar_file_id from user_profiles where user_id=$1 for update',
+        [req.user.id],
+      );
+
+      stage = 'update_avatar';
+
+      await t.query(
+        'update user_profiles set avatar_file_id = $2 where user_id = $1',
+        [req.user.id, file.id],
+      );
+
+      if (previous?.avatar_file_id && previous.avatar_file_id !== file.id) {
+        stage = 'remove_previous_reference';
+
+        await t.query(
+          `delete from public.file_references
+           where file_id = $1
+             and user_id = $2
+             and reference_kind = 'avatar'
+             and source_id = $2::text`,
+          [previous.avatar_file_id, req.user.id],
+        );
+      }
+
+      stage = 'insert_avatar_reference';
+
+await t.query(
+  `insert into public.file_references(
+     file_id, user_id, reference_kind, source_id, display_name, mime_type
+   )
+   values($1, $2, 'avatar', $5, $3, $4)
+   on conflict do nothing`,
+  [
+    file.id,
+    req.user.id,
+    file.original_name,
+    file.mime_type,
+    String(req.user.id),
+  ],
+);
+    });
+
+    stage = 'profile_response';
+
+    return res.json(await profile(req.user.id, storage));
+
+  } catch (err) {
+    if (
+      ['lock_profile', 'update_avatar', 'remove_previous_reference', 'insert_avatar_reference'].includes(stage)
+      && file
+    ) {
+      await discardFile({
+        db,
+        storage,
+        fileRow: file,
+        userId: req.user.id,
+      }).catch(() => {});
+    }
+
+    const error = err as {
+      code?: string;
+      constraint?: string;
+      message?: string;
+      status?: number;
+      statusCode?: number;
+    };
+
+    const pgCode = /^[0-9A-Z]{5}$/.test(error?.code || '')
+      ? error.code
+      : null;
+
+    const status = Number(error?.statusCode ?? error?.status);
+    const responseStatus =
+      Number.isInteger(status) && status >= 400 && status <= 599
+        ? status
+        : 500;
+
+    return res.status(responseStatus).json({
+      error: 'Avatar upload failed',
+      diagnostic: {
+        stage,
+        code: pgCode,
+        message: typeof error?.message === 'string'
+          ? error.message.slice(0, 200)
+          : null,
+        constraint: error?.constraint || null,
+      },
+    });
+  }
+}));
+
 
   // FR-50
   r.post('/me/password', limit({ max: 10, key: byUser }), wrap(async (req, res) => {

@@ -1,5 +1,4 @@
 import React, { FormEvent, KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
@@ -61,7 +60,7 @@ const Icon = ({ name, size = 18 }: { name: string; size?: number }) => {
     close: <><path d="m18 6-12 12M6 6l12 12" /></>,
     send: <><path d="m22 2-7 20-4-9-9-4Z" /><path d="M22 2 11 13" /></>,
     book: <><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v17H6.5A2.5 2.5 0 0 1 4 17.5z" /><path d="M4 17.5A2.5 2.5 0 0 1 6.5 15H20M8 7h8" /></>,
-  };
+    assistant: <><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z" /><path d="M19 16l.7 1.8 1.8.7-1.8.7L19 21l-.7-1.8-1.8-.7 1.8-.7z" /></>,};
   return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{paths[name]}</svg>;
 };
 
@@ -132,10 +131,10 @@ function HistorySidebar({
       {mobileOpen && <button className="assistant-scrim" aria-label="Close chat history" onClick={onCloseMobile} />}
       <aside className={`assistant-sidebar${collapsed ? ' is-collapsed' : ''}${mobileOpen ? ' is-mobile-open' : ''}`}>
         <div className="assistant-sidebar-top">
-          <Link className="assistant-brand" to="/" aria-label="StudyPath home" title="StudyPath">
-            <span className="assistant-brand-mark"><Icon name="book" size={20} /></span>
-            {!collapsed && <span><strong>StudyPath</strong><small>Study Assistant</small></span>}
-          </Link>
+                    <div className="assistant-brand">
+            <span className="assistant-brand-mark"><Icon name="assistant" size={20} /></span>
+            {!collapsed && <strong>Your Study Assistant</strong>}
+          </div>
           <button className="assistant-icon-button assistant-collapse" onClick={onToggle} aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}>
             <Icon name="menu" />
           </button>
@@ -174,13 +173,8 @@ function HistorySidebar({
           </section>)}
         </div>}
 
-        <div className="assistant-sidebar-footer">
+                <div className="assistant-sidebar-footer">
           {!collapsed && <button className="assistant-clear-history" onClick={onClearHistory} disabled={!conversations.length}>Clear history</button>}
-          <div className="assistant-profile">
-            <span className="assistant-avatar">{(me?.username || me?.email || 'S').slice(0, 1).toUpperCase()}</span>
-            {!collapsed && <span className="assistant-profile-name"><strong>{me?.username || 'Student'}</strong><small>{me?.email || 'StudyPath account'}</small></span>}
-            {!collapsed && <Link className="assistant-profile-settings" to="/settings" onClick={onCloseMobile} aria-label="Settings" title="Settings">⚙</Link>}
-          </div>
         </div>
       </aside>
     </>
@@ -577,7 +571,7 @@ const dismissPrivacy = () => {
         {loadingChat && <div className="assistant-state">Loading conversation…</div>}
         {!loadingChat && chatError && <div className="assistant-state assistant-state-error" role="alert">{chatError}</div>}
         {!loadingChat && !messages.length && !chatError && <div className="assistant-welcome">
-          <span className="assistant-welcome-mark"><Icon name="book" size={26} /></span>
+                    <span className="assistant-welcome-mark"><Icon name="assistant" size={26} /></span>
           <h1>What are you studying today?</h1>
           <p>Ask a question, explore an idea, or make a plan for your next study session.</p>
           <div className="assistant-suggestions">
@@ -585,11 +579,11 @@ const dismissPrivacy = () => {
           </div>
         </div>}
         {!loadingChat && messages.map((message, index) => <article key={message.id ?? `${selectedId ?? 'new'}-${index}`} className={`assistant-message ${message.role === 'user' ? 'from-user' : 'from-assistant'}`}>
-          {message.role === 'assistant' && <span className="assistant-message-mark"><Icon name="book" size={16} /></span>}
+          {message.role === 'assistant' && <span className="assistant-message-mark"><Icon name="assistant" size={16} /></span>}
           <div className="assistant-message-content"><MessageBody message={message} /></div>
         </article>)}
         {sending && messages[messages.length - 1]?.role !== 'assistant' && <article className="assistant-message from-assistant">
-          <span className="assistant-message-mark"><Icon name="book" size={16} /></span>
+          <span className="assistant-message-mark"><Icon name="assistant" size={16} /></span>
           <div className="assistant-message-content">{slow ? 'Still working… the response is taking longer than usual.' : 'Thinking…'}</div>
         </article>}
         {actionError && <div className="assistant-toast-error" role="alert">{actionError}<button onClick={() => setActionError('')} aria-label="Dismiss error"><Icon name="close" size={15} /></button></div>}
