@@ -300,6 +300,14 @@ export default function AuthModal({
     setBusy(true);
 
     try {
+      const { data: current, error: sessionError } = await getSupabaseClient().auth.getSession();
+      if (sessionError) throw sessionError;
+      if (current.session) {
+        localStorage.token = current.session.access_token;
+        localStorage.refresh = current.session.refresh_token;
+        onLogin();
+        return;
+      }
       const { error } =
         await getSupabaseClient().auth.signInWithOAuth({
           provider: 'google',

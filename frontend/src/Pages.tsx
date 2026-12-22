@@ -471,6 +471,16 @@ export function Profile({
   );
   const [usernameChecking, setUsernameChecking] = useState(false);
   const [usernameInvalid, setUsernameInvalid] = useState(false);
+  const [avatarCropSrc, setAvatarCropSrc] = useState("");
+  const [avatarZoom, setAvatarZoom] = useState(1);
+  const [avatarX, setAvatarX] = useState(50);
+  const [avatarY, setAvatarY] = useState(50);
+  const avatarCropImage = useRef<HTMLImageElement | null>(null);
+
+  useEffect(() => {
+    if (!avatarCropSrc) return;
+    return () => URL.revokeObjectURL(avatarCropSrc);
+  }, [avatarCropSrc]);
 
   const [mem] = useLoad("/membership");
   const [myCourses] = useLoad("/my-courses");
@@ -613,6 +623,26 @@ export function Profile({
     finally { setBusy(false); }
   };
 
+  const confirmAvatarCrop = async () => {
+    const image = avatarCropImage.current;
+    if (!image || !image.naturalWidth) return;
+    const size = 512;
+    const scale = Math.max(size / image.naturalWidth, size / image.naturalHeight) * avatarZoom;
+    const width = image.naturalWidth * scale;
+    const height = image.naturalHeight * scale;
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    context.drawImage(image, (size - width) * avatarX / 100, (size - height) * avatarY / 100, width, height);
+    const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/jpeg", 0.92));
+    if (!blob) { setEr("Could not prepare the cropped image"); return; }
+    const cropped = new File([blob], "profile-picture.jpg", { type: "image/jpeg" });
+    setAvatarCropSrc("");
+    await changeAvatar(cropped);
+  };
+
   const tier = mem?.tier || me.tier || "Bronze";
   const points = Number(mem?.points ?? me.points ?? 0);
   const progress = mem?.progress;
@@ -694,7 +724,13 @@ export function Profile({
                 accept="image/png,image/jpeg,image/gif,image/webp"
                 disabled={busy}
                 onChange={(e) => {
-                  changeAvatar(e.target.files?.[0]);
+                  const file = e.target.files?.[0];
+                  if (file) {
+                    setAvatarZoom(1);
+                    setAvatarX(50);
+                    setAvatarY(50);
+                    setAvatarCropSrc(URL.createObjectURL(file));
+                  }
                   e.currentTarget.value = "";
                 }}
               />
@@ -860,6 +896,37 @@ export function Profile({
             Open Administrator Panel
           </Link>
         </div>
+      )}
+
+      {avatarCropSrc && (
+        <Modal onClose={() => setAvatarCropSrc("")}>
+          <h3>Choose profile picture</h3>
+          <p>Move and zoom the image to choose what appears in your profile.</p>
+          <div className="avatar-crop-window">
+            <img
+              ref={avatarCropImage}
+              src={avatarCropSrc}
+              alt="Profile picture crop preview"
+              style={{ objectPosition: `${avatarX}% ${avatarY}%`, transform: `scale(${avatarZoom})` }}
+            />
+          </div>
+          <label className="avatar-crop-control">
+            Zoom
+            <input type="range" min="1" max="3" step="0.01" value={avatarZoom} onChange={e => setAvatarZoom(Number(e.target.value))} />
+          </label>
+          <label className="avatar-crop-control">
+            Horizontal position
+            <input type="range" min="0" max="100" value={avatarX} onChange={e => setAvatarX(Number(e.target.value))} />
+          </label>
+          <label className="avatar-crop-control">
+            Vertical position
+            <input type="range" min="0" max="100" value={avatarY} onChange={e => setAvatarY(Number(e.target.value))} />
+          </label>
+          <div className="row2" style={{ marginTop: 16 }}>
+            <button type="button" className="pill alt" onClick={() => setAvatarCropSrc("")}>Cancel</button>
+            <button type="button" className="pill" disabled={busy} onClick={() => void confirmAvatarCrop()}>{busy ? "Uploading..." : "Confirm and save"}</button>
+          </div>
+        </Modal>
       )}
 
       {ed && (

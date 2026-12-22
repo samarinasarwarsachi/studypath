@@ -37,8 +37,8 @@ async function mockAuthenticatedShell(page: Page) {
 
 test('AUTH-PAGE-001 guest landing is shown for direct protected URL', async ({ page }) => {
   await page.goto('/profile');
-  await expect(page.getByText('Sign In')).toBeVisible();
-  await expect(page.getByText('StudyPath')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Sign In', exact: true }).first()).toBeVisible();
+  await expect(page.getByRole('button', { name: 'StudyPath' })).toBeVisible();
   await expect(page.locator('text=Your profile')).not.toBeVisible();
 });
 
@@ -124,9 +124,9 @@ test('AUTH-LOGIN-001 successful login establishes local session and refresh rest
   await page.getByLabel('E-mail').fill('auth-test@example.com');
   await page.getByRole('textbox', { name: 'Password', exact: true }).fill('Valid123!');
   await page.getByRole('button', { name: 'Sign In' }).last().click();
-  await expect(page.getByRole('link', { name: /auth_test/i })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /Welcome Auth Test/i })).toBeVisible();
   await page.reload();
-  await expect(page.getByRole('link', { name: /auth_test/i })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /Welcome Auth Test/i })).toBeVisible();
 });
 
 test('AUTH-LOGIN-002 failed login shows incorrect credentials without storing a session', async ({ page }) => {
@@ -152,8 +152,9 @@ test('AUTH-LOGOUT-001 logout clears tokens and redirects to guest state', async 
     localStorage.setItem('refresh', 'mock-refresh-token');
   }, { token: fakeJwt });
   await page.reload();
-  await expect(page.getByRole('link', { name: /auth_test/i })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /Welcome Auth Test/i })).toBeVisible();
   await page.getByRole('button', { name: 'Sign Out' }).click();
+  await page.getByRole('button', { name: 'Log out', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Sign In' }).first()).toBeVisible();
   expect(await page.evaluate(() => localStorage.getItem('token'))).toBeNull();
   expect(await page.evaluate(() => localStorage.getItem('refresh'))).toBeNull();

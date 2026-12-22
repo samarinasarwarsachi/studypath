@@ -533,13 +533,8 @@ export default function App() {
 
         localStorage.token = session.access_token;
         localStorage.refresh = session.refresh_token;
-
-        const profile = await api("/me");
-
         if (!active) return;
-
-        setMe(profile);
-        syncUserTheme(profile.theme);
+        setMe(null);
         setAuthed(true);
       } catch (error) {
         if (urlState.hasCallback) {

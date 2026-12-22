@@ -41,7 +41,8 @@ const TOUCH_STREAK = `
      set streak_current = case when cont.yes then up.streak_current + 1 else 1 end,
          streak_best = greatest(up.streak_best, case when cont.yes then up.streak_current + 1 else 1 end)
     from ins, cont
-   where up.user_id = $1`;
+   where up.user_id = $1
+   returning up.streak_current, up.streak_best`;
 
 const COLORS = { white: '#FFFFFF', peach: '#FDD8A8', blue: '#8FD3F6' };
 export const colorToHex = c => (COLORS[c] ?? (/^#[0-9a-fA-F]{6}$/.test(c || '') ? c.toUpperCase() : COLORS.white));
@@ -71,8 +72,15 @@ export default function meRoutes({ auth, storage }: Pick<AppDependencies, 'auth'
   };
 
   r.get('/me', wrap(async (req, res) => {
-    await tx(t => t.query(TOUCH_STREAK, [req.user.id]));
-    res.json(await profile(req.user.id, storage));
+    const [streak, data] = await Promise.all([
+      query(TOUCH_STREAK, [req.user.id]),
+      profile(req.user.id, storage),
+    ]);
+    if (data && streak.rows[0]) {
+      data.streak = streak.rows[0].streak_current;
+      data.streak_best = streak.rows[0].streak_best;
+    }
+    res.json(data);
   }));
 // Check username availability while editing profile
 // Check username availability while editing profile
