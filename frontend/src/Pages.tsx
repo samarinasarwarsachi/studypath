@@ -472,11 +472,15 @@ export function Profile({
   const [usernameChecking, setUsernameChecking] = useState(false);
   const [usernameInvalid, setUsernameInvalid] = useState(false);
   const [avatarCropSrc, setAvatarCropSrc] = useState("");
+  const [avatarCropFile, setAvatarCropFile] = useState<File | null>(null);
   const [avatarZoom, setAvatarZoom] = useState(1);
   const [avatarX, setAvatarX] = useState(50);
   const [avatarY, setAvatarY] = useState(50);
+  const [avatarImageReady, setAvatarImageReady] = useState(false);
   const avatarCropImage = useRef<HTMLImageElement | null>(null);
-  const avatarDrag = useRef<{ x: number; y: number } | null>(null);
+  const avatarCropCanvas = useRef<HTMLCanvasElement | null>(null);
+  const avatarPointers = useRef(new Map<number, { x: number; y: number }>());
+  const avatarPinch = useRef<{ distance: number; zoom: number } | null>(null);
 
   useEffect(() => {
     if (!avatarCropSrc) return;
@@ -607,7 +611,7 @@ export function Profile({
   };
 
   const changeAvatar = async (file?: File) => {
-    if (!file) return;
+    if (!file) return false;
     setEr("");
     setBusy(true);
     try {
@@ -620,28 +624,79 @@ export function Profile({
         form.append("file", file);
         setMe(await api("/me/avatar", { method: "POST", form }));
       }
+      return true;
     } catch (x: any) { setEr(x.message); }
     finally { setBusy(false); }
+    return false;
   };
 
-  const confirmAvatarCrop = async () => {
-    const image = avatarCropImage.current;
-    if (!image || !image.naturalWidth) return;
-    const size = 512;
+  const drawAvatarCrop = (canvas: HTMLCanvasElement, image: HTMLImageElement, size: number) => {
     const scale = Math.max(size / image.naturalWidth, size / image.naturalHeight) * avatarZoom;
     const width = image.naturalWidth * scale;
     const height = image.naturalHeight * scale;
-    const canvas = document.createElement("canvas");
-    canvas.width = size;
-    canvas.height = size;
     const context = canvas.getContext("2d");
     if (!context) return;
+    canvas.width = size;
+    canvas.height = size;
+    context.clearRect(0, 0, size, size);
+    context.imageSmoothingEnabled = true;
+    context.imageSmoothingQuality = "high";
     context.drawImage(image, (size - width) * avatarX / 100, (size - height) * avatarY / 100, width, height);
-    const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/jpeg", 0.92));
+  };
+
+  useEffect(() => {
+    if (!avatarImageReady || !avatarCropImage.current || !avatarCropCanvas.current) return;
+    drawAvatarCrop(avatarCropCanvas.current, avatarCropImage.current, 280);
+  }, [avatarImageReady, avatarCropSrc, avatarZoom, avatarX, avatarY]);
+
+  const confirmAvatarCrop = async () => {
+    const image = avatarCropImage.current;
+    if (!image || !image.naturalWidth || !avatarCropFile || busy) return;
+    const canvas = document.createElement("canvas");
+    drawAvatarCrop(canvas, image, 640);
+    const outputType = avatarCropFile.type === "image/png" ? "image/png" : avatarCropFile.type === "image/webp" ? "image/webp" : "image/jpeg";
+    const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, outputType, 0.94));
     if (!blob) { setEr("Could not prepare the cropped image"); return; }
-    const cropped = new File([blob], "profile-picture.jpg", { type: "image/jpeg" });
+    const extension = outputType === "image/png" ? "png" : outputType === "image/webp" ? "webp" : "jpg";
+    const cropped = new File([blob], `profile-picture.${extension}`, { type: outputType });
+    try { validateMultipartFile(cropped, "image"); }
+    catch (error) { setEr(error instanceof Error ? error.message : "The cropped image is too large"); return; }
+    if (await changeAvatar(cropped)) {
+      setAvatarCropSrc("");
+      setAvatarCropFile(null);
+      setAvatarImageReady(false);
+    }
+  };
+
+  const discardAvatarCrop = () => {
+    if (busy) return;
     setAvatarCropSrc("");
-    await changeAvatar(cropped);
+    setAvatarCropFile(null);
+    setAvatarImageReady(false);
+    avatarPointers.current.clear();
+    avatarPinch.current = null;
+  };
+
+  const selectAvatarFile = (file?: File) => {
+    if (!file) return;
+    const extension = file.name.toLowerCase().split(".").pop();
+    const validType = ["image/jpeg", "image/jpg", "image/png", "image/webp"].includes(file.type.toLowerCase());
+    const validExtension = ["jpg", "jpeg", "png", "webp"].includes(extension || "");
+    if (!validType || !validExtension) {
+      setEr("Choose a JPG, JPEG, PNG, or WEBP image.");
+      return;
+    }
+    if (!file.size || file.size > 20 * 1024 * 1024) {
+      setEr("Choose an image smaller than 20 MB.");
+      return;
+    }
+    setEr("");
+    setAvatarCropFile(file);
+    setAvatarImageReady(false);
+    setAvatarZoom(1);
+    setAvatarX(50);
+    setAvatarY(50);
+    setAvatarCropSrc(URL.createObjectURL(file));
   };
 
   const tier = mem?.tier || me.tier || "Bronze";
@@ -719,19 +774,13 @@ export function Profile({
             </div>
 
             <label className="pill alt sm avatar-upload">
-              {busy ? "Uploading..." : "Change picture"}
+              {busy ? "Uploading..." : "Change Photo"}
               <input
                 type="file"
-                accept="image/png,image/jpeg,image/gif,image/webp"
+                accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
                 disabled={busy}
                 onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) {
-                    setAvatarZoom(1);
-                    setAvatarX(50);
-                    setAvatarY(50);
-                    setAvatarCropSrc(URL.createObjectURL(file));
-                  }
+                  selectAvatarFile(e.target.files?.[0]);
                   e.currentTarget.value = "";
                 }}
               />
@@ -902,43 +951,86 @@ export function Profile({
       )}
 
       {avatarCropSrc && (
-        <Modal onClose={() => setAvatarCropSrc("")}>
+        <Modal onClose={discardAvatarCrop}>
           <h3>Choose profile picture</h3>
-          <p>Move and zoom the image to choose what appears in your profile.</p>
+          <p>Drag the photo, or pinch to zoom, and position it inside the circle.</p>
           <div className="avatar-crop-window">
+            <canvas
+              ref={avatarCropCanvas}
+              className="avatar-crop-preview"
+              aria-label="Live circular profile picture crop preview"
+              onPointerDown={event => {
+                event.currentTarget.setPointerCapture(event.pointerId);
+                avatarPointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+                if (avatarPointers.current.size === 2) {
+                  const [a, b] = [...avatarPointers.current.values()];
+                  avatarPinch.current = { distance: Math.hypot(a.x - b.x, a.y - b.y), zoom: avatarZoom };
+                }
+              }}
+              onPointerMove={event => {
+                const previous = avatarPointers.current.get(event.pointerId);
+                if (!previous) return;
+                const point = { x: event.clientX, y: event.clientY };
+                avatarPointers.current.set(event.pointerId, point);
+                if (avatarPointers.current.size > 1 && avatarPinch.current) {
+                  const [a, b] = [...avatarPointers.current.values()];
+                  const distance = Math.hypot(a.x - b.x, a.y - b.y);
+                  if (avatarPinch.current.distance > 0) setAvatarZoom(Math.max(1, Math.min(3, avatarPinch.current.zoom * distance / avatarPinch.current.distance)));
+                } else {
+                  const image = avatarCropImage.current;
+                  if (!image?.naturalWidth) return;
+                  const previewSize = 280 / event.currentTarget.getBoundingClientRect().width;
+                  const dx = (point.x - previous.x) * previewSize;
+                  const dy = (point.y - previous.y) * previewSize;
+                  const scale = Math.max(280 / image.naturalWidth, 280 / image.naturalHeight) * avatarZoom;
+                  const width = image.naturalWidth * scale;
+                  const height = image.naturalHeight * scale;
+                  if (width > 280) setAvatarX(value => Math.max(0, Math.min(100, value + dx * 100 / (280 - width))));
+                  if (height > 280) setAvatarY(value => Math.max(0, Math.min(100, value + dy * 100 / (280 - height))));
+                }
+              }}
+              onPointerUp={event => {
+                avatarPointers.current.delete(event.pointerId);
+                if (avatarPointers.current.size < 2) avatarPinch.current = null;
+              }}
+              onPointerCancel={event => {
+                avatarPointers.current.delete(event.pointerId);
+                avatarPinch.current = null;
+              }}
+              onWheel={event => {
+                event.preventDefault();
+                setAvatarZoom(value => Math.max(1, Math.min(3, value - event.deltaY * 0.002)));
+              }}
+            />
+            <div className="avatar-crop-dimmer" aria-hidden="true" />
+            <div className="avatar-crop-circle" aria-hidden="true" />
             <img
               ref={avatarCropImage}
               src={avatarCropSrc}
-              alt="Profile picture crop preview"
-              style={{ objectPosition: `${avatarX}% ${avatarY}%`, transform: `scale(${avatarZoom})` }}
-              onPointerDown={event => {
-                avatarDrag.current = { x: event.clientX, y: event.clientY };
-                event.currentTarget.setPointerCapture(event.pointerId);
+              alt=""
+              aria-hidden="true"
+              className="avatar-crop-source"
+              onLoad={event => {
+                const image = event.currentTarget;
+                if (image.naturalWidth * image.naturalHeight > 50_000_000) {
+                  setEr("This image is too large to crop. Choose an image under 50 megapixels.");
+                  return;
+                }
+                setAvatarImageReady(true);
               }}
-              onPointerMove={event => {
-                const previous = avatarDrag.current;
-                const image = avatarCropImage.current;
-                if (!previous || !image?.naturalWidth) return;
-                const size = 280;
-                const scale = Math.max(size / image.naturalWidth, size / image.naturalHeight) * avatarZoom;
-                const overflowX = Math.max(1, image.naturalWidth * scale - size);
-                const overflowY = Math.max(1, image.naturalHeight * scale - size);
-                setAvatarX(value => Math.max(0, Math.min(100, value - (event.clientX - previous.x) * 100 / overflowX)));
-                setAvatarY(value => Math.max(0, Math.min(100, value - (event.clientY - previous.y) * 100 / overflowY)));
-                avatarDrag.current = { x: event.clientX, y: event.clientY };
-              }}
-              onPointerUp={() => { avatarDrag.current = null; }}
-              onPointerCancel={() => { avatarDrag.current = null; }}
+              onError={() => setEr("This image could not be opened. Choose a JPG, JPEG, PNG, or WEBP image.")}
             />
           </div>
-          <p className="avatar-crop-hint">Drag the photo to reposition it.</p>
-          <label className="avatar-crop-control">
-            Zoom
-            <input type="range" min="1" max="3" step="0.01" value={avatarZoom} onChange={e => setAvatarZoom(Number(e.target.value))} />
-          </label>
+          <div className="avatar-crop-zoom" aria-label="Zoom controls">
+            <button type="button" className="pill alt sm" aria-label="Zoom out" disabled={avatarZoom <= 1} onClick={() => setAvatarZoom(value => Math.max(1, value - 0.15))}>−</button>
+            <input type="range" aria-label="Zoom" min="1" max="3" step="0.01" value={avatarZoom} onChange={e => setAvatarZoom(Number(e.target.value))} />
+            <button type="button" className="pill alt sm" aria-label="Zoom in" disabled={avatarZoom >= 3} onClick={() => setAvatarZoom(value => Math.min(3, value + 0.15))}>+</button>
+          </div>
+          <Err e={er} />
           <div className="row2" style={{ marginTop: 16 }}>
-            <button type="button" className="pill alt" onClick={() => setAvatarCropSrc("")}>Cancel</button>
-            <button type="button" className="pill" disabled={busy} onClick={() => void confirmAvatarCrop()}>{busy ? "Uploading..." : "Confirm and save"}</button>
+            <button type="button" className="pill alt" disabled={busy} onClick={discardAvatarCrop}>Cancel</button>
+            <button type="button" className="pill alt" disabled={busy} onClick={() => { setAvatarZoom(1); setAvatarX(50); setAvatarY(50); }}>Reset</button>
+            <button type="button" className="pill" disabled={busy || !avatarImageReady} onClick={() => void confirmAvatarCrop()}>{busy ? "Uploading..." : "Save Photo"}</button>
           </div>
         </Modal>
       )}

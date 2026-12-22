@@ -1196,25 +1196,44 @@ a.card:hover {
 .avatar-crop-window {
   width: min(280px, 72vw);
   aspect-ratio: 1;
+  position: relative;
   margin: 18px auto;
   overflow: hidden;
-  border-radius: 50%;
+  border-radius: 12px;
   background: #111;
   box-shadow: 0 0 0 1px var(--line);
 }
-.avatar-crop-window img {
+.avatar-crop-preview {
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: cover;
-  transition: transform 100ms ease;
+  position: relative;
+  z-index: 0;
   cursor: grab;
   touch-action: none;
   user-select: none;
 }
-.avatar-crop-window img:active { cursor: grabbing; }
-.avatar-crop-control { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; }
-.avatar-crop-hint { margin: -10px 0 12px; text-align: center; color: var(--ink2); font-size: 13px; }
+.avatar-crop-preview:active { cursor: grabbing; }
+.avatar-crop-dimmer {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(circle, transparent 49.3%, rgba(8, 12, 20, .58) 50.5%);
+}
+.avatar-crop-circle {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  border: 2px solid rgba(255, 255, 255, .96);
+  border-radius: 50%;
+  pointer-events: none;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .2), inset 0 0 0 1px rgba(0, 0, 0, .12);
+}
+.avatar-crop-source { display: none !important; }
+.avatar-crop-zoom { display: flex; align-items: center; gap: 12px; max-width: 320px; margin: 12px auto 0; }
+.avatar-crop-zoom input { flex: 1; min-width: 0; }
+.avatar-crop-zoom button { width: 40px; flex: none; font-size: 20px; }
 .profile-hero-info {
   flex: 1;
   min-width: 0;
@@ -1278,6 +1297,7 @@ a.card:hover {
 .username-feedback.taken {
   color: #dc2626;
 }
+
 .profile-chip,
 .profile-actions-row .pill {
   display: inline-flex;
@@ -1295,18 +1315,91 @@ a.card:hover {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
 .profile-chip {
   border: 1px solid var(--line);
   background: var(--sp-faint);
   color: var(--ink);
 }
-.profile-share-chip { cursor: pointer; font-family: inherit; gap: 5px; }
-.profile-share-chip:hover { border-color: var(--accent); }
-.profile-share-state { font-weight: 800; }
-.profile-switch-track { display: inline-flex; align-items: center; width: 27px; height: 16px; flex: none; padding: 2px; border-radius: 99px; background: #94a3b8; transition: background .15s ease; }
-.profile-switch-track i { width: 12px; height: 12px; border-radius: 50%; background: white; transition: transform .15s ease; }
-.profile-share-chip.is-on .profile-switch-track { background: var(--sp-accent-mid); }
-.profile-share-chip.is-on .profile-switch-track i { transform: translateX(11px); }
+
+/* Resource Sharing Button */
+.profile-share-chip {
+  cursor: pointer;
+  font-family: inherit;
+  gap: 5px;
+  background: #e5e7eb;
+  color: #374151;
+  border: 1px solid #9ca3af;
+  transition:
+    background 0.25s ease,
+    color 0.25s ease,
+    border-color 0.25s ease,
+    box-shadow 0.25s ease;
+}
+
+.profile-share-chip:hover {
+  border-color: #64748b;
+  background: #dbe1e8;
+}
+
+.profile-share-state {
+  font-weight: 800;
+  color: #374151;
+}
+
+/* Toggle Switch */
+.profile-switch-track {
+  display: inline-flex;
+  align-items: center;
+  width: 27px;
+  height: 16px;
+  flex: none;
+  padding: 2px;
+  border-radius: 99px;
+  background: #94a3b8;
+  transition: background 0.25s ease;
+}
+
+.profile-switch-track i {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: white;
+  transition: transform 0.25s ease;
+}
+
+/* Sharing ON */
+.profile-share-chip.is-on {
+  background: #16a34a;
+  color: #ffffff;
+  border-color: #15803d;
+  box-shadow: 0 3px 10px rgba(22, 163, 74, 0.20);
+}
+
+.profile-share-chip.is-on:hover {
+  background: #15803d;
+  border-color: #166534;
+}
+
+.profile-share-chip.is-on .profile-share-state {
+  color: #ffffff;
+}
+
+.profile-share-chip.is-on .profile-switch-track {
+  background: #bbf7d0;
+}
+
+.profile-share-chip.is-on .profile-switch-track i {
+  transform: translateX(11px);
+}
+
+/* Keyboard Accessibility */
+.profile-share-chip:focus-visible {
+  outline: 3px solid #2563eb;
+  outline-offset: 3px;
+}
+
+/* Other active profile chips */
 .profile-chip.is-on {
   border-color: var(--sp-accent-mid);
   background: var(--sp-accent-soft);
@@ -1324,12 +1417,14 @@ a.card:hover {
   color: var(--tx);
   box-shadow: 0 10px 26px rgba(0, 0, 0, 0.16);
 }
+
 .profile-tier-head {
   display: flex;
   align-items: center;
   gap: 14px;
   margin-bottom: 18px;
 }
+
 .profile-tier-medal {
   display: grid;
   place-items: center;
@@ -1340,22 +1435,26 @@ a.card:hover {
   background: rgba(255, 255, 255, 0.18);
   font-size: 30px;
 }
+
 .profile-tier-head h2 {
   margin: 0;
   font-size: 21px;
   color: var(--tx);
 }
+
 .profile-tier-head p {
   margin: 3px 0 0;
   font-size: 13px;
   opacity: 0.9;
 }
+
 .profile-tier-bar {
   height: 10px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.22);
   overflow: hidden;
 }
+
 .profile-tier-bar i {
   display: block;
   height: 100%;
