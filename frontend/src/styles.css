@@ -1316,6 +1316,7 @@ a.card:hover {
   text-overflow: ellipsis;
 }
 
+
 .profile-chip {
   border: 1px solid var(--line);
   background: var(--sp-faint);
@@ -1370,23 +1371,23 @@ a.card:hover {
 
 /* Sharing ON */
 .profile-share-chip.is-on {
-  background: #16a34a;
-  color: #ffffff;
-  border-color: #15803d;
-  box-shadow: 0 3px 10px rgba(22, 163, 74, 0.20);
+  background: #d5eee4;
+  color: #176b50;
+  border-color: #8bc9ae;
+  box-shadow: 0 2px 6px rgba(22, 163, 74, 0.10);
 }
 
 .profile-share-chip.is-on:hover {
-  background: #15803d;
-  border-color: #166534;
+  background: #c6e8d9;
+  border-color: #72b997;
 }
 
 .profile-share-chip.is-on .profile-share-state {
-  color: #ffffff;
+  color: #176b50;
 }
 
 .profile-share-chip.is-on .profile-switch-track {
-  background: #bbf7d0;
+  background: #38a878;
 }
 
 .profile-share-chip.is-on .profile-switch-track i {
@@ -1462,6 +1463,7 @@ a.card:hover {
   background: #fff;
   transition: width 0.45s ease;
 }
+
 .profile-tier-steps {
   display: flex;
   justify-content: space-between;
