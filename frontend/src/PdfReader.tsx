@@ -1,4 +1,4 @@
-// PATH: StudyPath/frontend/src/PdfReader.tsx  (replace the whole file with this)
+// PATH: StudyPath/frontend/src/PdfReader.tsx
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as pdfjs from 'pdfjs-dist';
 import 'pdfjs-dist/web/pdf_viewer.css';
@@ -25,6 +25,28 @@ const INITIAL_COLORS: Record<ColorTarget, string> = {
 const markId = () => crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
 const clamp = (v: number) => Math.max(0, Math.min(100, v));
 const PAGE_SCALE = 1.25;
+const PICKER_HEIGHT = 86; // px, same as .pdf-picker in viewer.css
+const FALLBACK_PAGE_BOX: Box = { w: 765, h: 990 }; // US Letter @ 1.25x so pages never collapse to 0px while page 1 loads
+const hslHex = (h: number, s: number, l: number) => '#' + [0, 8, 4].map(n => {
+  const k = (n + h / 30) % 12, a = s / 100 * Math.min(l / 100, 1 - l / 100);
+  return Math.round(255 * (l / 100 - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)))).toString(16).padStart(2, '0');
+}).join('');
+const hexToHsl = (hex: string): [number, number, number] => {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return [50, 100, 70];
+  const n = parseInt(m[1], 16);
+  const r = ((n >> 16) & 255) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+  let h = 0;
+  const l = (max + min) / 2;
+  const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+  if (d !== 0) {
+    if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) * 60;
+    else if (max === g) h = ((b - r) / d + 2) * 60;
+    else h = ((r - g) / d + 4) * 60;
+  }
+  return [Math.round(h), Math.round(s * 100), Math.round(l * 100)];
+};
 // Set once when this file is loaded (the app loads it early, while idle), not on every open.
 pdfjs.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).toString();
 const ERASER_RADIUS_PX = 10;   // how big the rubber is
@@ -106,7 +128,7 @@ function PdfPage({ doc, pageNumber, marks, query, mode, color, zoom, pageBox, fo
   const frame = useRef(0);
   const draftFinished = useRef(false);
   const [live, setLive] = useState<Point[]>([]);          // the stroke being drawn right now (shown while the mouse is still down)
-  const [near, setNear] = useState(false);                // pages are only drawn when they are close to the screen
+  const [near, setNear] = useState(pageNumber === 1);    // page 1 starts immediately; others render only when near the screen
   const active = near || forceRender;
   const [text, setText] = useState<TextItem[]>([]);
   const [viewportSize, setViewportSize] = useState({ width: 0, height: 0, scale: 1 });
@@ -114,16 +136,17 @@ function PdfPage({ doc, pageNumber, marks, query, mode, color, zoom, pageBox, fo
   const [draft, setDraft] = useState<{ x: number; y: number; kind: 'text'; id?: string; text?: string } | null>(null);
   const [selection, setSelection] = useState<{ text: string; left: number; top: number } | null>(null);
   const [copyError, setCopyError] = useState(false);
+  const [drawn, setDrawn] = useState(false);
 
   useEffect(() => {
     const el = pageEl.current;
-    if (!el) return;
+    if (!el || pageNumber === 1 || !pageBox) return;
     const observer = new IntersectionObserver(entries => {
       if (entries.some(entry => entry.isIntersecting)) setNear(true);
-    }, { root: el.closest('.pdf-pages'), rootMargin: '800px 0px' });
+    }, { root: el.closest('.pdf-pages'), rootMargin: '400px 0px' });
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
+  }, [pageBox, pageNumber]);
   useEffect(() => () => { if (frame.current) cancelAnimationFrame(frame.current); }, []);
 
   useEffect(() => {
@@ -148,7 +171,7 @@ function PdfPage({ doc, pageNumber, marks, query, mode, color, zoom, pageBox, fo
         ? Math.min(1, availableWidth / page.getViewport({ scale: PAGE_SCALE }).width)
         : 1;
       const viewport = page.getViewport({ scale: PAGE_SCALE * zoom * fitScale });
-      const outputScale = window.devicePixelRatio || 1;
+      const outputScale = Math.min(window.devicePixelRatio || 1, 2); // sharper than 2x only costs time
       const currentCanvas = canvas.current;
       if (!currentCanvas || cancelled) return;
       setViewportSize({ width: viewport.width, height: viewport.height, scale: viewport.scale });
@@ -164,6 +187,7 @@ function PdfPage({ doc, pageNumber, marks, query, mode, color, zoom, pageBox, fo
         transform: outputScale === 1 ? undefined : [outputScale, 0, 0, outputScale, 0, 0],
       });
       await renderTask.promise;
+      if (!cancelled) setDrawn(true);
       const content = await page.getTextContent();
       if (cancelled) return;
       const textLayerElement = textLayerEl.current;
@@ -333,12 +357,14 @@ function PdfPage({ doc, pageNumber, marks, query, mode, color, zoom, pageBox, fo
     if (frame.current) { cancelAnimationFrame(frame.current); frame.current = 0; }
     setLive(previous => previous.length ? [] : previous);
   };
-  const placeholder: React.CSSProperties | undefined = viewportSize.width === 0 && pageBox
-    ? { width: pageBox.w * zoom * Math.min(1, availableWidth > 0 ? availableWidth / pageBox.w : 1), height: pageBox.h * zoom * Math.min(1, availableWidth > 0 ? availableWidth / pageBox.w : 1) }
+  const effectiveBox = pageBox ?? FALLBACK_PAGE_BOX;
+  const placeholder: React.CSSProperties | undefined = viewportSize.width === 0
+    ? { width: effectiveBox.w * zoom * Math.min(1, availableWidth > 0 ? availableWidth / effectiveBox.w : 1), height: effectiveBox.h * zoom * Math.min(1, availableWidth > 0 ? availableWidth / effectiveBox.w : 1) }
     : undefined;
 
   return <section className="pdf-page" ref={pageEl} data-page={pageNumber} style={placeholder} onMouseUp={handleSelection}>
     <canvas ref={canvas} />
+    {!drawn && <div className="pdf-page-wait"><i className="pdf-spin" aria-hidden="true" />Loading page {pageNumber}…</div>}
     <div className="pdf-text-layer textLayer" ref={textLayerEl} aria-label={`Text on page ${pageNumber}`} style={{ width: viewportSize.width, height: viewportSize.height, '--scale-factor': viewportSize.scale } as React.CSSProperties} />
     {searchRects.map((rect, index) => <div key={index} className="pdf-search-hit pdf-hit" data-page={pageNumber} style={{ left: `${rect.x}%`, top: `${rect.y}%`, width: `${rect.w}%`, height: `${rect.h}%` }} />)}
     <svg
@@ -401,6 +427,7 @@ function PdfPage({ doc, pageNumber, marks, query, mode, color, zoom, pageBox, fo
 export function PdfReader({ src, fileName }: { src: string; fileName: string }) {
   const [doc, setDoc] = useState<PdfDocument | null>(null);
   const [error, setError] = useState('');
+  const [percent, setPercent] = useState(0);
   const [pageBox, setPageBox] = useState<Box | null>(null);
   const [mode, setMode] = useState<Mode>('select');
   const [colors, setColors] = useState<Record<ColorTarget, string>>(INITIAL_COLORS);
@@ -412,6 +439,11 @@ export function PdfReader({ src, fileName }: { src: string; fileName: string }) 
   const [searchCursor, setSearchCursor] = useState(-1);
   const [activeNote, setActiveNote] = useState<string | null>(null);   // the text box that was clicked: colour changes go to it
   const pagesEl = useRef<HTMLDivElement>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [pickerAt, setPickerAt] = useState<{ bottom: number; left: number } | null>(null);
+  const [hsl, setHsl] = useState<[number, number, number]>([50, 100, 70]);
+  const pickerWrapRef = useRef<HTMLSpanElement>(null);
+  const clearWrapRef = useRef<HTMLSpanElement>(null);
   const jumping = useRef(false);
   const jumpTimer = useRef(0);
   const searchTotal = Object.values(searchCounts).reduce((total, count) => total + count, 0);
@@ -436,10 +468,14 @@ export function PdfReader({ src, fileName }: { src: string; fileName: string }) 
     setError('');
     setPageBox(null);
     setSearchCounts({});
+    setPercent(0);
     const open = (source: string | { data: ArrayBuffer }) => {
-      // Big range chunks = fewer round trips to the file server, so the first page shows sooner.
-      const task = pdfjs.getDocument((typeof source === 'string' ? { url: source, rangeChunkSize: 1 << 20 } : source) as any);
+      // Range chunks: the first page can show before the whole file has arrived.
+      const task = pdfjs.getDocument((typeof source === 'string' ? { url: source, rangeChunkSize: 1 << 18 } : source) as any);
       loadingTask = task;
+      task.onProgress = ({ loaded, total }: { loaded: number; total: number }) => {
+        if (live && total) setPercent(Math.min(99, Math.round(loaded / total * 100)));
+      };
       return task.promise;
     };
     (async () => {
@@ -533,7 +569,7 @@ export function PdfReader({ src, fileName }: { src: string; fileName: string }) 
     ['eraser', '⌫', 'Erase annotation'],
   ];
   /** Click a tool to switch it on; click the same tool again to switch it off (back to selecting text). */
-  const pickTool = (id: Mode) => { if (id !== 'text') setActiveNote(null); setMode(current => current === id ? 'select' : id); };
+  const pickTool = (id: Mode) => { setPickerAt(null); if (id !== 'text') setActiveNote(null); setMode(current => current === id ? 'select' : id); };
   /** Pick a colour. If a text box is selected, that text box changes colour too. */
   const setColor = (target: ColorTarget, value: string) => {
     setColors(previous => ({ ...previous, [target]: value }));
@@ -545,6 +581,32 @@ export function PdfReader({ src, fileName }: { src: string; fileName: string }) 
     if (mark) setColors(previous => ({ ...previous, text: mark.color }));   // the palette shows the box's own colour
   };
 
+  useEffect(() => {
+    if (!pickerAt && !confirmClear) return;
+    const onDown = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (pickerAt && pickerWrapRef.current && !pickerWrapRef.current.contains(target)) setPickerAt(null);
+      if (confirmClear && clearWrapRef.current && !clearWrapRef.current.contains(target)) setConfirmClear(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setPickerAt(null);
+        setConfirmClear(false);
+      }
+    };
+    const onResize = () => setPickerAt(null);
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    window.addEventListener('resize', onResize);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', onResize);
+    };
+  }, [pickerAt, confirmClear]);
+  useEffect(() => {
+    if (!marks.length && confirmClear) setConfirmClear(false);
+  }, [marks.length, confirmClear]);
   useEffect(() => {
     if (!query) {
       setSearchCursor(-1);
@@ -569,13 +631,24 @@ export function PdfReader({ src, fileName }: { src: string; fileName: string }) 
 
   return <div className="pdf-reader">
     <div className="pdf-tools" role="toolbar" aria-label="PDF reader tools">
-      <button className={mode === 'select' ? 'on' : ''} aria-pressed={mode === 'select'} title="Select text" onClick={() => { setActiveNote(null); setMode('select'); }}>↖<span>Select text</span></button>
+      <button className={mode === 'select' ? 'on' : ''} aria-pressed={mode === 'select'} title="Select text" onClick={() => { setPickerAt(null); setActiveNote(null); setMode('select'); }}>↖<span>Select text</span></button>
       {tools.map(([id, icon, label]) => <button key={id} className={mode === id ? 'on' : ''} aria-pressed={mode === id} title={mode === id ? `${label} (click again to switch off)` : label} onClick={() => pickTool(id)}>{icon}<span>{label}</span></button>)}
-      {paletteTarget && <span className="pdf-color-controls" role="group" aria-label="Annotation colors">
+      {paletteTarget && <span ref={pickerWrapRef} className="pdf-color-controls" role="group" aria-label="Annotation colors">
         <span className="pdf-colors" aria-label={`Preset colors for ${paletteTarget}`}>
           {COLORS.map(value => <button key={value} className={colors[paletteTarget] === value ? 'on' : ''} style={{ backgroundColor: value }} aria-label={`Set ${paletteTarget} color to ${value}`} aria-pressed={colors[paletteTarget] === value} onMouseDown={event => event.preventDefault()} onClick={() => setColor(paletteTarget, value)} />)}
         </span>
-        <label className="pdf-gradient-picker" title={`Choose custom ${paletteTarget} color`}>
+        <button type="button" className="pdf-gradient-picker" title="Custom color" aria-expanded={!!pickerAt} onClick={event => {
+          if (pickerAt) { setPickerAt(null); return; }
+          const r = event.currentTarget.getBoundingClientRect();
+          setHsl(hexToHsl(colors[paletteTarget]));
+          // Anchored directly above the palette button so it opens upward.
+          const maxBottom = window.innerHeight - 4;
+          const wantedBottom = window.innerHeight - r.top + 6;
+          setPickerAt({
+            bottom: Math.min(wantedBottom, maxBottom - PICKER_HEIGHT),
+            left: Math.max(8, Math.min(r.left - 130, window.innerWidth - 308)),
+          });
+        }}>
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M12 2.8a9.2 9.2 0 1 0 0 18.4h1.2a2.1 2.1 0 0 0 1.5-3.5c-.8-.9-.2-2.2 1-2.2h1.5a3.1 3.1 0 0 0 3.1-3.1c0-5.3-4.1-9.6-8.3-9.6Z" fill="#fff" stroke="#71838a" strokeWidth="1.2" />
             <circle cx="7.5" cy="11.5" r="1.5" fill="#f06464" />
@@ -584,8 +657,19 @@ export function PdfReader({ src, fileName }: { src: string; fileName: string }) 
             <circle cx="17.5" cy="10" r="1.5" fill="#5688d8" />
             <path d="M5 17 18.5 8" stroke={colors[paletteTarget]} strokeWidth="2" strokeLinecap="round" />
           </svg>
-          <input type="color" value={colors[paletteTarget]} aria-label={`Custom ${paletteTarget} color`} onChange={event => setColor(paletteTarget, event.target.value)} />
-        </label>
+        </button>
+        {pickerAt && <div className="pdf-picker" role="dialog" aria-label="Custom color picker" style={pickerAt}>
+          <div className="pdf-picker__sliders">
+            {(['Color', 'Strength', 'Lightness'] as const).map((name, i) => <label key={name}><span>{name}</span>
+              <input type="range" min={0} max={i ? 100 : 360} value={hsl[i]} onChange={event => {
+                const next = hsl.map((v, j) => j === i ? Number(event.target.value) : v) as [number, number, number];
+                setHsl(next);
+                setColor(paletteTarget, hslHex(next[0], next[1], next[2]));
+              }} />
+            </label>)}
+          </div>
+          <div className="pdf-picker__side"><i style={{ background: colors[paletteTarget] }} /><button type="button" onClick={() => setPickerAt(null)}>Done</button></div>
+        </div>}
       </span>}
       <div className="pdf-page-controls" aria-label="Page navigation">
         <button title="Previous page" aria-label="Previous page" disabled={!doc || currentPage <= 1} onClick={() => goToPage(currentPage - 1)}>↑</button>
@@ -602,14 +686,24 @@ export function PdfReader({ src, fileName }: { src: string; fileName: string }) 
         setSearchCounts({});
         setSearchCursor(-1);
       }} placeholder="Search in PDF" aria-label="Search in PDF" />
-        {query && <><small>{searchTotal} matches</small><button title="Previous match" aria-label="Previous match" disabled={!searchTotal} onClick={() => goToSearchMatch(-1)}>‹</button><button title="Next match" aria-label="Next match" disabled={!searchTotal} onClick={() => goToSearchMatch(1)}>›</button></>}
+        {query && <><button type="button" title="Clear search" aria-label="Clear search" onClick={() => { setQuery(''); setSearchCounts({}); setSearchCursor(-1); }}>✕</button><small>{searchTotal} matches</small><button title="Previous match" aria-label="Previous match" disabled={!searchTotal} onClick={() => goToSearchMatch(-1)}>‹</button><button title="Next match" aria-label="Next match" disabled={!searchTotal} onClick={() => goToSearchMatch(1)}>›</button></>}
       </label>
-      <button className="pdf-clear" onClick={() => {
-        if (marks.length && window.confirm('Remove all annotations from this PDF?')) setMarks([]);
-      }}>Clear marks</button>
+      <span ref={clearWrapRef} className="pdf-clear">
+        <button type="button" disabled={!marks.length} onClick={() => {
+          if (marks.length) setConfirmClear(open => !open);
+        }}>Clear marks</button>
+        {confirmClear && <div className="pdf-confirm" role="alertdialog" aria-label="Clear marks">
+          <p>Remove all annotations from this PDF?</p>
+          <div className="pdf-confirm__acts">
+            <button type="button" className="pdf-confirm__danger" onClick={() => { setMarks([]); setConfirmClear(false); }}>Remove</button>
+            <button type="button" onClick={() => setConfirmClear(false)}>Cancel</button>
+          </div>
+        </div>}
+      </span>
     </div>
     {error && <p className="err" role="alert">{error}</p>}
     <div className="pdf-pages" ref={pagesEl} onMouseDown={event => { if (!(event.target as HTMLElement).closest('.pdf-note, .pdf-draft')) setActiveNote(null); }}>
+      {!doc && !error && <p className="pdf-loading" role="status"><i className="pdf-spin" aria-hidden="true" />Loading PDF…{percent > 0 ? ` ${percent}%` : ''}</p>}
       {doc && Array.from({ length: doc.numPages }, (_, index) => <PdfPage
         key={index + 1}
         doc={doc}

@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
+import { FolderPicker, emptyPick, pickReady, resolveFolder } from "./FolderPicker";
 import {
   api,
   useLoad,
@@ -32,6 +33,7 @@ import { GifPicker, type Gif } from "./GifPicker";
 import { VoiceBubble, VoiceRecorderBar, useVoiceRecorder } from "./Voice";
 import { MessagesWelcome } from "./MessagesWelcome";
 import { gifBody, gifUrlOf, isEmojiOnly, isVoiceName } from "./chatMedia";
+import { CHAT_READ_EVENT, isUnread, markChatRead } from "./chatRead";
 
 /* =====================================================================================
    Messages  (two panes: chats / requests on the left, the open chat on the right)
@@ -293,63 +295,82 @@ const stripPdf = (n?: string) => String(n || "").replace(/\.pdf$/i, "");
 
 /** One-line preview of a message (used in the chat list and in request cards). */
 const previewOf = (x: any): string => {
-  if (x.share_kind) {
-    if (x.share_kind === "note" && !x.attachment) return "Shared a note";
-    return (
-      "Shared " +
-      (x.share_kind === "book"
-        ? "a book"
-        : x.share_kind === "paper"
-          ? "a research paper"
-          : "a PDF note")
-    );
-  }
-  if (gifUrlOf(x.body)) return "Sent a GIF";
-  if (x.attachment)
-    return /^audio\//.test(x.attachment_mime || "")
-      ? "Sent a voice message"
-      : "Sent an attachment";
-  return x.body || "";
+  const base = (() => {
+    if (x.share_kind) {
+      if (x.share_kind === "note" && !x.attachment) return "Shared a note";
+      return (
+        "Shared " +
+        (x.share_kind === "book"
+          ? "a book"
+          : x.share_kind === "paper"
+            ? "a research paper"
+            : "a PDF note")
+      );
+    }
+    if (gifUrlOf(x.body)) return "Sent a GIF";
+    if (x.attachment)
+      return /^audio\//.test(x.attachment_mime || "")
+        ? "Sent a voice message"
+        : "Sent an attachment";
+    return x.body || "";
+  })();
+  return x.mine && base ? `You: ${base}` : base;
 };
 
 /** Card shown inside a bubble for a shared PDF / note.
  *  Book  -> Read + Save to Books      Notes -> Read + Save to Notes      Research paper -> Read only (nothing else) */
-function ShareBox({ m, mine }: { m: any; mine: boolean }) {
+function ShareBox({ m, mine, meId, onSaved }: { m: any; mine: boolean; meId: string; onSaved: () => void }) {
   const nav = useNavigate();
   const kind = m.share_kind as ShareKind,
     name: string = m.attachment_name || "",
     hasFile = !!m.attachment_name;
-  const isText = kind === "note" && !hasFile; // a written note travels as text
-  const firstLine = String(m.body || "")
-    .split("\n")[0]
-    .slice(0, 150);
+  const isText = kind === "note" && !hasFile;
+  const firstLine = String(m.body || "").split("\n")[0].slice(0, 150);
   const [open, setOpen] = useState(false),
     [busy, setBusy] = useState(false),
     [err, setErr] = useState(""),
     [more, setMore] = useState(false);
-  const [done, setDone] = useState<null | {
-    to: "book" | "note";
-    collection?: string;
-  }>(null);
+  const [done, setDone] = useState<null | { to: "book" | "note"; collection?: string }>(null);
   const [title, setTitle] = useState(isText ? firstLine : stripPdf(name)),
-    [author, setAuthor] = useState(""),
     [collection, setCollection] = useState("Shared Notes");
+  const [pick, setPick] = useState(emptyPick()),
+    [toast, setToast] = useState(false),
+    [opening, setOpening] = useState(false);
+  const toastTimer = useRef<number | null>(null);
+  useEffect(() => () => { if (toastTimer.current) window.clearTimeout(toastTimer.current); }, []);
+  // A written note has no file to compare with, so this browser remembers that it was saved.
+  const noteKey = `studypath:saved-note:${meId}:${m.id}`;
+  const saved =
+    done ||
+    (kind === "book" && m.saved_to_books ? { to: "book" as const } : null) ||
+    (kind === "note" && (m.saved_to_notes || (isText && localStorage.getItem(noteKey)))
+      ? { to: "note" as const }
+      : null);
 
-  const read = () => openAttachment({ ...m, attachment_mime: "application/pdf" });
+  const read = async () => {
+    setOpening(true);
+    setErr("");
+    await openAttachment({ ...m, attachment_mime: "application/pdf" }, (_k, text) => setErr(text));
+    setOpening(false);
+  };
   const save = async () => {
     setBusy(true);
     setErr("");
     try {
-      const body =
-        kind === "book"
-          ? { title: title.trim(), author: author.trim() }
-          : { title: title.trim(), collection: collection.trim() };
-      await api("/messages/" + m.id + "/save", { method: "POST", body });
-      setDone({
-        to: kind === "book" ? "book" : "note",
-        collection: collection.trim() || "Shared Notes",
-      });
+      if (kind === "book") {
+        const folder_id = await resolveFolder(pick);
+        setPick(emptyPick(folder_id)); // a retry must not create the same folder twice
+        await api<{ id: number }>("/messages/" + m.id + "/save", { method: "POST", body: { folder_id } });
+        setToast(true);
+        if (toastTimer.current) window.clearTimeout(toastTimer.current);
+        toastTimer.current = window.setTimeout(() => setToast(false), 1000);
+      } else {
+        await api("/messages/" + m.id + "/save", { method: "POST", body: { title: title.trim(), collection: collection.trim() } });
+        if (isText) localStorage.setItem(noteKey, "1");
+      }
+      setDone({ to: kind === "book" ? "book" : "note" });
       setOpen(false);
+      onSaved();
     } catch (e) {
       setErr(msgOf(e));
     }
@@ -364,14 +385,9 @@ function ShareBox({ m, mine }: { m: any; mine: boolean }) {
       </div>
       {isText && m.body && (
         <>
-          <div className={"m-share__preview" + (more ? " open" : "")}>
-            {m.body}
-          </div>
+          <div className={"m-share__preview" + (more ? " open" : "")}>{m.body}</div>
           {String(m.body).length > 220 && (
-            <button
-              className="m-share__more"
-              onClick={() => setMore((x) => !x)}
-            >
+            <button className="m-share__more" onClick={() => setMore((x) => !x)}>
               {more ? "Show less" : "Show the whole note"}
             </button>
           )}
@@ -384,85 +400,43 @@ function ShareBox({ m, mine }: { m: any; mine: boolean }) {
       )}
       <div className="m-share__acts">
         {hasFile && !m.sending && (
-          <button className="pill sm" onClick={read} disabled={!m.attachment}>
-            Read
-          </button>
+          <button className="pill sm" onClick={read} disabled={!m.attachment || opening}>{opening ? "Opening…" : "Read"}</button>
         )}
-        {!mine && !m.sending && kind === "book" && !done && (
+        {!mine && !m.sending && (kind === "book" || kind === "note") && !saved && (
           <button className="pill alt sm" onClick={() => setOpen((o) => !o)}>
-            Save to Books
+            Save to {kind === "book" ? "Books" : "Notes"}
           </button>
         )}
-        {!mine && !m.sending && kind === "note" && !done && (
-          <button className="pill alt sm" onClick={() => setOpen((o) => !o)}>
-            Save to Notes
+        {saved && (
+          <button className="pill alt sm" onClick={() => nav(saved.to === "book" ? "/books" : "/notes")}>
+            Open {saved.to === "book" ? "Books" : "Notes"}
           </button>
-        )}
-        {done && (
-          <>
-            <span className="m-share__ok">
-              <Icon n="check" s={14} /> Saved to{" "}
-              {done.to === "book" ? "Books" : `Notes (${done.collection})`}
-            </span>
-            <button
-              className="pill alt sm"
-              onClick={() => nav(done.to === "book" ? "/books" : "/notes")}
-            >
-              Open {done.to === "book" ? "Books" : "Notes"}
-            </button>
-          </>
         )}
       </div>
-      {open && !done && (
+      {!open && <Err e={err} />}
+      {toast && createPortal(<div className="m-share-save-toast" role="status">Saved to Books</div>, document.body)}
+      {open && !saved && (
         <div className="m-share__form">
-          <label>
-            {kind === "book" ? "Book title" : "Note title"}
-            <input
-              value={title}
-              maxLength={kind === "book" ? 300 : 150}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder={
-                kind === "book" ? "Book title" : "Note title (optional)"
-              }
-            />
-          </label>
           {kind === "book" ? (
-            <label>
-              Author (optional)
-              <input
-                value={author}
-                maxLength={300}
-                onChange={(e) => setAuthor(e.target.value)}
-                placeholder="Author"
-              />
-            </label>
+            <FolderPicker value={pick} onChange={setPick} />
           ) : (
-            <label>
-              Notes collection
-              <input
-                value={collection}
-                maxLength={30}
-                onChange={(e) => setCollection(e.target.value)}
-                placeholder="e.g. CSE 3109"
-              />
-            </label>
+            <>
+              <label>
+                Note title
+                <input value={title} maxLength={150} onChange={(e) => setTitle(e.target.value)} placeholder="Note title (optional)" />
+              </label>
+              <label>
+                Notes collection
+                <input value={collection} maxLength={30} onChange={(e) => setCollection(e.target.value)} placeholder="e.g. CSE 3109" />
+              </label>
+            </>
           )}
           <Err e={err} />
           <div className="m-share__acts">
-            <button
-              className="pill sm"
-              disabled={busy || (kind === "book" && !title.trim())}
-              onClick={save}
-            >
-              {busy
-                ? "Saving…"
-                : kind === "book"
-                  ? "Save to Books"
-                  : "Save to Notes"}
+            <button className="pill sm" disabled={busy || (kind === "book" && !pickReady(pick))} onClick={save}>
+              {busy ? "Saving…" : kind === "book" ? "Save to Books" : "Save to Notes"}
             </button>
-            <button className="pill alt sm" onClick={() => setOpen(false)}>
-              Cancel
-            </button>
+            <button className="pill alt sm" onClick={() => setOpen(false)}>Cancel</button>
           </div>
         </div>
       )}
@@ -772,7 +746,9 @@ function Thread({
     [forwardQuery, setForwardQuery] = useState(""),
     [forwardBusy, setForwardBusy] = useState(false),
     [forwardErr, setForwardErr] = useState(""),
+    [copyToast, setCopyToast] = useState(false),
     [draggingFile, setDraggingFile] = useState(false);
+  const [editing, setEditing] = useState<null | { id: number }>(null);
   const multipart = useMultipartUpload();
   const [menu, setMenu] = useState(false),
     [kind, setKind] = useState<ShareKind | null>(null),
@@ -783,6 +759,7 @@ function Thread({
     pickKind = useRef<ShareKind | null>(null); // ONE hidden file picker, reused for every share option
   const boxRef = useRef<HTMLDivElement>(null),
     taRef = useRef<HTMLTextAreaElement>(null),
+    copyToastTimer = useRef<any>(null),
     messageMenuAnchorRef = useRef<HTMLButtonElement>(null),
     messageMenuPortalRef = useRef<HTMLDivElement>(null),
     stick = useRef(true);
@@ -790,7 +767,10 @@ function Thread({
     shareRef = useDismiss(shareMenu, () => setShareMenu(false)),
     messageMenuRef = useDismiss(
       !!messageMenuId,
-      () => setMessageMenuId(null),
+      () => {
+        setMessageMenuId(null);
+        setActiveMessageActionsId(null);
+      },
       messageMenuPortalRef,
     );
   const [emojiOpen, setEmojiOpen] = useState(false),
@@ -865,20 +845,29 @@ function Thread({
     onChanged();
   };
 
-  // Poll for new messages every 4 s, but only while this browser tab is visible.
+  // Poll for new messages every 4 s while this tab is visible, and at once when I come back to it
+  // (fetching the chat is what tells the sender that I have seen it).
   useEffect(() => {
-    const i = setInterval(() => {
+    const poll = () => {
       if (document.hidden) return;
       reload();
       reloadConv();
-    }, 4000);
-    return () => clearInterval(i);
+    };
+    const i = setInterval(poll, 4000);
+    window.addEventListener("focus", poll);
+    document.addEventListener("visibilitychange", poll);
+    return () => {
+      clearInterval(i);
+      window.removeEventListener("focus", poll);
+      document.removeEventListener("visibilitychange", poll);
+    };
   }, [uid]);
   useEffect(() => {
     setText("");
     setFile(null);
     setKind(null);
     setReplyTo(null);
+    setEditing(null);
     setErr("");
     setPending([]);
     setMenu(false);
@@ -889,15 +878,53 @@ function Thread({
     setPicking(false);
     setLib(null);
     stick.current = true;
-    const t = setTimeout(onChanged, 700); // opening a chat marks it as read on the server; refresh the unread dots
-    return () => clearTimeout(t);
+    // Wait until the thread fetch marks the chat read on the server, then refresh inbox/badges.
+    let active = true;
+    void reload().finally(() => { if (active) onChanged(); });
+    return () => {
+      active = false;
+      clearTimeout(copyToastTimer.current);
+    };
   }, [uid]);
 
   const list: any[] = useMemo(() => [...L(msgs), ...pending], [msgs, pending]);
-  useEffect(() => {
+  const lastId = list.length ? list[list.length - 1].id : null;
+  useLayoutEffect(() => {
     const b = boxRef.current;
     if (b && stick.current) b.scrollTop = b.scrollHeight;
-  }, [list.length, uid]);
+  }, [lastId, list.length, uid]);
+  // Pictures, GIFs and cards get their height after they appear: stay on the newest message while they load.
+  useEffect(() => {
+    const b = boxRef.current;
+    if (!b) return;
+    const pin = () => {
+      if (stick.current) b.scrollTop = b.scrollHeight;
+    };
+    const resize = new ResizeObserver(pin);
+    resize.observe(b);
+    const changes = new MutationObserver(pin);
+    changes.observe(b, { childList: true, subtree: true });
+    b.addEventListener("load", pin, true);
+    return () => {
+      resize.disconnect();
+      changes.disconnect();
+      b.removeEventListener("load", pin, true);
+    };
+  }, [uid]);
+  // The newest message from the other person is on screen: clear its dot and badge now.
+  const serverMsgs = L(msgs);
+  const lastServerId = serverMsgs.length ? serverMsgs[serverMsgs.length - 1].id : null;
+  const lastReceived = [...serverMsgs].reverse().find((x) => x.sender_id !== me?.id)?.created_at;
+  const lastSeenRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (lastReceived && me?.id) markChatRead(me.id, uid, lastReceived);
+    const latestKey = lastServerId === null ? null : `${uid}:${lastServerId}`;
+    if (latestKey && lastSeenRef.current && lastSeenRef.current !== latestKey) {
+      onChanged();
+    }
+    lastSeenRef.current = latestKey;
+  }, [lastReceived, lastServerId, uid, me?.id]);
+
   const onScroll = () => {
     const b = boxRef.current;
     if (b) stick.current = b.scrollHeight - b.scrollTop - b.clientHeight < 90;
@@ -911,7 +938,42 @@ function Thread({
     }
   };
 
+  const startEdit = (m: any) => {
+    setMessageMenuId(null);
+    setActiveMessageActionsId(null);
+    setReplyTo(null);
+    setFile(null);
+    setKind(null);
+    setErr("");
+    setEditing({ id: m.id });
+    setText(m.body || "");
+    requestAnimationFrame(() => {
+      taRef.current?.focus();
+      grow();
+    });
+  };
+  const cancelEdit = () => {
+    setEditing(null);
+    setText("");
+    requestAnimationFrame(grow);
+  };
+  const saveEdit = async () => {
+    const body = text.trim();
+    if (!editing || !body || busy) return;
+    setBusy(true);
+    setErr("");
+    try {
+      await api(`/messages/${editing.id}`, { method: "PATCH", body: { body } });
+      cancelEdit();
+      await refreshThread();
+    } catch (e) {
+      setErr(msgOf(e));
+    }
+    setBusy(false);
+  };
+
   const send = async () => {
+    if (editing) return saveEdit();
     const body = text.trim(),
       f = file,
       k = kind,
@@ -1094,25 +1156,32 @@ function Thread({
   };
 
   const unsend = async (message: any) => {
+    if (!window.confirm("Unsend this message?")) return;
     try {
       await api(`/messages/${message.id}`, { method: "DELETE" });
       if (String(replyTo?.id) === String(message.id)) setReplyTo(null);
+      if (editing?.id === message.id) cancelEdit();
       await refreshThread();
     } catch (e) {
-      setErr(msgOf(e));
+      // "Not found" from the router means the running API is older than this page.
+      const text = msgOf(e);
+      setErr(text === "Not found" ? "Unsend is not available: restart or redeploy the backend." : text);
     }
   };
   const copyMessage = async (message: any) => {
     const value = gifUrlOf(message.body) || message.body || message.attachment_name ||
       (message.share_kind ? `Shared ${message.share_kind}` : "");
     setMessageMenuId(null);
+    setActiveMessageActionsId(null);
     if (!value) {
       flash("err", "This message has no text to copy.");
       return;
     }
     try {
       await navigator.clipboard.writeText(value);
-      flash("ok", "Message copied");
+      setCopyToast(true);
+      clearTimeout(copyToastTimer.current);
+      copyToastTimer.current = setTimeout(() => setCopyToast(false), 1000);
     } catch {
       flash("err", "Could not copy this message.");
     }
@@ -1418,6 +1487,7 @@ function Thread({
       onDragLeave={canWrite ? handleFileDragLeave : undefined}
       onDrop={canWrite ? handleFileDrop : undefined}
     >
+      {copyToast && <div className="m-copy-toast" role="status">Copied</div>}
       <header className="m-thread__head">
         <button
           className="m-iconbtn m-thread__back"
@@ -1524,6 +1594,11 @@ function Thread({
         className={"m-thread__body" + (draggingFile ? " m-thread__body--dragging" : "")}
         ref={boxRef}
         onScroll={onScroll}
+        onClick={(e) => {
+          if (e.target === e.currentTarget && activeMessageActionsId && !messageMenuId) {
+            setActiveMessageActionsId(null);
+          }
+        }}
       >
         {msgs === null && <p className="c m-thread__hint">Loading messages…</p>}
         {msgs !== null && messagesLoadError && (
@@ -1595,8 +1670,19 @@ function Thread({
                     ? " m-bub--actions-active"
                     : "")
                 }
-                onMouseEnter={() => setActiveMessageActionsId(String(m.id))}
-                onFocus={() => setActiveMessageActionsId(String(m.id))}
+                onMouseEnter={() => {
+                  if (!isTouchDevice()) setActiveMessageActionsId(String(m.id));
+                }}
+                onMouseLeave={() => {
+                  if (!isTouchDevice() && messageMenuId !== String(m.id)) {
+                    setActiveMessageActionsId((cur) => (cur === String(m.id) ? null : cur));
+                  }
+                }}
+                onClick={(e) => {
+                  if (!isTouchDevice() || m.is_removed || m.sending) return;
+                  if ((e.target as Element).closest('button, a, input, textarea, [role="menu"]')) return;
+                  setActiveMessageActionsId((cur) => (cur === String(m.id) ? null : String(m.id)));
+                }}
                 title={new Date(m.created_at).toLocaleString()}
               >
                 {m.is_removed ? (
@@ -1618,7 +1704,7 @@ function Thread({
                     onError={(e) => ((e.currentTarget.style.display = "none"))}
                   />
                 ) : m.share_kind ? (
-                  <ShareBox m={m} mine={mine} />
+                  <ShareBox m={m} mine={mine} meId={me?.id} onSaved={() => void reload()} />
                 ) : (
                   attachment(m, mine)
                 )}
@@ -1627,7 +1713,9 @@ function Thread({
                 )}
                 {!mine && !m.is_removed && (
                   <>
-                    <RequestFileSave requestId={m.request_id} flash={flash} />
+                    {!m.share_kind && (
+                      <RequestFileSave requestId={m.request_id} inLibrary={!!m.saved_to_books} flash={flash} />
+                    )}
                     <RateBar
                       m={m}
                       onRated={() => {
@@ -1669,6 +1757,8 @@ function Thread({
                       title="Reply"
                       onClick={() => {
                         setMessageMenuId(null);
+                        setActiveMessageActionsId(null);
+                        if (editing) cancelEdit();
                         setReplyTo(m);
                         taRef.current?.focus();
                       }}
@@ -1687,30 +1777,6 @@ function Thread({
                           left: messageMenuPosition.left,
                         }}
                       >
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            setMessageMenuId(null);
-                            setReplyTo(m);
-                            taRef.current?.focus();
-                          }}
-                        >
-                          Reply
-                        </button>
-                        {mine && (
-                          <button
-                            type="button"
-                            role="menuitem"
-                            className="m-message-menu__danger"
-                            onClick={() => {
-                              setMessageMenuId(null);
-                              void unsend(m);
-                            }}
-                          >
-                            Unsend
-                          </button>
-                        )}
                         <button type="button" role="menuitem" onClick={() => void copyMessage(m)}>
                           Copy
                         </button>
@@ -1719,6 +1785,7 @@ function Thread({
                           role="menuitem"
                           onClick={() => {
                             setMessageMenuId(null);
+                            setActiveMessageActionsId(null);
                             setForwardMessage(m);
                             setForwardQuery("");
                             setForwardErr("");
@@ -1726,6 +1793,25 @@ function Thread({
                         >
                           Forward
                         </button>
+                        {mine && canWrite && !gif && !isVoiceName(m.attachment_name) && (
+                          <button type="button" role="menuitem" onClick={() => startEdit(m)}>
+                            Edit
+                          </button>
+                        )}
+                        {mine && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="m-message-menu__danger m-message-menu__unsend"
+                            onClick={() => {
+                              setMessageMenuId(null);
+                              setActiveMessageActionsId(null);
+                              void unsend(m);
+                            }}
+                          >
+                            Unsend
+                          </button>
+                        )}
                       </div>,
                       document.body,
                       )
@@ -1774,6 +1860,12 @@ function Thread({
               </button>
             </div>
           )}
+          {editing && (
+            <div className="m-reply-preview">
+              <span><b>Editing message</b><small>Change the text, then press send</small></span>
+              <button type="button" aria-label="Cancel editing" onClick={cancelEdit}><Ic n="close" s={16} /></button>
+            </div>
+          )}
           {replyTo && (
             <div className="m-reply-preview">
               <span><b>Replying to {replyTo.sender_id === me?.id ? "yourself" : name}</b>
@@ -1790,7 +1882,7 @@ function Thread({
               onSend={sendVoice}
             />
           ) : (
-            <div className="m-composer__box">
+            <div className={"m-composer__box" + (editing ? " m-composer__box--editing" : "")}>
             <div className="m-pop" ref={shareRef}>
               <button
                 className="m-iconbtn m-iconbtn--plus"
@@ -1898,6 +1990,10 @@ function Thread({
                   }, 250);
                 }}
                 onKeyDown={(e) => {
+                  if (e.key === "Escape" && editing) {
+                    cancelEdit();
+                    return;
+                  }
                   // computer: Enter sends, Shift+Enter = new line.  phone / tablet: Enter = new line, the round button sends.
                   if (
                     e.key === "Enter" &&
@@ -1932,7 +2028,7 @@ function Thread({
                 )}
               </div>
             </div>
-            {!isNew && !text.trim() && !file ? (
+            {!isNew && !editing && !text.trim() && !file ? (
               <button
                 className="m-send m-send--like"
                 aria-label="Send a thumbs up"
@@ -2059,9 +2155,11 @@ type Holder = {
 
 function RequestFileSave({
   requestId,
+  inLibrary,
   flash,
 }: {
   requestId?: number | string;
+  inLibrary: boolean;
   flash: (kind: "ok" | "err", text: string) => void;
 }) {
   const [busy, setBusy] = useState(false),
@@ -2081,8 +2179,8 @@ function RequestFileSave({
   };
   return (
     <div className="m-rate">
-      <button className="pill alt sm" disabled={busy || saved} onClick={save}>
-        {saved ? "Saved" : busy ? "Saving…" : "Save to my collection"}
+      <button className="pill alt sm" disabled={busy || saved || inLibrary} onClick={save}>
+        {saved || inLibrary ? "Saved" : busy ? "Saving…" : "Save to my collection"}
       </button>
     </div>
   );
@@ -2131,13 +2229,17 @@ export function Messages({ me }: { me: any }) {
     rf();
     rdt();
     rdf();
+    window.dispatchEvent(new Event(CHAT_READ_EVENT));
   };
   useEffect(() => {
-    const i = setInterval(() => {
-      if (!document.hidden) refreshAll();
-    }, 8000);
+    const refreshIfVisible = () => { if (!document.hidden) refreshAll(); };
+    const i = setInterval(refreshIfVisible, 8000);
+    window.addEventListener("focus", refreshIfVisible);
+    document.addEventListener("visibilitychange", refreshIfVisible);
     return () => {
       clearInterval(i);
+      window.removeEventListener("focus", refreshIfVisible);
+      document.removeEventListener("visibilitychange", refreshIfVisible);
       clearTimeout(noteTimer.current);
     };
   }, []);
@@ -2179,7 +2281,7 @@ export function Messages({ me }: { me: any }) {
 
   const chats = L(inbox).map((c) => ({
     ...c,
-    unread: !!c.unread && c.partner_id !== uid,
+    unread: c.partner_id !== uid && isUnread(me?.id, c),
   }));
   // "Connected" = people I already chat with (accepted) + people I have an accepted / completed file request with.
   const contactMap = new Map<
@@ -2247,15 +2349,17 @@ export function Messages({ me }: { me: any }) {
     fromList = L(fromMe),
     dmToList = L(dmTo),
     dmFromList = L(dmFrom);
+  // An accepted file request stays listed until the file has actually been sent.
+  const isOpenFile = (x: any) => x.status === "pending" || x.status === "accepted";
   const toCount =
     dmToList.filter((x) => x.status === "pending").length +
-    toList.filter((x) => x.status === "pending").length;
+    toList.filter(isOpenFile).length;
   const fromCount =
     dmFromList.filter((x) => x.status === "pending").length +
     fromList.filter((x) => x.status === "pending").length;
   const needsMe = toCount + fromCount;
 
-  // Only pending requests belong in the Requests list; accepted requests continue in chats.
+  // Unfinished requests only. Accepted message requests and sent files continue in chats.
   const allRows: ReqRow[] = [
     ...(dir === "to" ? dmToList : dmFromList)
       .filter((x) => x.status === "pending")
@@ -2268,7 +2372,7 @@ export function Messages({ me }: { me: any }) {
         }),
       ),
     ...(dir === "to" ? toList : fromList)
-      .filter((x) => x.status === "pending")
+      .filter(isOpenFile)
       .map(
         (x): ReqRow => ({
           key: "f" + x.id,
@@ -2327,6 +2431,19 @@ export function Messages({ me }: { me: any }) {
       () => api("/requests/" + id, { method: "PATCH", body: { action } }),
       ok,
     );
+  // Accepting sends my stored file (the server does both). With no stored file, the row stays so I can upload one.
+  const acceptFile = async (x: any) => {
+    setBusyId(x.id);
+    try {
+      const r = await api<{ sent?: boolean }>("/requests/" + x.id, { method: "PATCH", body: { action: "accept" } });
+      flash("ok", r.sent ? `File sent to ${x.username}` : "Accepted. Now press Send file.");
+      refreshAll();
+      if (r.sent) openChat(x.peer_id, x.username);
+    } catch (e) {
+      flash("err", msgOf(e));
+    }
+    setBusyId(null);
+  };
   const sendFile = (
     id: number | string,
     ev: React.ChangeEvent<HTMLInputElement>,
@@ -2473,7 +2590,7 @@ export function Messages({ me }: { me: any }) {
               <button
                 className="pill sm"
                 disabled={off}
-                onClick={() => act(x.id, "accept", "Request accepted")}
+                onClick={() => acceptFile(x)}
               >
                 Accept
               </button>
@@ -2561,9 +2678,7 @@ export function Messages({ me }: { me: any }) {
           {c.chat && <small>{ago(c.chat.created_at)}</small>}
         </div>
         <div className="m-crow__p">
-          {c.chat
-            ? (c.chat.mine ? "You: " : "") + previewOf(c.chat)
-            : "Connected · tap to message"}
+          {c.chat ? previewOf(c.chat) : "Connected · tap to message"}
         </div>
       </div>
       {c.chat?.unread && <i className="dot" aria-label="Unread" />}
@@ -2580,18 +2695,6 @@ export function Messages({ me }: { me: any }) {
 
   return (
     <div className="m-wrap">
-      <div className="m-head">
-        <h1>Messages</h1>
-        <div className="m-head__stats">
-          <span className="chip">
-            {contacts.length} connection{contacts.length === 1 ? "" : "s"}
-          </span>
-          {unreadCount > 0 && (
-            <span className="chip s-pending">{unreadCount} unread</span>
-          )}
-        </div>
-      </div>
-
       {note && (
         <div className={"m-toast " + note.k} role="status">
           {note.t}
@@ -2601,6 +2704,10 @@ export function Messages({ me }: { me: any }) {
       <section className={"m-grid" + (uid ? " has-thread" : "")}>
         {/* ---------------- left column ---------------- */}
         <aside className="m-side">
+          <div className="m-side-title">
+            <h1>Chats</h1>
+            {unreadCount > 0 && <span className="chip s-pending">{unreadCount} unread</span>}
+          </div>
           <div className="m-search">
             <Ic n="search" s={18} />
             <input

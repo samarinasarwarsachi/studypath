@@ -14,6 +14,7 @@ import {
   useNavigate,
   useParams,
 } from "react-router-dom";
+import { CHAT_READ_EVENT, isUnread } from "./chatRead";
 import { api, logout, SESSION_CLEARED_EVENT } from "./api";
 import { getSupabaseClient, isSupabaseConfigured } from "./authClient";
 import { applyTheme, getSavedThemeId } from "./themes";
@@ -573,7 +574,7 @@ export default function App() {
         .then(([inbox, requests]: any[]) =>
           setDmCount(
             (Array.isArray(inbox)
-              ? inbox.filter((c: any) => c.unread).length
+              ? inbox.filter((c: any) => isUnread(me?.id, c)).length
               : 0) + (Array.isArray(requests) ? requests.length : 0),
           ),
         )
@@ -582,12 +583,16 @@ export default function App() {
     poll();
     pollDm();
 
+    window.addEventListener(CHAT_READ_EVENT, pollDm);
     const i = setInterval(() => {
       poll();
       pollDm();
     }, 15000);
-    return () => clearInterval(i);
-  }, [authed]);
+    return () => {
+      clearInterval(i);
+      window.removeEventListener(CHAT_READ_EVENT, pollDm);
+    };
+  }, [authed, me?.id]);
 
   const retryProfile = async () => {
     setProfileLoading(true);

@@ -1,53 +1,108 @@
-// PATH: StudyPath/frontend/src/Books.tsx  (replace the whole file with this)
+// PATH: StudyPath/frontend/src/Books.tsx
 import React, { useMemo, useState } from 'react';
 import { api, useLoad, validateMultipartFile } from './api';
-import { Dropdown, type DropdownOption } from './Dropdown';
+import { ActionMenu, Dropdown, type DropdownOption } from './Dropdown';
 import { useMultipartUpload } from './MultipartUploadControl';
-import { ResourceCard, RenameItem, deleteItem } from './ResourceCard';
-import { Err, L, LoadError, Modal, SHARE_CONFIRM, ShareConsent, msgOf, openMyFile } from './shared';
-import { Crumbs, FolderHero, FolderSelect, FolderTiles, LocationChip, useFolderBrowser, type Browser } from './Folders';
+import { RenameItem, deleteItem } from './ResourceCard';
+import { FolderPicker, emptyPick, pickReady, resolveFolder } from './FolderPicker';
+import { Err, L, LoadError, Modal, SHARE_CONFIRM, ShareConsent, msgOf, openMyFile, prefetchMyFile } from './shared';
+import { Crumbs, FolderGlyph, FolderHero, FolderTiles, dragProps, useFolderBrowser, type Browser, type FolderView } from './Folders';
 import { Icon } from './icons';
 import './resources.css';
-import './research.css'; // the card, toolbar and chips are the same as the Research page
+import './research.css';
 import './books.css';
 
-/* Books hub: my personal shelf (favourites, private notes, saved file), organised in Drive-style folders.
-   - A book always lives inside a folder: you make folders first, then add books from inside a folder.
-   - Adding a book = choosing its file. The title is the file's name.
-   - The books are shown with the SAME card as the research papers (ResourceCard), so both pages look alike.
-   Finding books held by other members and sending requests happens in Messages. */
+/* Books hub: unified Drive-style folders & files experience.
+   - Grid | List view toggle works on BOTH Folders (root & nested) and Files.
+   - Every toolbar control shares an exact 40px height for crisp horizontal alignment.
+   - Folder tiles and File cards share the exact same minmax(260px, 1fr) grid width, 14px radius, and 42px icon tile.
+   - Adding a book = choosing its file; title is derived from filename. */
 
 type Book = {
-  id: number; title: string; author: string; has_file: boolean; file_id: number | string | null; file_status: 'ready' | 'quarantined' | null; added_at: string;
-  notes: string | null; tags: string[]; is_favorite: boolean; folder_id: number | null;
+  id: number;
+  title: string;
+  author: string;
+  has_file: boolean;
+  file_id: number | string | null;
+  file_status: 'ready' | 'quarantined' | null;
+  added_at: string;
+  notes: string | null;
+  tags: string[];
+  is_favorite: boolean;
+  folder_id: number | null;
 };
 type Filter = 'all' | 'fav';
 type Sort = 'added' | 'title' | 'author';
-const SORT_OPTIONS: DropdownOption[] = [{ value: 'added', label: 'Recently added' }, { value: 'title', label: 'Title A–Z' }, { value: 'author', label: 'Author A–Z' }];
 
-/** The book's title is the name of the file that was chosen, without ".pdf". */
-const titleFromFile = (name: string) => name.replace(/\.[^./\\]+$/, '').replace(/\s+/g, ' ').trim().slice(0, 300) || 'Untitled book';
-const addedOn = (iso: string) => { const d = new Date(iso); return isNaN(d.getTime()) ? '' : 'Added ' + d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }); };
-const metaLine = (b: Book) => [b.author, addedOn(b.added_at)].filter(Boolean).join(' · ');
+const VIEW_KEY = 'studypath:books-view';
+const SORT_OPTIONS: DropdownOption[] = [
+  { value: 'added', label: 'Recently added' },
+  { value: 'title', label: 'Title A–Z' },
+  { value: 'author', label: 'Author A–Z' },
+];
 
-/* ---------- Details: folder, notes, file ---------- */
-function BookModal({ b, br, onClose, onChanged }: { b: Book; br: Browser; onClose: () => void; onChanged: () => void }) {
-  const [folderId, setFolderId] = useState<number | null>(b.folder_id);
-  const [notes, setNotes] = useState(b.notes ?? ''), [hasFile, setHasFile] = useState(b.has_file);
+const readSavedView = (): FolderView => {
+  try { return localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'grid'; } catch { return 'grid'; }
+};
+
+const titleFromFile = (name: string) =>
+  name.replace(/\.[^./\\]+$/, '').replace(/\s+/g, ' ').trim().slice(0, 300) || 'Untitled book';
+
+const shortDate = (iso: string) => {
+  const d = new Date(iso);
+  return isNaN(d.getTime()) ? '—' : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+};
+
+const DocGlyph = ({ size = 20 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M14 2H7a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7l-5-5Z" />
+    <path d="M14 2v5h5M9 13h6M9 17h4" />
+  </svg>
+);
+
+const GridGlyph = () => (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" aria-hidden="true">
+    <rect x="3" y="3" width="7" height="7" rx="1.5" />
+    <rect x="14" y="3" width="7" height="7" rx="1.5" />
+    <rect x="3" y="14" width="7" height="7" rx="1.5" />
+    <rect x="14" y="14" width="7" height="7" rx="1.5" />
+  </svg>
+);
+
+const ListGlyph = () => (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" aria-hidden="true">
+    <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />
+  </svg>
+);
+
+/* ---------- Details modal ---------- */
+function BookModal({ b, onClose, onChanged }: { b: Book; onClose: () => void; onChanged: () => void }) {
+  const [pick, setPick] = useState(emptyPick(b.folder_id));
+  const [notes, setNotes] = useState(b.notes ?? '');
+  const [hasFile, setHasFile] = useState(b.has_file);
   const [fileStatus, setFileStatus] = useState(b.file_status);
   const [fileId, setFileId] = useState(b.file_id);
   const [status, setStatus] = useState('');
-  const [msg, setMsg] = useState(''), [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
   const multipart = useMultipartUpload();
 
   const save = async () => {
-    setBusy(true); setMsg('');
+    if (pick.isNew && !pick.name.trim()) {
+      setMsg('Enter a name for the new folder.');
+      return;
+    }
+    setBusy(true);
+    setMsg('');
     try {
-      await api('/items/' + b.id, { method: 'PATCH', body: { notes, folder_id: folderId } });
-      onChanged(); onClose();
+      const folder_id = pickReady(pick) ? await resolveFolder(pick) : b.folder_id;
+      await api('/items/' + b.id, { method: 'PATCH', body: { notes, folder_id } });
+      onChanged();
+      onClose();
     } catch (e) { setMsg(msgOf(e)); }
     setBusy(false);
   };
+
   const attach = async (file?: File) => {
     if (!file) return;
     if (!window.confirm(SHARE_CONFIRM)) return;
@@ -76,12 +131,17 @@ function BookModal({ b, br, onClose, onChanged }: { b: Book; br: Browser; onClos
       setBusy(false);
     }
   };
-  const read = async () => { try { await openMyFile(b.id); setMsg(''); } catch (e) { setMsg(msgOf(e)); } };
-  /* Only used by "Check deletion" (a file whose deletion was queued). Deleting a book is done from the ⋯ menu on its card. */
+
+  const read = async () => {
+    try { await openMyFile(b.id); setMsg(''); } catch (e) { setMsg(msgOf(e)); }
+  };
+
   const deleteFile = async () => {
     if (!fileId) return;
     if (hasFile && !window.confirm('Delete this file permanently? This cannot be undone.')) return;
-    setBusy(true); setMsg(''); setStatus('');
+    setBusy(true);
+    setMsg('');
+    setStatus('');
     try {
       if (hasFile) {
         await api(`/items/${b.id}/file`, { method: 'DELETE' });
@@ -99,16 +159,24 @@ function BookModal({ b, br, onClose, onChanged }: { b: Book; br: Browser; onClos
     } catch (e) { setMsg(msgOf(e)); }
     finally { setBusy(false); }
   };
+
   return (
     <Modal onClose={onClose} label={b.title}>
       <h3>{b.title}</h3>
       {b.author && <p className="c"><small>{b.author}</small></p>}
 
       <label className="lbl">Folder</label>
-      <FolderSelect folders={br.folders} value={folderId} onChange={setFolderId} rootLabel={br.rootLabel} label="Folder" allowRoot={false} />
+      <FolderPicker value={pick} onChange={setPick} />
 
       <label className="lbl" htmlFor="bk-notes">My notes (private)</label>
-      <textarea id="bk-notes" rows={4} value={notes} maxLength={4000} placeholder="Chapters to revise, page numbers, questions…" onChange={e => setNotes(e.target.value)} />
+      <textarea
+        id="bk-notes"
+        rows={4}
+        value={notes}
+        maxLength={4000}
+        placeholder="Chapters to revise, page numbers, questions…"
+        onChange={e => setNotes(e.target.value)}
+      />
 
       <label className="lbl">Book file</label>
       <div className="rp-chips">
@@ -122,27 +190,43 @@ function BookModal({ b, br, onClose, onChanged }: { b: Book; br: Browser; onClos
         ) : fileId ? (
           <button className="pill alt sm" disabled={busy} onClick={() => { void deleteFile(); }}>Check deletion</button>
         ) : (
-          <label className="resource-file-picker">Choose file<input type="file" hidden disabled={busy} onChange={e => { attach(e.target.files?.[0]); e.target.value = ''; }} /></label>
+          <label className="resource-file-picker">
+            Choose file
+            <input type="file" hidden disabled={busy} onChange={e => { void attach(e.target.files?.[0]); e.target.value = ''; }} />
+          </label>
         )}
       </div>
 
       <Err e={msg} />
       {status && <p role="status">{status}</p>}
 
-      {/* Always visible at the bottom-right of the dialog, so there is no need to scroll to save. */}
       <div className="bk-footer">
-        <button className="pill" disabled={busy || multipart.busy} onClick={save}>{busy || multipart.busy ? 'Saving…' : 'Save changes'}</button>
+        <button
+          className="pill"
+          disabled={busy || multipart.busy || (pick.isNew && !pick.name.trim())}
+          onClick={save}
+        >
+          {busy || multipart.busy ? 'Saving…' : 'Save changes'}
+        </button>
       </div>
     </Modal>
   );
 }
 
-/* ---------- Add a book: just choose the file ---------- */
-function AddBook({ br, initialFile, onClose, onDone }: { br: Browser; initialFile?: File | null; onClose: () => void; onDone: (note?: string) => void }) {
-  const [file, setFile] = useState<File | null>(null), [agreed, setAgreed] = useState(false), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
+/* ---------- Add a book modal ---------- */
+function AddBook({ br, initialFile, onClose, onDone }: {
+  br: Browser; initialFile?: File | null; onClose: () => void; onDone: (note?: string) => void;
+}) {
+  const [file, setFile] = useState<File | null>(null);
+  const [agreed, setAgreed] = useState(false);
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
   const [createdId, setCreatedId] = useState<number | null>(null);
   const multipart = useMultipartUpload();
-  React.useEffect(() => { if (initialFile) { setFile(initialFile); setAgreed(false); } }, [initialFile]);
+
+  React.useEffect(() => {
+    if (initialFile) { setFile(initialFile); setAgreed(false); }
+  }, [initialFile]);
 
   const create = async () => {
     setErr('');
@@ -152,7 +236,10 @@ function AddBook({ br, initialFile, onClose, onDone }: { br: Browser; initialFil
     try {
       const made = createdId
         ? { id: createdId }
-        : await api('/items', { method: 'POST', body: { kind: 'book', title: titleFromFile(file.name), folder_id: br.curId } });
+        : await api<{ id: number }>('/items', {
+            method: 'POST',
+            body: { kind: 'book', title: titleFromFile(file.name), folder_id: br.curId },
+          });
       if (!createdId) setCreatedId(made.id);
       try {
         if (file.size > 20 * 1024 * 1024) {
@@ -166,14 +253,28 @@ function AddBook({ br, initialFile, onClose, onDone }: { br: Browser; initialFil
         }
       } catch (e) {
         const note = 'Book created, but its attachment was not saved: ' + msgOf(e);
-        setErr(`${note} Select the same file and retry; it will resume without creating another book.`);
+        setErr(`${note} Check your backend storage/log error and retry, or remove the draft book below.`);
         onDone(note);
         setBusy(false);
         return;
       }
-      onDone(); onClose();
+      onDone();
+      onClose();
     } catch (e) { setErr(msgOf(e)); }
     setBusy(false);
+  };
+
+  const removeDraft = async () => {
+    if (!createdId || busy) return;
+    setBusy(true);
+    try {
+      await api('/items/' + createdId, { method: 'DELETE' });
+      onDone();
+      onClose();
+    } catch (e) {
+      setErr(msgOf(e));
+      setBusy(false);
+    }
   };
 
   return (
@@ -181,32 +282,170 @@ function AddBook({ br, initialFile, onClose, onDone }: { br: Browser; initialFil
       <h3>Add a book</h3>
       <small className="c fd-hint">Saving into: {br.trail.map(x => x.name).join(' › ')}</small>
       <div className="resource-file-row">
-        <label className="resource-file-picker">Choose file<input type="file" onChange={e => { setFile(e.target.files?.[0] ?? null); setAgreed(false); e.currentTarget.value = ''; }} /></label>
+        <label className="resource-file-picker">
+          Choose file
+          <input type="file" onChange={e => { setFile(e.target.files?.[0] ?? null); setAgreed(false); e.currentTarget.value = ''; }} />
+        </label>
         <span className="resource-file-name">{file?.name || 'No file chosen'}</span>
       </div>
       {file && <small className="c fd-hint">Book title: <b>{titleFromFile(file.name)}</b></small>}
       {file && <ShareConsent checked={agreed} onChange={setAgreed} />}
       <Err e={err} />
-      <button className="pill" style={{ width: '100%' }} disabled={busy || !file} onClick={create}>{busy ? 'Saving…' : createdId ? 'Retry attachment' : 'Add book'}</button>
+      <div className="bk-modal-acts">
+        <button className="pill" disabled={busy || !file} onClick={create}>
+          {busy ? 'Saving…' : createdId ? 'Retry attachment' : 'Add book'}
+        </button>
+        {createdId && (
+          <button type="button" className="pill alt" disabled={busy} onClick={() => { void removeDraft(); }}>
+            Remove draft book
+          </button>
+        )}
+      </div>
     </Modal>
+  );
+}
+
+/* ---------- Compact unified Book card (Grid view — matches Folder tile scale & width) ---------- */
+function BookCard({ b, where, onFav, onRead, onDetails, onEdit, onDelete }: {
+  b: Book; where: string; onFav: () => void; onRead: () => Promise<void>;
+  onDetails: () => void; onEdit: () => void; onDelete: () => void;
+}) {
+  const [opening, setOpening] = useState(false);
+  const ready = b.has_file && b.file_status === 'ready';
+  return (
+    <article className="bk-card" {...dragProps({ t: 'item', id: b.id })}>
+      <div className="bk-card__top">
+        <span className={'bk-card__icon' + (ready ? ' ready' : '')} aria-hidden="true">
+          <DocGlyph size={20} />
+        </span>
+        <div className="bk-card__info">
+          <b className="bk-card__title" title={b.title}>{b.title}</b>
+          <span className="bk-card__meta">
+            <span className={'bk-card__pill' + (ready ? ' ready' : '')}>{ready ? 'PDF' : 'No file'}</span>
+            {where
+              ? <span className="bk-card__where" title={where}>{where}</span>
+              : <span>{shortDate(b.added_at)}</span>}
+          </span>
+        </div>
+        <button
+          type="button"
+          className={'bk-star' + (b.is_favorite ? ' on' : '')}
+          aria-pressed={b.is_favorite}
+          aria-label="Favourite"
+          title={b.is_favorite ? 'Remove favourite' : 'Add to favourites'}
+          onClick={onFav}
+        >
+          {b.is_favorite ? '★' : '☆'}
+        </button>
+      </div>
+
+      <div className="bk-card__acts">
+        {ready && (
+          <button
+            type="button"
+            className="pill sm bk-card__read"
+            disabled={opening}
+            onMouseEnter={() => prefetchMyFile(b.id)}
+            onClick={async () => { setOpening(true); await onRead(); setOpening(false); }}
+          >
+            {opening ? 'Opening…' : 'Read'}
+          </button>
+        )}
+        <button type="button" className="pill alt sm" onClick={onDetails}>Details</button>
+        <ActionMenu
+          name={b.title}
+          actions={[
+            { label: 'Edit name', onClick: onEdit },
+            { label: 'Delete', onClick: onDelete, danger: true },
+          ]}
+        />
+      </div>
+    </article>
+  );
+}
+
+/* ---------- Book row (List view) ---------- */
+function BookRow({ b, where, showWhere, onFav, onRead, onDetails, onEdit, onDelete }: {
+  b: Book; where: string; showWhere: boolean; onFav: () => void; onRead: () => Promise<void>;
+  onDetails: () => void; onEdit: () => void; onDelete: () => void;
+}) {
+  const [opening, setOpening] = useState(false);
+  const ready = b.has_file && b.file_status === 'ready';
+  return (
+    <tr className="bk-tr" {...dragProps({ t: 'item', id: b.id })}>
+      <td className="bk-td-name">
+        <span className={'bk-card__icon bk-card__icon--sm' + (ready ? ' ready' : '')} aria-hidden="true">
+          <DocGlyph size={16} />
+        </span>
+        <span className="bk-td-title" title={b.title}>{b.title}</span>
+      </td>
+      {showWhere && <td className="bk-td-where">{where}</td>}
+      <td className="bk-td-date">{shortDate(b.added_at)}</td>
+      <td className="bk-td-acts">
+        <div className="bk-row-acts">
+          <button
+            type="button"
+            className={'bk-star' + (b.is_favorite ? ' on' : '')}
+            aria-pressed={b.is_favorite}
+            aria-label="Favourite"
+            onClick={onFav}
+          >
+            {b.is_favorite ? '★' : '☆'}
+          </button>
+          {ready && (
+            <button
+              type="button"
+              className="pill sm"
+              disabled={opening}
+              onMouseEnter={() => prefetchMyFile(b.id)}
+              onClick={async () => { setOpening(true); await onRead(); setOpening(false); }}
+            >
+              {opening ? 'Opening…' : 'Read'}
+            </button>
+          )}
+          <button type="button" className="pill alt sm" onClick={onDetails}>Details</button>
+          <ActionMenu
+            name={b.title}
+            actions={[
+              { label: 'Edit name', onClick: onEdit },
+              { label: 'Delete', onClick: onDelete, danger: true },
+            ]}
+          />
+        </div>
+      </td>
+    </tr>
   );
 }
 
 /* ---------- The page ---------- */
 export function Books(_props: { me?: any }) {
   const [mine, rl, loadErr] = useLoad('/items?kind=book');
-  const [lq, setLq] = useState(''), [filter, setFilter] = useState<Filter>('all');
+  const [lq, setLq] = useState('');
+  const [filter, setFilter] = useState<Filter>('all');
   const [lsort, setLsort] = useState<Sort>('added');
-  const [adding, setAdding] = useState(false), [open, setOpen] = useState<Book | null>(null), [renaming, setRenaming] = useState<Book | null>(null), [msg, setMsg] = useState('');
+  const [view, setView] = useState<FolderView>(readSavedView);
+  const [adding, setAdding] = useState(false);
+  const [open, setOpen] = useState<Book | null>(null);
+  const [renaming, setRenaming] = useState<Book | null>(null);
+  const [msg, setMsg] = useState('');
   const [droppedFile, setDroppedFile] = useState<File | null>(null);
+
+  const changeView = (next: FolderView) => {
+    setView(next);
+    try { localStorage.setItem(VIEW_KEY, next); } catch { /* ignore */ }
+  };
 
   const books: Book[] = useMemo(() => L(mine), [mine]);
   const br = useFolderBrowser('book', 'My Books', books, rl);
-  const loading = mine === null; // useLoad starts at null: show "Loading" instead of flashing an empty shelf
+  const loading = mine === null;
 
+  const [unsortedOpen, setUnsortedOpen] = useState(false);
+  const unfiled = books.filter(b => b.folder_id === null);
+  const atRoot = br.curId === null;
+  const inUnsorted = unsortedOpen && atRoot && unfiled.length > 0;
   const favCount = books.filter(b => b.is_favorite).length;
 
-  const searching = !!(lq.trim() || filter !== 'all'); // filters look across every folder, like searching in Google Drive
+  const searching = !!(lq.trim() || filter !== 'all');
   const clearFilters = () => { setLq(''); setFilter('all'); };
   const shown = useMemo(() => {
     const q = lq.trim().toLowerCase();
@@ -218,74 +457,295 @@ export function Books(_props: { me?: any }) {
         : lsort === 'author' ? (a.author || '\uffff').localeCompare(b.author || '\uffff')
           : new Date(b.added_at).getTime() - new Date(a.added_at).getTime());
   }, [books, lq, filter, lsort]);
-  const visible = searching ? shown : shown.filter(b => (b.folder_id ?? null) === br.curId); // otherwise only what is in the open folder
-  const tiles = br.visibleFolders(lq, searching);
 
-  const patch = async (b: Book, body: Record<string, unknown>) => { try { await api('/items/' + b.id, { method: 'PATCH', body }); setMsg(''); rl(); } catch (e) { setMsg(msgOf(e)); } };
-  const remove = async (b: Book) => { try { if (await deleteItem(b)) { setMsg(''); br.refresh(); } } catch (e) { setMsg(msgOf(e)); } };
-  const chipCount = (id: Filter) => loading ? '–' : id === 'all' ? books.length : favCount;
+  const visible = searching ? shown : atRoot && !inUnsorted ? [] : shown.filter(b => (b.folder_id ?? null) === br.curId);
+  const tiles = inUnsorted ? [] : br.visibleFolders(lq, searching);
 
-  const inFolder = br.curId !== null && !searching;      // books can only be added from inside a folder
+  const patch = async (b: Book, body: Record<string, unknown>) => {
+    try { await api('/items/' + b.id, { method: 'PATCH', body }); setMsg(''); rl(); } catch (e) { setMsg(msgOf(e)); }
+  };
+  const remove = async (b: Book) => {
+    try { if (await deleteItem(b)) { setMsg(''); br.refresh(); } } catch (e) { setMsg(msgOf(e)); }
+  };
+  const chipCount = (id: Filter) => (loading ? '–' : id === 'all' ? books.length : favCount);
+
+  const inFolder = br.curId !== null && !searching;
   const folderIsEmpty = inFolder && !loading && visible.length === 0 && tiles.length === 0;
+  const showFilesSection = !loading && visible.length > 0;
+
   const onFileDrop = (e: React.DragEvent<HTMLDivElement>) => {
     const file = e.dataTransfer.files?.[0];
     if (!file) return;
     e.preventDefault();
+    if (!inFolder) {
+      setMsg('Open a folder first to drop a book into it.');
+      return;
+    }
     setDroppedFile(file);
     setAdding(true);
   };
 
   return (
-    <div onDragOver={e => { if (Array.from(e.dataTransfer.types).includes('Files')) e.preventDefault(); }} onDrop={onFileDrop}>
-      {br.curId === null || searching ? (
-        <div className="page-head">
-          <h1>Books</h1>
-          <p>Make a folder for each subject, then add your books inside it. To find a book other members share, search in Messages.</p>
+    <div
+      className="bk-page"
+      onDragOver={e => { if (Array.from(e.dataTransfer.types).includes('Files')) e.preventDefault(); }}
+      onDrop={onFileDrop}
+    >
+      {/* Unified Header with primary actions on the right */}
+      {inUnsorted && !searching ? (
+        <div className="page-hero fd-hero">
+          <div className="fd-hero__lead">
+            <span className="fd-icon fd-icon--lg fd-icon--muted" aria-hidden="true">
+              <FolderGlyph size={24} />
+            </span>
+            <div className="page-hero__info">
+              <h1>Unsorted</h1>
+              <p>{unfiled.length} book{unfiled.length === 1 ? '' : 's'} without a folder · Open Details to move into a folder.</p>
+            </div>
+          </div>
+          <div className="fd-hero__acts">
+            <button type="button" className="pill sm alt" onClick={() => setUnsortedOpen(false)}>Back to folders</button>
+          </div>
         </div>
-      ) : <FolderHero br={br} />}
+      ) : br.curId === null || searching ? (
+        <div className="bk-head">
+          <div>
+            <h1>Books</h1>
+            <p>Organise subjects into folders, then open a folder to add and read your PDFs.</p>
+          </div>
+          <div className="bk-head__acts">
+            {!inUnsorted && <button className="pill" onClick={br.openNew}>+ New folder</button>}
+          </div>
+        </div>
+      ) : (
+        <FolderHero
+          br={br}
+          actions={
+            <>
+              <button type="button" className="pill sm" onClick={() => setAdding(true)}>+ Add book</button>
+              <button type="button" className="pill sm alt" onClick={br.openNew}>+ New folder</button>
+            </>
+          }
+        />
+      )}
+
       <Err e={msg} />
 
-      <div className="toolbar">
-        <div className="search"><input aria-label="Filter your books" value={lq} placeholder="Filter by title" onChange={e => setLq(e.target.value)} /><span aria-hidden="true"><Icon n="search" s={18} /></span></div>
-        <Dropdown variant="pill" label="Sort" value={lsort} options={SORT_OPTIONS} onChange={v => setLsort(v as Sort)} />
-        {inFolder && <button className="pill sm" onClick={() => setAdding(true)}>Add book</button>}
-        <button className="pill alt sm" onClick={br.openNew}>New folder</button>
+      {/* Clean aligned 40px toolbar */}
+      <div className="bk-toolbar">
+        <div className="search bk-search">
+          <input
+            aria-label="Filter your books"
+            value={lq}
+            placeholder="Search folders and books…"
+            onChange={e => setLq(e.target.value)}
+          />
+          {lq ? (
+            <button type="button" className="search-clear" aria-label="Clear search" onClick={() => setLq('')}>×</button>
+          ) : (
+            <span aria-hidden="true"><Icon n="search" s={17} /></span>
+          )}
+        </div>
+
+        <div className="bk-toolbar__controls">
+          <div className="bk-seg" role="group" aria-label="Filter books">
+            {([['all', 'All'], ['fav', 'Favourites']] as const).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={filter === id}
+                className={filter === id ? 'on' : ''}
+                onClick={() => setFilter(id)}
+              >
+                {label}<i>{chipCount(id)}</i>
+              </button>
+            ))}
+          </div>
+
+          <Dropdown
+            variant="pill"
+            className="bk-sort"
+            label="Sort"
+            value={lsort}
+            options={SORT_OPTIONS}
+            onChange={v => setLsort(v as Sort)}
+          />
+
+          <div className="bk-view" role="group" aria-label="View mode">
+            <button type="button" className={view === 'grid' ? 'on' : ''} aria-pressed={view === 'grid'} title="Grid view" onClick={() => changeView('grid')}>
+              <GridGlyph /><span>Grid</span>
+            </button>
+            <button type="button" className={view === 'list' ? 'on' : ''} aria-pressed={view === 'list'} title="List view" onClick={() => changeView('list')}>
+              <ListGlyph /><span>List</span>
+            </button>
+          </div>
+        </div>
       </div>
 
-      <div className="chips">
-        {([['all', 'All'], ['fav', 'Favourites']] as const).map(([id, label]) => (
-          <button key={id} aria-pressed={filter === id} className={'chip' + (filter === id ? ' on' : '')} onClick={() => setFilter(id)}>{label}<i>{chipCount(id)}</i></button>
-        ))}
-      </div>
+      {/* Breadcrumbs */}
+      {searching ? (
+        <div className="fd-search" role="status">
+          Search results across all folders · <button className="x" onClick={clearFilters}>Clear</button>
+        </div>
+      ) : inUnsorted ? (
+        <div className="fd-crumbs">
+          <button className="fd-crumb" onClick={() => setUnsortedOpen(false)}>My Books</button>
+          <span aria-hidden="true">›</span>
+          <button className="fd-crumb cur">Unsorted</button>
+        </div>
+      ) : (
+        <Crumbs br={br} />
+      )}
 
-      {searching ? <div className="fd-search" role="status">Search results from all folders · <button className="x" onClick={clearFilters}>Clear</button></div> : <Crumbs br={br} />}
       <LoadError e={loadErr || br.loadError} onRetry={() => { rl(); br.reloadFolders(); }} />
       {loading && <p className="c" role="status">Loading your shelf…</p>}
-      <FolderTiles br={br} list={tiles} />
 
+      {/* Section 1: Folders (Grid OR List) */}
+      <FolderTiles
+        br={br}
+        list={tiles}
+        view={view}
+        extra={!searching && atRoot && !inUnsorted && unfiled.length > 0 && (
+          <div className="fd-tile fd-tile--muted">
+            <button
+              type="button"
+              className="fd-tile__open"
+              onClick={() => setUnsortedOpen(true)}
+              aria-label="Open Unsorted"
+            >
+              <span className="fd-icon fd-icon--muted" aria-hidden="true">
+                <FolderGlyph size={20} />
+              </span>
+              <span className="fd-meta">
+                <b className="fd-name">Unsorted</b>
+                <span className="fd-count">{unfiled.length} book{unfiled.length === 1 ? '' : 's'}</span>
+              </span>
+            </button>
+          </div>
+        )}
+        extraRow={!searching && atRoot && !inUnsorted && unfiled.length > 0 && (
+          <tr className="fd-tr">
+            <td className="fd-td-name">
+              <button type="button" className="fd-row-open" onClick={() => setUnsortedOpen(true)}>
+                <span className="fd-icon fd-icon--sm fd-icon--muted" aria-hidden="true">
+                  <FolderGlyph size={17} />
+                </span>
+                <b className="fd-row-title">Unsorted</b>
+              </button>
+            </td>
+            <td className="fd-td-count">{unfiled.length} book{unfiled.length === 1 ? '' : 's'}</td>
+            <td className="fd-td-acts">
+              <div className="fd-row-acts">
+                <button type="button" className="pill alt sm" onClick={() => setUnsortedOpen(true)}>Open</button>
+              </div>
+            </td>
+          </tr>
+        )}
+      />
+
+      {/* Empty states */}
       {!loading && !loadErr && books.length === 0 && br.folders.length === 0 && (
-        <div className="card bk-empty"><h3>No folders yet</h3><p>Create a folder first (for example one for each subject), then open it and add your books.</p>
-          <button className="pill" onClick={br.openNew}>New folder</button></div>
+        <div className="card bk-empty">
+          <h3>No folders yet</h3>
+          <p>Create a folder for each subject, then open it and add your PDFs.</p>
+          <button className="pill" onClick={br.openNew}>+ New folder</button>
+        </div>
       )}
 
       {folderIsEmpty && (
         <div className="card fd-empty">
           <h3>This folder is empty</h3>
-          <p>Add a book here, or drag books and folders into it.</p>
-          <button className="pill" onClick={() => setAdding(true)}>Add book</button>
+          <p>Add a PDF here, or drag books and folders into it.</p>
+          <button className="pill" onClick={() => setAdding(true)}>+ Add book</button>
         </div>
       )}
-      {searching && visible.length === 0 && tiles.length === 0 && books.length > 0 && <p className="c">No books match these filters.</p>}
 
-      {visible.map(b => <ResourceCard key={b.id} id={b.id} title={b.title} meta={metaLine(b)}
-        where={searching ? <LocationChip br={br} id={b.folder_id} onOpen={() => { clearFilters(); br.open(b.folder_id); }} /> : undefined}
-        hasFile={b.has_file} fileStatus={b.file_status} favourite={b.is_favorite}
-        onFavourite={() => patch(b, { is_favorite: !b.is_favorite })} onRead={() => openMyFile(b.id).catch(e => setMsg(msgOf(e)))}
-        onDetails={() => setOpen(b)} onEdit={() => setRenaming(b)} onDelete={() => { void remove(b); }} />)}
+      {searching && visible.length === 0 && tiles.length === 0 && books.length > 0 && (
+        <p className="c">No books match these filters.</p>
+      )}
 
-      {adding && <AddBook key={droppedFile?.name ?? 'manual'} br={br} initialFile={droppedFile} onClose={() => { setAdding(false); setDroppedFile(null); }} onDone={note => { setMsg(note ?? ''); rl(); }} />}
-      {renaming && <RenameItem key={renaming.id} id={renaming.id} title={renaming.title} noun="book" onClose={() => setRenaming(null)} onDone={br.refresh} />}
-      {open && <BookModal key={open.id} b={open} br={br} onClose={() => setOpen(null)} onChanged={br.refresh} />}
+      {/* Section 2: Files (Grid OR List) */}
+      {showFilesSection && (
+        <section className="fd-section" aria-label="Files">
+          <div className="fd-section__head">
+            <h2 className="fd-section__title">Files</h2>
+            <span className="fd-section__count">{visible.length} item{visible.length === 1 ? '' : 's'}</span>
+          </div>
+
+          {view === 'grid' ? (
+            <div className="bk-grid">
+              {visible.map(b => (
+                <BookCard
+                  key={b.id}
+                  b={b}
+                  where={searching ? br.where(b.folder_id) || 'Unsorted' : ''}
+                  onFav={() => { void patch(b, { is_favorite: !b.is_favorite }); }}
+                  onRead={() => openMyFile(b.id).catch(e => setMsg(msgOf(e)))}
+                  onDetails={() => setOpen(b)}
+                  onEdit={() => setRenaming(b)}
+                  onDelete={() => { void remove(b); }}
+                />
+              ))}
+            </div>
+          ) : (
+            <div className="bk-table-wrap">
+              <table className="bk-table">
+                <thead>
+                  <tr>
+                    <th>Name</th>
+                    {searching && <th>Folder</th>}
+                    <th>Added</th>
+                    <th className="bk-th-acts">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {visible.map(b => (
+                    <BookRow
+                      key={b.id}
+                      b={b}
+                      showWhere={searching}
+                      where={searching ? br.where(b.folder_id) || 'Unsorted' : ''}
+                      onFav={() => { void patch(b, { is_favorite: !b.is_favorite }); }}
+                      onRead={() => openMyFile(b.id).catch(e => setMsg(msgOf(e)))}
+                      onDetails={() => setOpen(b)}
+                      onEdit={() => setRenaming(b)}
+                      onDelete={() => { void remove(b); }}
+                    />
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
+
+      {adding && (
+        <AddBook
+          key={droppedFile?.name ?? 'manual'}
+          br={br}
+          initialFile={droppedFile}
+          onClose={() => { setAdding(false); setDroppedFile(null); }}
+          onDone={note => { setMsg(note ?? ''); rl(); }}
+        />
+      )}
+      {renaming && (
+        <RenameItem
+          key={renaming.id}
+          id={renaming.id}
+          title={renaming.title}
+          noun="book"
+          onClose={() => setRenaming(null)}
+          onDone={br.refresh}
+        />
+      )}
+      {open && (
+        <BookModal
+          key={open.id}
+          b={open}
+          onClose={() => setOpen(null)}
+          onChanged={br.refresh}
+        />
+      )}
     </div>
   );
 }

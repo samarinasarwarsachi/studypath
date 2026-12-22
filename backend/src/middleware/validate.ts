@@ -21,7 +21,13 @@ export function str(v, { name = 'value', min = 0, max = 1000, optional = false }
     bad(`${name} is required`);
   }
   if (typeof v !== 'string') bad(`${name} must be text`);
-  const s = v.trim();
+  // PostgreSQL text cannot contain NUL; lone UTF-16 surrogates can also fail
+  // when serialized for a database parameter. Normalize both at input.
+  const s = v
+    .replace(/\0/g, '')
+    .replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]|[\uD800-\uDBFF]|[\uDC00-\uDFFF]/g, match =>
+      match.length === 2 ? match : '\uFFFD')
+    .trim();
   if (s.length < min) bad(min === 1 ? `${name} is required` : `${name} must be at least ${min} characters`);
   if (s.length > max) bad(`${name} must be at most ${max} characters`);
   return s;

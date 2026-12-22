@@ -197,7 +197,7 @@ export function FileViewerHost() {
         <div className="fv__body">
           {state === 'ready' && canShow && isImg && <img className="fv__img" src={src} alt={file.name} />}
           {state === 'ready' && isPdf && (
-            <React.Suspense fallback={null}>
+            <React.Suspense fallback={<p className="fv__msg" role="status">Loading PDF viewer…</p>}>
               <PdfReader src={src || file.url} fileName={file.name} />
             </React.Suspense>
           )}

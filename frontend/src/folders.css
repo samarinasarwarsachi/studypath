@@ -1,61 +1,100 @@
-/* PATH: StudyPath/frontend/src/folders.css  (replace the whole file with this) */
-/* Drive-style folders (Folders.tsx), shared by the Books and Research pages. Uses the app's own colour variables. */
-.fd-crumbs{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin:12px 0 8px;font-size:14px}
-.fd-crumbs>span{opacity:.5}
-.fd-crumb{border:1px solid transparent;background:none;color:var(--ink);font:inherit;font-weight:700;padding:6px 12px;border-radius:999px;cursor:pointer;transition:background .15s}
-.fd-crumb:hover{background:var(--soft)}
-.fd-crumb.cur{background:var(--soft);border-color:var(--line);cursor:default}
-.fd-search{margin:12px 0 8px;font-size:14px;font-weight:700;opacity:.85}
+/* PATH: StudyPath/frontend/src/folders.css */
+/* Clean Drive-style folders (Folders.tsx), shared by Books and Research pages. */
 
-.fd-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:16px;margin:14px 0 18px}
-/* Folder card: same look as a book card (coloured cover with initials, name, buttons) */
-.fd-tile{position:relative;display:flex;flex-direction:column;min-width:0;border-radius:18px;background:var(--soft);border:1px solid var(--line);color:var(--ink);transition:transform .18s cubic-bezier(.22,1,.36,1),border-color .15s ease,background .15s ease,box-shadow .15s ease;cursor:grab}
-.fd-tile:hover{transform:translateY(-2px);border-color:var(--sp-accent-mid);background:var(--soft-hover);box-shadow:var(--sh)}
-.fd-cover{position:relative;display:flex;align-items:center;justify-content:center;width:100%;height:130px;flex:none;border:0;border-radius:17px 17px 0 0;color:#fff;font:inherit;cursor:pointer;overflow:hidden}
-.fd-initials{font-size:34px;font-weight:800;letter-spacing:2px;user-select:none}
-.fd-badge{position:absolute;left:10px;bottom:9px;font-size:11px;font-weight:800;padding:2px 10px;border-radius:999px;background:rgba(255,255,255,.22);backdrop-filter:blur(4px)}
-.fd-body{padding:12px 14px 14px;display:flex;flex-direction:column;gap:6px;flex:1}
-.fd-name{font-size:15.5px;line-height:1.3;display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere}
-.fd-count{font-size:13px;color:var(--ink2)}
-.fd-body .pill{margin:0;width:100%}
-.fd-menu{position:absolute;top:8px;right:8px;z-index:3}
-.fd-menu-trigger{display:grid;place-items:center;width:30px;height:30px;border:1px solid rgba(255,255,255,.48);border-radius:50%;background:rgba(255,255,255,.78);color:#164d63;font:inherit;font-size:21px;font-weight:800;line-height:1;cursor:pointer;transition:background .15s ease,transform .15s ease}
-.fd-menu-trigger:hover,.fd-menu-trigger:focus-visible{background:#fff;transform:scale(1.05);outline:2px solid rgba(255,255,255,.75);outline-offset:2px}
-.fd-menu-pop{position:absolute;top:calc(100% + 6px);right:0;min-width:138px;padding:5px;background:var(--mbox);color:var(--ink);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 32px var(--sh);display:flex;flex-direction:column;gap:2px}
-.fd-menu-pop button{border:0;background:transparent;color:inherit;text-align:left;font:inherit;font-size:13px;font-weight:600;padding:8px 10px;border-radius:8px;cursor:pointer;transition:background .12s ease}
-.fd-menu-pop button:hover,.fd-menu-pop button:focus-visible{background:var(--soft)}
-.fd-menu-pop button.danger{color:var(--sp-danger);border-top:1px solid var(--line);border-radius:0 0 8px 8px;margin-top:2px;padding-top:9px}
-.fd-menu-pop button.danger:hover{background:var(--sp-danger-soft)}
+.fd-crumbs{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin:12px 0 8px;font-size:13.5px}
+.fd-crumbs>span{color:var(--ink2);opacity:.6;font-weight:700;padding:0 2px}
+.fd-crumbwrap{display:inline-flex;border-radius:999px;transition:background .15s ease,box-shadow .15s ease}
+.fd-crumb{border:1px solid transparent;background:none;color:var(--ink2);font:inherit;font-weight:700;padding:5px 12px;border-radius:999px;cursor:pointer;transition:background .15s ease,color .15s ease}
+.fd-crumb:hover{background:var(--soft);color:var(--ink)}
+.fd-crumb.cur{background:var(--soft);border-color:var(--line);color:var(--ink);cursor:default}
+.fd-crumbwrap.over{background:color-mix(in srgb,var(--pill) 12%,var(--soft));box-shadow:0 0 0 2px var(--pill)}
+.fd-search{margin:12px 0 8px;font-size:13.5px;font-weight:700;color:var(--ink2)}
 
-/* Back button (same round button as the Notes pages) and the header card inside a folder */
+/* Section headings: FOLDERS / FILES */
+.fd-section{margin:16px 0 20px}
+.fd-section__head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 10px;padding:0 2px}
+.fd-section__title{margin:0;font-size:11.5px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;color:var(--ink2);opacity:.85}
+.fd-section__count{font-size:12px;font-weight:600;color:var(--ink2);font-variant-numeric:tabular-nums}
+
+/* Spacious Grid folder tiles (never squeezes folder names) */
+.fd-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px;align-items:stretch}
+.fd-tile{position:relative;display:flex;align-items:center;min-width:0;min-height:70px;padding:4px 8px 4px 4px;border-radius:14px;background:var(--soft);border:1px solid var(--line);color:var(--ink);transition:border-color .15s ease,background .15s ease,box-shadow .15s ease;cursor:grab}
+.fd-tile:hover{border-color:var(--pill);background:var(--soft-hover);box-shadow:0 6px 18px rgba(0,60,90,.09)}
+.fd-tile.over{border-color:var(--pill);background:color-mix(in srgb,var(--pill) 12%,var(--soft));box-shadow:0 0 0 2px var(--pill)}
+.fd-tile--muted{cursor:pointer}
+.fd-tile__open{flex:1;min-width:0;display:flex;align-items:center;gap:12px;padding:10px 6px 10px 10px;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;border-radius:10px}
+.fd-tile__open:focus-visible{outline:2px solid var(--pill);outline-offset:-2px}
+
+.fd-icon{flex:none;width:42px;height:42px;border-radius:11px;display:grid;place-items:center}
+.fd-icon--sm{width:34px;height:34px;border-radius:9px}
+.fd-icon--lg{width:46px;height:46px;border-radius:13px}
+.fd-icon--muted{background:color-mix(in srgb,var(--ink2) 14%,transparent);color:var(--ink2)}
+.fd-meta{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.fd-name{font-size:14.5px;font-weight:700;line-height:1.25;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.fd-count{font-size:12px;color:var(--ink2);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* Folder overflow menu wrapper (portal ActionMenu inside) */
+.fd-menu{flex:none;display:flex;align-items:center}
+.fd-menu .am-trigger{width:32px;height:32px;border:1px solid transparent;background:transparent;color:var(--ink2);font-size:19px}
+.fd-tile:hover .fd-menu .am-trigger,.fd-menu .am-trigger:hover,.fd-menu .am-trigger.open,.fd-menu .am-trigger:focus-visible{background:var(--mbox);border-color:var(--line);color:var(--ink);transform:none}
+
+/* Folder List view (aligned with Books list table) */
+.fd-table-wrap{border-radius:14px;background:var(--soft);border:1px solid var(--line);overflow-x:auto}
+.fd-table{width:100%;border-collapse:collapse;font-size:13.5px;min-width:480px}
+.fd-table thead th{text-align:left;font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--ink2);padding:11px 16px;border-bottom:1px solid var(--line);white-space:nowrap}
+.fd-th-acts{text-align:right !important;width:150px}
+.fd-tr{cursor:grab;transition:background .12s ease}
+.fd-tr.over td{background:color-mix(in srgb,var(--pill) 12%,var(--soft))}
+.fd-tr:not(:last-child) td{border-bottom:1px solid var(--line)}
+.fd-tr:hover{background:var(--soft-hover)}
+.fd-table td{padding:9px 16px;vertical-align:middle}
+.fd-td-name{width:55%}
+.fd-row-open{display:flex;align-items:center;gap:12px;width:100%;min-width:0;padding:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.fd-row-title{font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fd-td-count{color:var(--ink2);font-size:12.5px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.fd-td-acts{text-align:right;white-space:nowrap}
+.fd-row-acts{display:inline-flex;align-items:center;gap:8px}
+.fd-row-acts .pill{margin:0;height:32px;padding:0 14px;font-size:12.5px}
+.fd-row-acts .am-trigger{width:32px;height:32px}
+
+/* Delete confirmation modal */
+.fd-confirm-copy{margin:6px 0 16px;color:var(--ink2);font-size:14px;line-height:1.45}
+.fd-confirm-acts{display:flex;justify-content:flex-end;gap:8px}
+.fd-confirm-acts .pill{margin:0}
+.fd-danger-btn{background:#c43c3c !important;border-color:#c43c3c !important;color:#fff !important}
+.fd-danger-btn:hover{background:#a83030 !important}
+
+/* Back button & compact folder header card */
 .fd-backbtn{margin:0 0 14px}
-/* Folder header: full width (lines up with the search/filter row below), but short in height */
-.page-hero.fd-hero{max-width:none;width:100%;box-sizing:border-box;margin:0 0 14px;padding:14px 22px;gap:12px;align-items:center}
-.page-hero.fd-hero .page-hero__info h1{margin:0 0 2px;font-size:clamp(22px,2.4vw,28px);line-height:1.2}
-.page-hero.fd-hero .page-hero__info p{font-size:14px;line-height:1.3}
-.page-hero.fd-hero>.pill{flex:none;margin:0}
-@media(max-width:600px){.page-hero.fd-hero{padding:12px 14px;flex-direction:row;flex-wrap:wrap}}
+.page-hero.fd-hero{max-width:none;width:100%;box-sizing:border-box;margin:0 0 14px;padding:14px 20px;gap:14px;align-items:center}
+.fd-hero__lead{display:flex;align-items:center;gap:12px;min-width:0;flex:1}
+.page-hero.fd-hero .page-hero__info h1{margin:0 0 2px;font-size:clamp(20px,2.2vw,26px);line-height:1.2}
+.page-hero.fd-hero .page-hero__info p{font-size:13.5px;line-height:1.3;font-variant-numeric:tabular-nums;margin:0}
+.fd-hero__acts{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:none}
+.fd-hero__acts .pill{margin:0;height:38px;padding:0 16px;display:inline-flex;align-items:center;justify-content:center}
 
-@media(max-width:420px){.fd-grid{gap:10px;grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}.fd-cover{height:112px}.fd-body{padding:11px 12px 12px}}
+/* Search location chip */
+.fd-where{display:inline-flex;align-items:center;gap:4px;font:inherit;font-size:11.5px;font-weight:700;padding:2px 9px;border-radius:999px;border:1px solid var(--line);background:var(--mbox);color:var(--ink2);cursor:pointer;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fd-where:hover{background:var(--soft);color:var(--ink);border-color:var(--pill)}
 
-/* something is being dragged over a folder or a name in the path bar */
-.fd-crumb.over,.fd-tile.over{outline:3px dashed var(--pill);outline-offset:2px;background:var(--soft)}
-[draggable="true"].bk-card,[draggable="true"].rp{cursor:grab}
-
-.fd-where{display:inline-block;font:inherit;font-size:11.5px;font-weight:700;padding:2px 10px;border-radius:999px;border:1px solid var(--line);background:none;color:inherit;cursor:pointer;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.fd-where:hover{background:var(--soft)}
 .fd-lbl{display:block;font-size:12px;font-weight:800;opacity:.75;margin:10px 0 0;text-transform:uppercase;letter-spacing:.4px}
 .fd-hint{display:block;margin:4px 0 8px;opacity:.85}
-.fd-empty{text-align:center;padding:26px 18px}
-.fd-empty h3{text-align:center;margin-top:0}
+.fd-empty{text-align:center;padding:30px 18px;border:1.5px dashed var(--line);background:var(--soft);box-shadow:none}
+.fd-empty h3{text-align:center;margin:0 0 6px}
+.fd-empty p{color:var(--ink2);font-size:14px;margin:0 0 14px}
 .fd-sel{width:100%;margin:6px 0}
-/* ---- Dragging: buttons inside folders must not swallow the drop (class is added to <body> by Folders.tsx while dragging) ---- */
-body.sp-dragging .fd-tile button,body.sp-dragging .fd-tile .fd-menu,body.sp-dragging .fd-crumbwrap button{pointer-events:none}
-.fd-crumbwrap{display:inline-flex;border-radius:999px}
-.fd-crumbwrap.over{outline:3px dashed var(--pill);outline-offset:2px;background:var(--soft)}
 
-/* ---- Edit folder dialog: what is inside the folder ---- */
+/* While dragging, buttons inside folders must not swallow the drop */
+body.sp-dragging .fd-tile button,body.sp-dragging .fd-tile .fd-menu,body.sp-dragging .fd-crumbwrap button{pointer-events:none}
+
+/* Edit folder dialog: list of contents */
 .fd-contents{margin:6px 0 4px;padding:10px 12px;border:1px solid var(--line);border-radius:14px;background:var(--soft);font-size:14px}
 .fd-contents small{display:block;margin-top:4px;opacity:.8}
 .fd-list{margin:8px 0 0;padding-left:22px;max-height:170px;overflow-y:auto;scrollbar-width:thin}
 .fd-list li{padding:2px 0;overflow-wrap:anywhere}
+
+@media(max-width:640px){
+  .page-hero.fd-hero{padding:12px 14px;flex-direction:column;align-items:stretch}
+  .fd-hero__acts{justify-content:flex-start}
+  .fd-grid{grid-template-columns:1fr;gap:8px}
+}

@@ -12,6 +12,39 @@ import * as v from '../middleware/validate.js';
 import type { AppDependencies } from '../types/app.js';
 
 /** Books, research papers, and the request -> accept -> send -> save -> rate workflow (UC-07..09). */
+/** Puts the requested file into the chat of the two members and marks the request as sent. Runs inside a transaction. */
+async function deliver(
+  t: any, id: number,
+  rr: { owner_id: string; requester_id: string; title: string; kind: string },
+  fileId: number, username: string,
+) {
+  const conv = await t.one(
+    `insert into conversations(user_low_id, user_high_id)
+     values (least($1::uuid,$2::uuid), greatest($1::uuid,$2::uuid))
+     on conflict (user_low_id, user_high_id) do update set user_low_id = excluded.user_low_id returning id`,
+    [rr.owner_id, rr.requester_id]);
+  const msg = await t.one(
+    `insert into messages(conversation_id, sender_id, body, file_id, share_kind) values ($1,$2,$3,$4,$5) returning id`,
+    [conv.id, rr.owner_id, `Here is the file you requested: ${rr.title}`, fileId, rr.kind === 'book' ? 'book' : null]);
+  await t.query(`update conversations set last_message_at = now(), status = 'accepted' where id = $1`, [conv.id]);
+  await t.query(`update resource_requests set status = 'sent', sent_at = now(), delivered_message_id = $2 where id = $1`, [id, msg.id]);
+  const fileMetadata = await t.one('select original_name, mime_type from files where id=$1', [fileId]);
+  await t.query(
+    `insert into public.file_references(file_id,user_id,reference_kind,source_id,display_name,mime_type)
+     values
+       ($1,$2,'dm',$3,$5,$6),
+       ($1,$4,'dm',$3,$5,$6),
+       ($1,$2,'resource_request',$7,$5,$6),
+       ($1,$4,'resource_request',$7,$5,$6)
+     on conflict do nothing`,
+    [fileId, rr.owner_id, msg.id.toString(), rr.requester_id, fileMetadata.original_name, fileMetadata.mime_type, id.toString()],
+  );
+  await notify(t, {
+    userId: rr.requester_id, actorId: rr.owner_id, type: 'resource_received', requestId: id, messageId: msg.id,
+    message: `${username} sent you a resource file!`
+  });
+}
+
 export default function resourceRoutes({ storage }: Pick<AppDependencies, 'storage'>) {
   const r = Router();
   const kindOf = q => v.oneOf(q, ['book', 'paper'], 'kind');
@@ -450,6 +483,7 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
 
   // accept / reject (owner) only while pending; cancel (requester) while pending or accepted; one atomic UPDATE decides the race.
   r.patch('/requests/:id', wrap(async (req, res) => {
+    let sent = false;
     const id = v.id(req.params.id);
     const action = v.oneOf(req.body.action, ['accept', 'reject', 'cancel'], 'action');
     const spec = {
@@ -472,8 +506,22 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
         throw new HttpError(403, 'Forbidden');
       }
       if (spec.notice) await notify(t, { userId: row[spec.to], actorId: req.user.id, type: spec.notice[0], message: spec.notice[1], requestId: id });
+
+      // Accepting sends my stored copy into the chat right away. Without a stored file the request stays
+      // "accepted" and I can upload one from the Requests list.
+      if (action !== 'accept') return;
+      const rr = await t.one(
+        `select rr.requester_id, rr.owner_id, rr.resource_id, r.title, r.type as kind
+           from resource_requests rr join resources r on r.id = rr.resource_id where rr.id = $1`, [id]);
+      if (await t.one(`select 1 from blocks where (blocker_id = $1 and blocked_id = $2) or (blocker_id = $2 and blocked_id = $1)`, [rr.requester_id, rr.owner_id])) return;
+      const stored = await t.one(
+        `select f.id from user_resources ur join files f on f.id = ur.file_id and f.deleted_at is null and f.status = 'ready'
+          where ur.user_id = $1 and ur.resource_id = $2`, [req.user.id, rr.resource_id]);
+      if (!stored) return;
+      await deliver(t, id, rr, stored.id, req.user.username);
+      sent = true;
     });
-    res.json({ ok: true });
+    res.json({ ok: true, sent });
   }));
 
   // ---- Owner sends the file in chat (FR-29, UC-08). File is uploaded now, or the owner's stored copy is reused.
@@ -482,7 +530,7 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
     const db = { one, query };
     let fileRow = null, fileIsNew = false;
     try {
-      if (req.body.file_id) {
+      if (req.body?.file_id) {
         const fileId = v.id(req.body.file_id, 'file id');
         fileRow = await one(
           `select f.id, f.owner_id, f.original_name, f.storage_key, f.status, f.deleted_at
@@ -500,13 +548,13 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
 
       await tx(async t => {
         const rr = await t.one(
-          `select rr.*, r.title from resource_requests rr join resources r on r.id = rr.resource_id
+          `select rr.*, r.title, r.type as kind from resource_requests rr join resources r on r.id = rr.resource_id
             where rr.id = $1 and rr.owner_id = $2 for update of rr`, [id, req.user.id]);
         if (!rr) notFound('Request');
         if (rr.status !== 'accepted') bad('Request is not accepted yet', 409);
         if (await t.one(`select 1 from blocks where (blocker_id = $1 and blocked_id = $2) or (blocker_id = $2 and blocked_id = $1)`, [rr.requester_id, rr.owner_id]))
           bad('Not allowed', 403);
-        if (req.body.file_id && !(await t.one(
+        if (req.body?.file_id && !(await t.one(
           `select 1 from user_resources where user_id=$1 and resource_id=$2 and file_id=$3`,
           [rr.owner_id, rr.resource_id, fileRow.id],
         ))) bad('The selected file is not attached to this library item', 409);
@@ -519,31 +567,7 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
           if (!fileRow) bad('A valid file is required');
         }
 
-        const conv = await t.one(
-          `insert into conversations(user_low_id, user_high_id)
-           values (least($1::uuid,$2::uuid), greatest($1::uuid,$2::uuid))
-           on conflict (user_low_id, user_high_id) do update set user_low_id = excluded.user_low_id returning id`,
-          [rr.owner_id, rr.requester_id]);
-        const msg = await t.one(
-          `insert into messages(conversation_id, sender_id, body, file_id) values ($1,$2,$3,$4) returning id`,
-          [conv.id, rr.owner_id, `Here is the file you requested: ${rr.title}`, fileRow.id]);
-        await t.query('update conversations set last_message_at = now() where id = $1', [conv.id]);
-        await t.query(`update resource_requests set status = 'sent', sent_at = now(), delivered_message_id = $2 where id = $1`, [id, msg.id]);
-        const fileMetadata = await t.one('select original_name, mime_type from files where id=$1', [fileRow.id]);
-        await t.query(
-          `insert into public.file_references(file_id,user_id,reference_kind,source_id,display_name,mime_type)
-           values
-             ($1,$2,'dm',$3,$5,$6),
-             ($1,$4,'dm',$3,$5,$6),
-             ($1,$2,'resource_request',$7,$5,$6),
-             ($1,$4,'resource_request',$7,$5,$6)
-           on conflict do nothing`,
-          [fileRow.id, rr.owner_id, msg.id.toString(), rr.requester_id, fileMetadata.original_name, fileMetadata.mime_type, id.toString()],
-        );
-        await notify(t, {
-          userId: rr.requester_id, actorId: rr.owner_id, type: 'resource_received', requestId: id, messageId: msg.id,
-          message: `${req.user.username} sent you a resource file!`
-        });
+        await deliver(t, id, rr, fileRow.id, req.user.username);
       });
     } catch (err) {
       if (fileIsNew) await discardFile({ db, storage, fileRow, userId: req.user.id });

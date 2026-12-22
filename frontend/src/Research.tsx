@@ -1,31 +1,90 @@
-// PATH: StudyPath/frontend/src/Research.tsx  (replace the whole file with this)
+// PATH: StudyPath/frontend/src/Research.tsx
 import React, { useMemo, useState } from 'react';
 import { api, useLoad, validateMultipartFile } from './api';
 import { apa, bibtex, bibtexAll, cleanDoi } from './citation';
 import { guessPaper } from './paperMeta';
-import { Dropdown, FieldCombobox, type DropdownOption, type FieldGroup } from './Dropdown';
+import { ActionMenu, Dropdown, FieldCombobox, type DropdownOption, type FieldGroup } from './Dropdown';
 import { mergeFieldGroups } from './researchFields';
-import { ResourceCard, RenameItem, deleteItem } from './ResourceCard';
-import { Err, L, LoadError, Modal, Okay, SHARE_CONFIRM, ShareConsent, msgOf, openMyFile, tagList } from './shared';
-import { Crumbs, FolderHero, FolderSelect, FolderTiles, LocationChip, useFolderBrowser, type Browser } from './Folders';
+import { RenameItem, deleteItem } from './ResourceCard';
+import { Err, L, LoadError, Modal, Okay, SHARE_CONFIRM, ShareConsent, msgOf, openMyFile, prefetchMyFile, tagList } from './shared';
+import { Crumbs, FolderGlyph, FolderHero, FolderSelect, FolderTiles, dragProps, useFolderBrowser, type Browser, type FolderView } from './Folders';
 import { Icon } from './icons';
 import './resources.css';
 import './research.css';
+import './books.css';
 import { useMultipartUpload } from './MultipartUploadControl';
 
-/* Research hub: personal paper library only (favourites, tags, notes, citations, saved file), organised in Drive-style folders. No reading-status tracking, no stats tiles, no Discover tab. */
+/* Research hub: unified Drive-style folders & files experience matching Books.tsx.
+   - Grid | List view toggle works on BOTH Folders (root & nested) and Files.
+   - Every toolbar control shares an exact 40px height for crisp horizontal alignment.
+   - Folder tiles and Paper cards share the exact same minmax(260px, 1fr) grid width, 14px radius, and 42px icon tile.
+   - Keeps personal paper library features: favourites, tags, notes, citations, BibTeX export, Search by, DOI links, saved file. */
 
 type Paper = {
-  id: number; title: string; author: string; field: string | null; publication_name: string | null; year: number | null; doi: string | null;
-  has_file: boolean; file_id: number | string | null; file_status: 'ready' | 'quarantined' | null; added_at: string; notes: string | null; tags: string[]; is_favorite: boolean; folder_id: number | null;
+  id: number;
+  title: string;
+  author: string;
+  field: string | null;
+  publication_name: string | null;
+  year: number | null;
+  doi: string | null;
+  has_file: boolean;
+  file_id: number | string | null;
+  file_status: 'ready' | 'quarantined' | null;
+  added_at: string;
+  notes: string | null;
+  tags: string[];
+  is_favorite: boolean;
+  folder_id: number | null;
 };
+type Filter = 'all' | 'fav';
+type Sort = 'added' | 'title' | 'author' | 'year';
+
+const VIEW_KEY = 'studypath:research-view';
+const SORT_OPTIONS: DropdownOption[] = [
+  { value: 'added', label: 'Recently added' },
+  { value: 'title', label: 'Title A–Z' },
+  { value: 'author', label: 'Author A–Z' },
+  { value: 'year', label: 'Year (newest)' },
+];
+
+const readSavedView = (): FolderView => {
+  try { return localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'grid'; } catch { return 'grid'; }
+};
+
+const shortDate = (iso: string) => {
+  const d = new Date(iso);
+  return isNaN(d.getTime()) ? '—' : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+};
+
+const DocGlyph = ({ size = 20 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M14 2H7a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7l-5-5Z" />
+    <path d="M14 2v5h5M9 13h6M9 17h4" />
+  </svg>
+);
+
+const GridGlyph = () => (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" aria-hidden="true">
+    <rect x="3" y="3" width="7" height="7" rx="1.5" />
+    <rect x="14" y="3" width="7" height="7" rx="1.5" />
+    <rect x="3" y="14" width="7" height="7" rx="1.5" />
+    <rect x="14" y="14" width="7" height="7" rx="1.5" />
+  </svg>
+);
+
+const ListGlyph = () => (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" aria-hidden="true">
+    <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />
+  </svg>
+);
 
 const thisYear = new Date().getFullYear();
 
 /* The one search bar: pick what it should look at. "All" is the universal search. */
 type SearchBy = 'all' | 'title' | 'author' | 'keywords' | 'year' | 'journal' | 'recent';
 const SEARCH_BY: { id: SearchBy; label: string; hint: string }[] = [
-  { id: 'all', label: 'All', hint: 'Search title, author, keywords, journal, year or DOI' },
+  { id: 'all', label: 'All', hint: 'Search folders, title, author, keywords, journal, year or DOI' },
   { id: 'title', label: 'Title', hint: 'Search by title' },
   { id: 'author', label: 'Author', hint: 'Search by author name' },
   { id: 'keywords', label: 'Keywords', hint: 'Search by keyword' },
@@ -38,6 +97,7 @@ const VENUE_OPTIONS: DropdownOption[] = [{ value: 'Journal', label: 'Journal' },
 
 const metaLine = (p: { author: string; year: number | null; publication_name: string | null }) =>
   [p.author || 'Unknown author', p.year, p.publication_name].filter(Boolean).join(' · ');
+
 // DOIs made by StudyPath itself (10.5555/sp.…) are not registered at doi.org, so they are shown as text, not as a link that would give "not found".
 const isOwnDoi = (doi: string) => /^10\.5555\/sp\./i.test(doi);
 const DoiLink = ({ doi }: { doi: string | null }) => !doi ? null : cleanDoi(doi) && !isOwnDoi(doi)
@@ -122,10 +182,10 @@ function PaperModal({ p, br, onClose, onChanged }: { p: Paper; br: Browser; onCl
       <label className="lbl">Folder</label>
       <FolderSelect folders={br.folders} value={folderId} onChange={setFolderId} rootLabel={br.rootLabel} label="Folder" />
 
-      <label className="lbl">Keywords (comma separated, max 8)</label>
-      <input value={tagsText} placeholder="transformers, survey, thesis" onChange={e => setTagsText(e.target.value)} />
-      <label className="lbl">My notes (private)</label>
-      <textarea rows={5} value={notes} maxLength={4000} placeholder="Key ideas, questions, page numbers…" onChange={e => setNotes(e.target.value)} />
+      <label className="lbl" htmlFor="rp-keywords">Keywords (comma separated, max 8)</label>
+      <input id="rp-keywords" value={tagsText} placeholder="transformers, survey, thesis" onChange={e => setTagsText(e.target.value)} />
+      <label className="lbl" htmlFor="rp-notes">My notes (private)</label>
+      <textarea id="rp-notes" rows={4} value={notes} maxLength={4000} placeholder="Key ideas, questions, page numbers…" onChange={e => setNotes(e.target.value)} />
 
       <label className="lbl">Cite this paper</label>
       <div className="cap"><button className={style === 'apa' ? 'on' : ''} onClick={() => setStyle('apa')}>APA</button><button className={style === 'bib' ? 'on' : ''} onClick={() => setStyle('bib')}>BibTeX</button></div>
@@ -153,13 +213,20 @@ function PaperModal({ p, br, onClose, onChanged }: { p: Paper; br: Browser; onCl
 
       <Err e={msg} />
       {status && <p role="status">{status}</p>}
-      <button className="pill" style={{ width: '100%' }} disabled={busy || multipart.busy} onClick={save}>{busy || multipart.busy ? 'Saving…' : 'Save changes'}</button>
+
+      <div className="bk-footer">
+        <button className="pill" disabled={busy || multipart.busy} onClick={save}>
+          {busy || multipart.busy ? 'Saving…' : 'Save changes'}
+        </button>
+      </div>
     </Modal>
   );
 }
 
 /* ---------- Add a paper: choose the file first, StudyPath reads title, authors and year from it ---------- */
-function AddPaper({ groups, br, initialFile, onClose, onDone }: { groups: FieldGroup[]; br: Browser; initialFile?: File | null; onClose: () => void; onDone: (note?: string) => void }) {
+function AddPaper({ groups, br, initialFile, onClose, onDone }: {
+  groups: FieldGroup[]; br: Browser; initialFile?: File | null; onClose: () => void; onDone: (note?: string) => void;
+}) {
   const [f, setF] = useState({ title: '', author: '', year: '', venue: '' as '' | 'Journal' | 'Conference', field: '', tags: '' });
   const [file, setFile] = useState<File | null>(null), [agreed, setAgreed] = useState(false), [err, setErr] = useState(''), [busy, setBusy] = useState(false), [reading, setReading] = useState(false), [hint, setHint] = useState('');
   const [createdId, setCreatedId] = useState<number | null>(null);
@@ -226,7 +293,7 @@ function AddPaper({ groups, br, initialFile, onClose, onDone }: { groups: FieldG
         <span className="resource-file-name">{file?.name || 'No file chosen'}</span>
       </div>
       {file && <ShareConsent checked={agreed} onChange={setAgreed} />}
-      {hint && !reading && <small className="c" style={{ display: 'block' }}>{hint}</small>}
+      {hint && !reading && <small className="c fd-hint">{hint}</small>}
 
       <label className="lbl" htmlFor="paper-doi">DOI</label>
       <input id="paper-doi" className="rh-doi-auto" value="" readOnly disabled placeholder="Generated automatically when you add the paper" />
@@ -241,27 +308,186 @@ function AddPaper({ groups, br, initialFile, onClose, onDone }: { groups: FieldG
       <input id="paper-keywords" placeholder="transformers, survey, thesis" value={f.tags} onChange={set('tags')} />
 
       <Err e={err} />
-      <button className="pill" style={{ width: '100%' }} disabled={busy || reading} onClick={create}>{busy ? 'Saving…' : createdId ? 'Retry attachment' : 'Add paper'}</button>
+      <div className="bk-modal-acts">
+        <button className="pill" disabled={busy || reading} onClick={create}>
+          {busy ? 'Saving…' : createdId ? 'Retry attachment' : 'Add paper'}
+        </button>
+      </div>
     </Modal>
+  );
+}
+
+/* ---------- Compact unified Paper card (Grid view — matches Folder tile & Book card scale/width) ---------- */
+function PaperCard({ p, where, onFav, onRead, onDetails, onEdit, onDelete }: {
+  p: Paper; where: string; onFav: () => void; onRead: () => Promise<void>;
+  onDetails: () => void; onEdit: () => void; onDelete: () => void;
+}) {
+  const [opening, setOpening] = useState(false);
+  const ready = p.has_file && p.file_status === 'ready';
+  const pillLabel = ready ? 'PDF' : p.file_status === 'quarantined' ? 'Legacy' : 'No file';
+  const meta = metaLine(p);
+  const hasChips = !!(p.field || p.tags.length > 0 || p.doi);
+
+  return (
+    <article className="bk-card" {...dragProps({ t: 'item', id: p.id })}>
+      <div className="rh-card__body">
+        <div className="bk-card__top">
+          <span className={'bk-card__icon' + (ready ? ' ready' : '')} aria-hidden="true">
+            <DocGlyph size={20} />
+          </span>
+          <div className="bk-card__info">
+            <b className="bk-card__title" title={p.title}>{p.title}</b>
+            <span className="bk-card__meta">
+              <span className={'bk-card__pill' + (ready ? ' ready' : '')}>{pillLabel}</span>
+              {where
+                ? <span className="bk-card__where" title={where}>{where}</span>
+                : <span>{shortDate(p.added_at)}</span>}
+            </span>
+          </div>
+          <button
+            type="button"
+            className={'bk-star' + (p.is_favorite ? ' on' : '')}
+            aria-pressed={p.is_favorite}
+            aria-label="Favourite"
+            title={p.is_favorite ? 'Remove favourite' : 'Add to favourites'}
+            onClick={onFav}
+          >
+            {p.is_favorite ? '★' : '☆'}
+          </button>
+        </div>
+
+        <span className="rh-card__author" title={meta}>{meta}</span>
+
+        {hasChips && (
+          <div className="rh-card__chips">
+            {p.field && <span className="badge field">{p.field}</span>}
+            {p.tags.map(t => <span key={t} className="tag">#{t}</span>)}
+            <DoiLink doi={p.doi} />
+          </div>
+        )}
+      </div>
+
+      <div className="bk-card__acts">
+        {ready && (
+          <button
+            type="button"
+            className="pill sm bk-card__read"
+            disabled={opening}
+            onMouseEnter={() => prefetchMyFile(p.id)}
+            onFocus={() => prefetchMyFile(p.id)}
+            onTouchStart={() => prefetchMyFile(p.id)}
+            onClick={async () => { setOpening(true); await onRead(); setOpening(false); }}
+          >
+            {opening ? 'Opening…' : 'Read'}
+          </button>
+        )}
+        <button type="button" className="pill alt sm" onClick={onDetails}>Details</button>
+        <ActionMenu
+          name={p.title}
+          actions={[
+            { label: 'Edit name', onClick: onEdit },
+            { label: 'Delete', onClick: onDelete, danger: true },
+          ]}
+        />
+      </div>
+    </article>
+  );
+}
+
+/* ---------- Paper row (List view — matches BookRow & FolderRow) ---------- */
+function PaperRow({ p, where, showWhere, onFav, onRead, onDetails, onEdit, onDelete }: {
+  p: Paper; where: string; showWhere: boolean; onFav: () => void; onRead: () => Promise<void>;
+  onDetails: () => void; onEdit: () => void; onDelete: () => void;
+}) {
+  const [opening, setOpening] = useState(false);
+  const ready = p.has_file && p.file_status === 'ready';
+  const meta = metaLine(p);
+
+  return (
+    <tr className="bk-tr" {...dragProps({ t: 'item', id: p.id })}>
+      <td className="bk-td-name">
+        <span className={'bk-card__icon bk-card__icon--sm' + (ready ? ' ready' : '')} aria-hidden="true">
+          <DocGlyph size={16} />
+        </span>
+        <div className="rh-td-text">
+          <span className="bk-td-title" title={p.title}>{p.title}</span>
+          <span className="rh-td-sub" title={meta}>{meta}</span>
+        </div>
+      </td>
+      {showWhere && <td className="bk-td-where">{where}</td>}
+      <td className="bk-td-date">{shortDate(p.added_at)}</td>
+      <td className="bk-td-acts">
+        <div className="bk-row-acts">
+          <button
+            type="button"
+            className={'bk-star' + (p.is_favorite ? ' on' : '')}
+            aria-pressed={p.is_favorite}
+            aria-label="Favourite"
+            onClick={onFav}
+          >
+            {p.is_favorite ? '★' : '☆'}
+          </button>
+          {ready && (
+            <button
+              type="button"
+              className="pill sm"
+              disabled={opening}
+              onMouseEnter={() => prefetchMyFile(p.id)}
+              onFocus={() => prefetchMyFile(p.id)}
+              onTouchStart={() => prefetchMyFile(p.id)}
+              onClick={async () => { setOpening(true); await onRead(); setOpening(false); }}
+            >
+              {opening ? 'Opening…' : 'Read'}
+            </button>
+          )}
+          <button type="button" className="pill alt sm" onClick={onDetails}>Details</button>
+          <ActionMenu
+            name={p.title}
+            actions={[
+              { label: 'Edit name', onClick: onEdit },
+              { label: 'Delete', onClick: onDelete, danger: true },
+            ]}
+          />
+        </div>
+      </td>
+    </tr>
   );
 }
 
 /* ---------- The page ---------- */
 export function Research(_props: { me?: any }) {
-  const [mine, rl, loadErr] = useLoad('/items?kind=paper'), [fieldRows] = useLoad('/research-fields');
-  const [lq, setLq] = useState(''), [onlyFav, setOnlyFav] = useState(false);
-  const [by, setBy] = useState<SearchBy>('all'); // what the search bar looks at
-  const [adding, setAdding] = useState(false), [open, setOpen] = useState<Paper | null>(null), [renaming, setRenaming] = useState<Paper | null>(null), [msg, setMsg] = useState('');
+  const [mine, rl, loadErr] = useLoad('/items?kind=paper');
+  const [fieldRows] = useLoad('/research-fields');
+  const [lq, setLq] = useState('');
+  const [filter, setFilter] = useState<Filter>('all');
+  const [lsort, setLsort] = useState<Sort>('added');
+  const [view, setView] = useState<FolderView>(readSavedView);
+  const [by, setBy] = useState<SearchBy>('all');
+  const [adding, setAdding] = useState(false);
+  const [open, setOpen] = useState<Paper | null>(null);
+  const [renaming, setRenaming] = useState<Paper | null>(null);
+  const [msg, setMsg] = useState('');
   const [droppedFile, setDroppedFile] = useState<File | null>(null);
+
+  const changeView = (next: FolderView) => {
+    setView(next);
+    try { localStorage.setItem(VIEW_KEY, next); } catch { /* ignore */ }
+  };
 
   const papers: Paper[] = useMemo(() => L(mine), [mine]);
   const br = useFolderBrowser('paper', 'My Research Papers', papers, rl);
-  const loading = mine === null; // useLoad starts at null: show "Loading" instead of flashing an empty library
+  const loading = mine === null;
   const fieldGroups = useMemo(() => mergeFieldGroups(L(fieldRows).map((x: { name: string }) => x.name)), [fieldRows]);
+
+  const [unsortedOpen, setUnsortedOpen] = useState(false);
+  const unfiled = papers.filter(p => p.folder_id === null);
+  const atRoot = br.curId === null;
+  const inUnsorted = unsortedOpen && atRoot && unfiled.length > 0;
   const favCount = papers.filter(p => p.is_favorite).length;
 
-  const searching = !!(lq.trim() || by === 'recent' || onlyFav); // filters look across every folder, like searching in Google Drive
-  const clearFilters = () => { setLq(''); setBy('all'); setOnlyFav(false); };
+  const searching = !!(lq.trim() || by === 'recent' || filter !== 'all');
+  const clearFilters = () => { setLq(''); setBy('all'); setFilter('all'); };
+
   const shown = useMemo(() => {
     const q = lq.trim().toLowerCase();
     const haystack = (p: Paper): string => {
@@ -274,24 +500,45 @@ export function Research(_props: { me?: any }) {
         default: return [p.title, p.author, p.publication_name, p.field, p.doi, p.year?.toString(), ...p.tags].filter(Boolean).join(' ');
       }
     };
-    const list = papers.filter(p => (!q || haystack(p).toLowerCase().includes(q)) && (!onlyFav || p.is_favorite));
-    list.sort((a, b) => new Date(b.added_at).getTime() - new Date(a.added_at).getTime()); // newest added first, always
-    return by === 'recent' && !q ? list.slice(0, 10) : list; // "Recently added" with nothing typed = the 10 latest papers
-  }, [papers, lq, by, onlyFav]);
-  const visible = searching ? shown : shown.filter(p => (p.folder_id ?? null) === br.curId); // otherwise only what is in the open folder
-  const tiles = br.visibleFolders(lq, searching);
-  const exportList = searching ? shown : shown.filter(p => br.within(p.folder_id)); // this folder and everything below it
+    let list = papers.filter(p =>
+      (!q || haystack(p).toLowerCase().includes(q))
+      && (filter === 'all' || p.is_favorite));
+    list.sort((a, b) => new Date(b.added_at).getTime() - new Date(a.added_at).getTime());
+    if (by === 'recent' && !q) list = list.slice(0, 10);
+    if (lsort === 'title') list.sort((a, b) => a.title.localeCompare(b.title));
+    else if (lsort === 'author') list.sort((a, b) => (a.author || '\uffff').localeCompare(b.author || '\uffff'));
+    else if (lsort === 'year') list.sort((a, b) => (b.year ?? -1) - (a.year ?? -1) || new Date(b.added_at).getTime() - new Date(a.added_at).getTime());
+    return list;
+  }, [papers, lq, by, filter, lsort]);
 
-  const patch = async (p: Paper, body: Record<string, unknown>) => { try { await api('/items/' + p.id, { method: 'PATCH', body }); rl(); } catch (e) { setMsg(msgOf(e)); } };
-  const remove = async (p: Paper) => { try { if (await deleteItem(p)) { setMsg(''); br.refresh(); } } catch (e) { setMsg(msgOf(e)); } };
+  const visible = searching ? shown : atRoot && !inUnsorted ? [] : shown.filter(p => (p.folder_id ?? null) === br.curId);
+  const tiles = inUnsorted ? [] : br.visibleFolders(lq, searching);
+  const exportList = searching ? shown : inUnsorted ? unfiled : shown.filter(p => br.within(p.folder_id));
+
+  const patch = async (p: Paper, body: Record<string, unknown>) => {
+    try { await api('/items/' + p.id, { method: 'PATCH', body }); setMsg(''); rl(); } catch (e) { setMsg(msgOf(e)); }
+  };
+  const remove = async (p: Paper) => {
+    try { if (await deleteItem(p)) { setMsg(''); br.refresh(); } } catch (e) { setMsg(msgOf(e)); }
+  };
   const exportBib = () => {
     const url = URL.createObjectURL(new Blob([bibtexAll(exportList)], { type: 'text/plain' }));
     const a = document.createElement('a'); a.href = url; a.download = 'studypath-library.bib'; a.click(); URL.revokeObjectURL(url);
   };
+  const chipCount = (id: Filter) => (loading ? '–' : id === 'all' ? papers.length : favCount);
+
+  const inFolder = br.curId !== null && !searching;
+  const folderIsEmpty = inFolder && !loading && visible.length === 0 && tiles.length === 0;
+  const showFilesSection = !loading && visible.length > 0;
+
   const onFileDrop = (e: React.DragEvent<HTMLDivElement>) => {
     const file = e.dataTransfer.files?.[0];
     if (!file) return;
     e.preventDefault();
+    if (!inFolder) {
+      setMsg('Open a folder first to drop a paper into it.');
+      return;
+    }
     if (!/\.pdf$/i.test(file.name)) {
       setMsg('Research papers must be PDF files.');
       return;
@@ -301,48 +548,297 @@ export function Research(_props: { me?: any }) {
   };
 
   return (
-    <div onDragOver={e => { if (Array.from(e.dataTransfer.types).includes('Files')) e.preventDefault(); }} onDrop={onFileDrop}>
-      {br.curId === null || searching ? (
-        <div className="page-head">
-          <h1>Research Hub</h1>
-          <p>Organise your papers in folders, cite in one click, and read your saved files.</p>
+    <div
+      className="bk-page"
+      onDragOver={e => { if (Array.from(e.dataTransfer.types).includes('Files')) e.preventDefault(); }}
+      onDrop={onFileDrop}
+    >
+      {/* Unified Header with primary actions on the right */}
+      {inUnsorted && !searching ? (
+        <div className="page-hero fd-hero">
+          <div className="fd-hero__lead">
+            <span className="fd-icon fd-icon--lg fd-icon--muted" aria-hidden="true">
+              <FolderGlyph size={24} />
+            </span>
+            <div className="page-hero__info">
+              <h1>Unsorted</h1>
+              <p>{unfiled.length} paper{unfiled.length === 1 ? '' : 's'} without a folder · Open Details to move into a folder.</p>
+            </div>
+          </div>
+          <div className="fd-hero__acts">
+            <button
+              type="button"
+              className="pill sm alt"
+              disabled={!exportList.length}
+              title="Download these papers as a BibTeX file"
+              onClick={exportBib}
+            >
+              ⬇ Export .bib
+            </button>
+            <button type="button" className="pill sm alt" onClick={() => setUnsortedOpen(false)}>Back to folders</button>
+          </div>
         </div>
-      ) : <FolderHero br={br} />}
+      ) : br.curId === null || searching ? (
+        <div className="bk-head">
+          <div>
+            <h1>Research Hub</h1>
+            <p>Organise papers into folders, cite in one click, and read your saved PDFs.</p>
+          </div>
+          <div className="bk-head__acts">
+            <button
+              type="button"
+              className="pill alt"
+              disabled={!exportList.length}
+              title="Download the papers in this folder (and its subfolders), or the search results, as a BibTeX file"
+              onClick={exportBib}
+            >
+              ⬇ Export .bib
+            </button>
+            {!inUnsorted && <button type="button" className="pill" onClick={br.openNew}>+ New folder</button>}
+          </div>
+        </div>
+      ) : (
+        <FolderHero
+          br={br}
+          actions={
+            <>
+              <button type="button" className="pill sm" onClick={() => setAdding(true)}>+ Add paper</button>
+              <button type="button" className="pill sm alt" onClick={br.openNew}>+ New folder</button>
+              <button
+                type="button"
+                className="pill sm alt"
+                disabled={!exportList.length}
+                title="Download the papers in this folder (and its subfolders) as a BibTeX file"
+                onClick={exportBib}
+              >
+                ⬇ Export .bib
+              </button>
+            </>
+          }
+        />
+      )}
+
       <Err e={msg} />
 
-      <div className="toolbar">
-        <div className="search rh-searchbar">
+      {/* Clean aligned 40px toolbar */}
+      <div className="bk-toolbar">
+        <div className="search bk-search rh-searchbar">
           <Dropdown variant="bare" label="Search by" value={by} options={SEARCH_OPTIONS} onChange={v => setBy(v as SearchBy)} />
-          <input aria-label="Search your library" value={lq} inputMode={by === 'year' ? 'numeric' : undefined} placeholder={SEARCH_BY.find(o => o.id === by)?.hint} onChange={e => setLq(e.target.value)} />
-          <span aria-hidden="true"><Icon n="search" s={18} /></span>
+          <input
+            aria-label="Search your library"
+            value={lq}
+            inputMode={by === 'year' ? 'numeric' : undefined}
+            placeholder={SEARCH_BY.find(o => o.id === by)?.hint}
+            onChange={e => setLq(e.target.value)}
+          />
+          {lq ? (
+            <button type="button" className="search-clear" aria-label="Clear search" onClick={() => setLq('')}>×</button>
+          ) : (
+            <span aria-hidden="true"><Icon n="search" s={17} /></span>
+          )}
         </div>
-        {br.curId !== null && <button className="pill sm" onClick={() => setAdding(true)}>Add paper</button>}
-        <button className="pill alt sm" onClick={br.openNew}>New folder</button>
-        <button className="pill alt sm" disabled={!exportList.length} title="Download the papers in this folder (and its subfolders), or the search results, as a BibTeX file" onClick={exportBib}>⬇ Export .bib</button>
+
+        <div className="bk-toolbar__controls">
+          <div className="bk-seg" role="group" aria-label="Filter papers">
+            {([['all', 'All'], ['fav', 'Favourites']] as const).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={filter === id}
+                className={filter === id ? 'on' : ''}
+                onClick={() => setFilter(id)}
+              >
+                {label}<i>{chipCount(id)}</i>
+              </button>
+            ))}
+          </div>
+
+          <Dropdown
+            variant="pill"
+            className="bk-sort"
+            label="Sort"
+            value={lsort}
+            options={SORT_OPTIONS}
+            onChange={v => setLsort(v as Sort)}
+          />
+
+          <div className="bk-view" role="group" aria-label="View mode">
+            <button type="button" className={view === 'grid' ? 'on' : ''} aria-pressed={view === 'grid'} title="Grid view" onClick={() => changeView('grid')}>
+              <GridGlyph /><span>Grid</span>
+            </button>
+            <button type="button" className={view === 'list' ? 'on' : ''} aria-pressed={view === 'list'} title="List view" onClick={() => changeView('list')}>
+              <ListGlyph /><span>List</span>
+            </button>
+          </div>
+        </div>
       </div>
 
-      <div className="chips">
-        <button aria-pressed={!onlyFav} className={'chip' + (!onlyFav ? ' on' : '')} onClick={() => setOnlyFav(false)}>All<i>{loading ? '–' : papers.length}</i></button>
-        <button aria-pressed={onlyFav} className={'chip' + (onlyFav ? ' on' : '')} onClick={() => setOnlyFav(true)}>Favourites<i>{loading ? '–' : favCount}</i></button>
-      </div>
+      {/* Breadcrumbs */}
+      {searching ? (
+        <div className="fd-search" role="status">
+          Search results across all folders · <button className="x" onClick={clearFilters}>Clear</button>
+        </div>
+      ) : inUnsorted ? (
+        <div className="fd-crumbs">
+          <button className="fd-crumb" onClick={() => setUnsortedOpen(false)}>My Research Papers</button>
+          <span aria-hidden="true">›</span>
+          <button className="fd-crumb cur">Unsorted</button>
+        </div>
+      ) : (
+        <Crumbs br={br} />
+      )}
 
-      {searching ? <div className="fd-search" role="status">Search results from all folders · <button className="x" onClick={clearFilters}>Clear</button></div> : <Crumbs br={br} />}
       <LoadError e={loadErr || br.loadError} onRetry={() => { rl(); br.reloadFolders(); }} />
       {loading && <p className="c" role="status">Loading your library…</p>}
-      <FolderTiles br={br} list={tiles} />
-      {!loading && !loadErr && papers.length === 0 && br.folders.length === 0 && <div className="card empty"><h3>Your library is empty</h3><p>Make a folder for each subject, then open it and add your papers. StudyPath fills in the title, authors and year from the file.</p><button className="pill" onClick={br.openNew}>Create your first folder</button></div>}
-      {!loading && !searching && br.curId !== null && visible.length === 0 && tiles.length === 0 && <div className="card fd-empty"><h3>This folder is empty</h3><p>Add a paper here, or drag papers and folders into it.</p></div>}
-      {searching && visible.length === 0 && tiles.length === 0 && papers.length > 0 && <p className="c">No papers match these filters.</p>}
-      {visible.map(p => <ResourceCard key={p.id} id={p.id} title={p.title} meta={metaLine(p)}
-        where={searching ? <LocationChip br={br} id={p.folder_id} onOpen={() => { clearFilters(); br.open(p.folder_id); }} /> : undefined}
-        chips={<>{p.field && <span className="badge field">{p.field}</span>}{p.tags.map(t => <span key={t} className="tag">#{t}</span>)}<DoiLink doi={p.doi} /></>}
-        hasFile={p.has_file} fileStatus={p.file_status} favourite={p.is_favorite}
-        onFavourite={() => patch(p, { is_favorite: !p.is_favorite })} onRead={() => openMyFile(p.id).catch(e => setMsg(msgOf(e)))}
-        onDetails={() => setOpen(p)} onEdit={() => setRenaming(p)} onDelete={() => { void remove(p); }} />)}
 
-      {adding && <AddPaper key={droppedFile?.name ?? 'manual'} groups={fieldGroups} br={br} initialFile={droppedFile} onClose={() => { setAdding(false); setDroppedFile(null); }} onDone={note => { setMsg(note ?? ''); rl(); }} />}
-      {renaming && <RenameItem key={renaming.id} id={renaming.id} title={renaming.title} noun="paper" onClose={() => setRenaming(null)} onDone={br.refresh} />}
-      {open && <PaperModal key={open.id} p={open} br={br} onClose={() => setOpen(null)} onChanged={br.refresh} />}
+      {/* Section 1: Folders (Grid OR List) */}
+      <FolderTiles
+        br={br}
+        list={tiles}
+        view={view}
+        extra={!searching && atRoot && !inUnsorted && unfiled.length > 0 && (
+          <div className="fd-tile fd-tile--muted">
+            <button
+              type="button"
+              className="fd-tile__open"
+              onClick={() => setUnsortedOpen(true)}
+              aria-label="Open Unsorted"
+            >
+              <span className="fd-icon fd-icon--muted" aria-hidden="true">
+                <FolderGlyph size={20} />
+              </span>
+              <span className="fd-meta">
+                <b className="fd-name">Unsorted</b>
+                <span className="fd-count">{unfiled.length} paper{unfiled.length === 1 ? '' : 's'}</span>
+              </span>
+            </button>
+          </div>
+        )}
+        extraRow={!searching && atRoot && !inUnsorted && unfiled.length > 0 && (
+          <tr className="fd-tr">
+            <td className="fd-td-name">
+              <button type="button" className="fd-row-open" onClick={() => setUnsortedOpen(true)}>
+                <span className="fd-icon fd-icon--sm fd-icon--muted" aria-hidden="true">
+                  <FolderGlyph size={17} />
+                </span>
+                <b className="fd-row-title">Unsorted</b>
+              </button>
+            </td>
+            <td className="fd-td-count">{unfiled.length} paper{unfiled.length === 1 ? '' : 's'}</td>
+            <td className="fd-td-acts">
+              <div className="fd-row-acts">
+                <button type="button" className="pill alt sm" onClick={() => setUnsortedOpen(true)}>Open</button>
+              </div>
+            </td>
+          </tr>
+        )}
+      />
+
+      {/* Empty states */}
+      {!loading && !loadErr && papers.length === 0 && br.folders.length === 0 && (
+        <div className="card bk-empty">
+          <h3>No folders yet</h3>
+          <p>Create a folder for each subject, then open it and add your papers. StudyPath fills in the title, authors and year from the file.</p>
+          <button type="button" className="pill" onClick={br.openNew}>+ New folder</button>
+        </div>
+      )}
+
+      {folderIsEmpty && (
+        <div className="card fd-empty">
+          <h3>This folder is empty</h3>
+          <p>Add a PDF here, or drag papers and folders into it.</p>
+          <button type="button" className="pill" onClick={() => setAdding(true)}>+ Add paper</button>
+        </div>
+      )}
+
+      {searching && visible.length === 0 && tiles.length === 0 && papers.length > 0 && (
+        <p className="c">No papers match these filters.</p>
+      )}
+
+      {/* Section 2: Files (Grid OR List) */}
+      {showFilesSection && (
+        <section className="fd-section" aria-label="Files">
+          <div className="fd-section__head">
+            <h2 className="fd-section__title">Files</h2>
+            <span className="fd-section__count">{visible.length} item{visible.length === 1 ? '' : 's'}</span>
+          </div>
+
+          {view === 'grid' ? (
+            <div className="bk-grid">
+              {visible.map(p => (
+                <PaperCard
+                  key={p.id}
+                  p={p}
+                  where={searching ? br.where(p.folder_id) || 'Unsorted' : ''}
+                  onFav={() => { void patch(p, { is_favorite: !p.is_favorite }); }}
+                  onRead={() => openMyFile(p.id).catch(e => setMsg(msgOf(e)))}
+                  onDetails={() => setOpen(p)}
+                  onEdit={() => setRenaming(p)}
+                  onDelete={() => { void remove(p); }}
+                />
+              ))}
+            </div>
+          ) : (
+            <div className="bk-table-wrap">
+              <table className="bk-table">
+                <thead>
+                  <tr>
+                    <th>Name</th>
+                    {searching && <th>Folder</th>}
+                    <th>Added</th>
+                    <th className="bk-th-acts">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {visible.map(p => (
+                    <PaperRow
+                      key={p.id}
+                      p={p}
+                      showWhere={searching}
+                      where={searching ? br.where(p.folder_id) || 'Unsorted' : ''}
+                      onFav={() => { void patch(p, { is_favorite: !p.is_favorite }); }}
+                      onRead={() => openMyFile(p.id).catch(e => setMsg(msgOf(e)))}
+                      onDetails={() => setOpen(p)}
+                      onEdit={() => setRenaming(p)}
+                      onDelete={() => { void remove(p); }}
+                    />
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
+
+      {adding && (
+        <AddPaper
+          key={droppedFile?.name ?? 'manual'}
+          groups={fieldGroups}
+          br={br}
+          initialFile={droppedFile}
+          onClose={() => { setAdding(false); setDroppedFile(null); }}
+          onDone={note => { setMsg(note ?? ''); rl(); }}
+        />
+      )}
+      {renaming && (
+        <RenameItem
+          key={renaming.id}
+          id={renaming.id}
+          title={renaming.title}
+          noun="paper"
+          onClose={() => setRenaming(null)}
+          onDone={br.refresh}
+        />
+      )}
+      {open && (
+        <PaperModal
+          key={open.id}
+          p={open}
+          br={br}
+          onClose={() => setOpen(null)}
+          onChanged={br.refresh}
+        />
+      )}
     </div>
   );
 }

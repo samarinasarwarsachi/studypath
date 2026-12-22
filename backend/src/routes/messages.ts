@@ -238,6 +238,14 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
       `select id, user_low_id from conversations
         where user_low_id = least($1::uuid,$2::uuid) and user_high_id = greatest($1::uuid,$2::uuid)`, [req.user.id, other]);
     if (!conv) return res.json([]);
+    const side = conv.user_low_id === req.user.id ? 'low' : 'high';
+    await query(
+      `update conversations
+          set last_read_${side}_at = greatest(coalesce(last_read_${side}_at, '-infinity'::timestamptz), now()),
+              last_delivered_${side}_at = greatest(coalesce(last_delivered_${side}_at, '-infinity'::timestamptz), now())
+        where id = $1`,
+      [conv.id],
+    );
     const list = (await rows(
       `select * from (
          select m.id, m.sender_id, case when m.is_removed then null else m.body end as body,
@@ -258,7 +266,16 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
            case when rm.is_removed then null else rm.share_kind end as reply_to_share_kind,
            rrf.original_name as reply_to_file_name,
                 rr.id as request_id, rr.rating as request_rating,
-                (rr.requester_id = $2 and rr.status = 'sent' and rr.rating is null) as can_rate
+           (rr.requester_id = $2 and rr.status = 'sent' and rr.rating is null) as can_rate,
+                exists (select 1 from user_resources ur join resources rs on rs.id = ur.resource_id
+                   where ur.user_id = $2 and ur.file_id is not null and m.file_id is not null
+                     and (ur.file_id = m.file_id
+                       or (m.share_kind = 'book' and rs.type = 'book'
+                         and lower(rs.title) = lower(btrim(regexp_replace(
+                               regexp_replace(coalesce(r.display_name, f.original_name), '\\.pdf$', '', 'i'), '\\s+', ' ', 'g'))))))
+                  as saved_to_books,
+                exists (select 1 from notes n join note_collections nc on nc.id = n.collection_id
+                   where nc.user_id = $2 and m.file_id is not null and n.file_id = m.file_id) as saved_to_notes
            from messages m
            join conversations c on c.id = m.conversation_id
            left join files f on f.id = m.file_id and not m.is_removed
@@ -280,9 +297,7 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
           where m.conversation_id = $1
           order by m.created_at desc, m.id desc limit 200) x
         order by created_at, id`, [conv.id, req.user.id]));
-    await query(
-      `update conversations set ${conv.user_low_id === req.user.id ? 'last_read_low_at' : 'last_read_high_at'} = now() where id = $1`, [conv.id]);
-  res.json(await Promise.all(list.map(async ({
+    res.json(await Promise.all(list.map(async ({
     file_id,
     storage_key,
     storage_provider,
@@ -559,6 +574,22 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
   //   share_kind 'book'  -> Books   (My Books)
   //   share_kind 'note'  -> Notes   (My Notes, a PDF file or a text note)
   //   share_kind 'paper' -> never saved: research papers are read-only.
+  // Edit the text/caption of one of my own messages (not a GIF or voice message).
+  r.patch('/messages/:id', limit({ max: 120, key: byUser }), wrap(async (req, res) => {
+    const body = v.str(req.body.body, { name: 'Message', min: 1, max: 4000 });
+    if (isGifBody(body)) bad('A message cannot be changed into a GIF');
+    const done = await query(
+      `update messages m set body = $3
+        where m.id = $1 and m.sender_id = $2 and not m.is_removed
+          and coalesce(m.body, '') not like '::gif::%'
+          and not exists (
+            select 1 from files f where f.id = m.file_id and f.mime_type like 'audio/%'
+          )`,
+      [v.id(req.params.id, 'message id'), req.user.id, body]);
+    if (!done.rowCount) notFound('Message');
+    res.json({ ok: true });
+  }));
+
   r.post('/messages/:id/save', limit({ max: 60, key: byUser }), wrap(async (req, res) => {
     const id = v.id(req.params.id);
     const m = await one(
@@ -585,16 +616,25 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
       if (!m.file_id) bad('There is no file to save');
       const title = v.str(req.body.title || baseName, { name: 'Title', min: 1, max: 300 }).replace(/\s+/g, ' ');
       const author = v.str(req.body.author ?? '', { name: 'Author', max: 300 }).replace(/\s+/g, ' ');
+      const rawFolderId = req.body.folder_id;
+      const hasFolderId = rawFolderId !== undefined && rawFolderId !== null && rawFolderId !== '';
+      const folderId = hasFolderId ? v.id(rawFolderId, 'folder_id') : null;
       const resourceId = await tx(async t => {
+        if (folderId !== null && !(await t.one(
+          `select 1 from library_folders where id = $1 and user_id = $2 and kind = 'book'::resource_type`,
+          [folderId, req.user.id],
+        ))) notFound('Folder');
         const rid = (await t.one(
           `insert into resources(type, title, author) values ('book', $1, $2)
            on conflict (type, lower(title), lower(coalesce(author,''))) do update set title = resources.title
            returning id`, [title, author || null])).id;
         const saved = await t.one(
-          `insert into user_resources(user_id, resource_id, file_id) values ($1,$2,$3)
-           on conflict (user_id, resource_id) do update set file_id = coalesce(user_resources.file_id, excluded.file_id)
+          `insert into user_resources(user_id, resource_id, file_id, folder_id) values ($1,$2,$3,$4)
+           on conflict (user_id, resource_id) do update
+             set file_id = coalesce(user_resources.file_id, excluded.file_id),
+                 folder_id = case when $5 then excluded.folder_id else user_resources.folder_id end
            returning file_id`,
-          [req.user.id, rid, m.file_id]);
+          [req.user.id, rid, m.file_id, folderId, hasFolderId]);
         await t.query(
           `insert into public.file_references(file_id,user_id,reference_kind,source_id,display_name,mime_type)
            select f.id,$2,'library',$3,f.original_name,f.mime_type
@@ -604,7 +644,7 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
         );
         return rid;
       });
-      return res.json({ ok: true, kind: 'book', id: resourceId, title });
+      return res.json({ ok: true, kind: 'book', id: resourceId, title, folder_id: folderId });
     }
 
     // share_kind === 'note'
