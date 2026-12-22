@@ -252,7 +252,7 @@ export const prefetch = (...paths: string[]) => paths.forEach(p => {
 });
 
 /** Returns [data, reload, error]. data is null only until the first answer; error is set when the very first load fails. */
-export const useLoad = (path: string, deps: unknown[] = []) => {
+export const useLoad = (path: string, deps: unknown[] = [], reportRefreshError = false) => {
   const [d, setD] = React.useState<any>(() => peek(path) ?? null);
   const [error, setError] = React.useState('');
 
@@ -274,10 +274,10 @@ export const useLoad = (path: string, deps: unknown[] = []) => {
     .catch(e => {
       console.error('[useLoad]', path, e);
 
-      if (current.current !== path || shown.current) return;
+      if (current.current !== path) return;
 
-      setD([]);
-      setError(e?.message || 'Request failed');
+      if (!shown.current) setD([]);
+      if (!shown.current || reportRefreshError) setError(e?.message || 'Request failed');
     });
 
   React.useEffect(() => {

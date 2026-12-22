@@ -24,6 +24,14 @@ import Landing from "./Landing";
 import lampFinal from "./assets/lamp_final.png";
 
 const L = (x: any): any[] => (Array.isArray(x) ? x : []);
+const TIME_ZONE_OPTIONS: string[] = (() => {
+  try {
+    const values = (Intl as any).supportedValuesOf?.("timeZone");
+    return Array.isArray(values) ? values : ["Asia/Dhaka", "UTC", "America/New_York", "Europe/London"];
+  } catch {
+    return ["Asia/Dhaka", "UTC", "America/New_York", "Europe/London"];
+  }
+})();
 const ago = (d: string | number | Date) => {
   const m = Math.round((Date.now() - new Date(d).getTime()) / 6e4);
   return m < 60
@@ -487,7 +495,7 @@ export function Profile({
     return () => URL.revokeObjectURL(avatarCropSrc);
   }, [avatarCropSrc]);
 
-  const [mem] = useLoad("/membership");
+  const [mem, refreshMembership, membershipError] = useLoad("/membership", [], true);
   const [myCourses] = useLoad("/my-courses");
   const [myBooks] = useLoad("/items?kind=book");
   const [myPapers] = useLoad("/items?kind=paper");
@@ -709,13 +717,21 @@ export function Profile({
         { name: "Silver", min_points: 50 },
         { name: "Golden", min_points: 150 },
       ];
-  const rightCount = Number(mem?.stats?.right_count || 0);
-  const wrongCount = Number(mem?.stats?.wrong_count || 0);
-  const ratedTotal = rightCount + wrongCount;
+  const membershipLoaded = !!mem && !Array.isArray(mem) && typeof mem === "object";
+  const rightCount = membershipLoaded ? Number(mem?.stats?.right_count ?? 0) : null;
+  const wrongCount = membershipLoaded ? Number(mem?.stats?.wrong_count ?? 0) : null;
+  const ratedTotal = rightCount === null || wrongCount === null ? null : rightCount + wrongCount;
   const rightRate =
-    ratedTotal > 0 ? `${Math.round((rightCount / ratedTotal) * 100)}%` : "—";
+    ratedTotal !== null && ratedTotal > 0 ? `${Math.round((rightCount! / ratedTotal) * 100)}%` : "—";
   const streak = Number(me.streak || 0);
-  const streakBest = Number(me.streak_best || streak);
+  const streakBest = Number(me.streak_best ?? streak);
+  const rankValue = membershipLoaded && Number.isFinite(Number(mem.rank)) ? `#${mem.rank}` : "—";
+  const pointsValue = Number(mem?.points ?? me.points ?? 0);
+  const membershipErrorMessage = membershipError
+    ? membershipLoaded
+      ? "Showing saved membership metrics. The latest refresh failed."
+      : "Membership metrics could not be loaded."
+    : "";
 
   const library = [
     {
@@ -879,40 +895,40 @@ export function Profile({
 
       <div className="profile-stats">
         <div className="card profile-stat">
-          <b>{mem?.rank ? `#${mem.rank}` : "—"}</b>
+          <b>{rankValue}</b>
           <span>Community rank</span>
+          {!membershipLoaded && !membershipError && <small className="profile-stat-note">Loading...</small>}
         </div>
         <div className="card profile-stat">
-          <b>{points}</b>
+          <b>{pointsValue}</b>
           <span>Membership points</span>
         </div>
         <div className="card profile-stat">
-          <b>{ratedTotal}</b>
+          <b>{ratedTotal === null ? String.fromCharCode(0x2014) : ratedTotal}</b>
           <span>Rated shares</span>
+          <small className="profile-stat-note">
+            {ratedTotal === null ? membershipError ? "Unavailable" : "Loading..." : ratedTotal === 0 ? "No ratings yet. Since last admin rank reset." : "Since last admin rank reset."}
+          </small>
         </div>
         <div className="card profile-stat">
           <b>{rightRate}</b>
           <span>Right-resource rate</span>
+          <small className="profile-stat-note">
+            {ratedTotal === null ? membershipError ? "Unavailable" : "Loading..." : ratedTotal === 0 ? "No ratings yet. Since last admin rank reset." : "Since last admin rank reset."}
+          </small>
+        </div>
+        <div className="card profile-stat profile-streak-stat">
+          <b>{streak} day{streak === 1 ? "" : "s"}</b>
+          <span>Current streak</span>
+          <small className="profile-stat-note">Best: {streakBest} day{streakBest === 1 ? "" : "s"}</small>
         </div>
       </div>
-
-      <div className="profile-mid">
-        <div className="card profile-streak-card">
-          <div className="profile-streak-main">
-            <span className="profile-streak-flame" aria-hidden="true">
-              🔥
-            </span>
-            <div>
-              <b>
-                {streak} day{streak === 1 ? "" : "s"}
-              </b>
-              <small>Current streak · best {streakBest}</small>
-            </div>
-          </div>
-          <span className="badge">{me.timezone || "Daily streak"}</span>
+      {membershipErrorMessage && (
+        <div className="profile-metrics-status" role={membershipLoaded ? "status" : "alert"}>
+          <span>{membershipErrorMessage}</span>
+          <button type="button" className="am__link" onClick={() => void refreshMembership()}>Retry</button>
         </div>
-
-      </div>
+      )}
 
       <section className="profile-library">
         <h2>My Library</h2>
@@ -1518,7 +1534,7 @@ function Todo({ onClose }: { onClose: () => void }) {
   const saveSchedule = () =>
     run(async () => {
       const tasks = bulk
-        .split("\n")
+        .split("\r\n")
         .map((s) => s.trim())
         .filter(Boolean);
       await api("/todos/schedule", { method: "POST", body: { tasks } });
@@ -1607,7 +1623,7 @@ function Todo({ onClose }: { onClose: () => void }) {
             style={{ width: "100%", marginTop: 12 }}
             value={bulk}
             placeholder={
-              "One task per line, e.g.\nRead Lecture 2\nFinish OS lab"
+              "One task per line, e.g.\r\nRead Lecture 2\r\nFinish OS lab"
             }
             onChange={(e) => setBulk(e.target.value)}
           />
@@ -3170,7 +3186,7 @@ export function Assistant() {
 
 /* ---------- Settings ---------- */
 
-export function Settings({ setMe }: { setMe: (profile: any) => void }) {
+export function Settings({ me, setMe }: { me: any; setMe: (profile: any) => void }) {
   const [m, setM] = useState<string | null>(null);
 
   const [f, setF] = useState<any>({});
@@ -3188,6 +3204,8 @@ export function Settings({ setMe }: { setMe: (profile: any) => void }) {
   const [listLoading, setListLoading] = useState(false);
 
   const [currentTheme, setCurrentTheme] = useState(getSavedThemeId());
+  const [timezoneDraft, setTimezoneDraft] = useState(me?.timezone || "Asia/Dhaka");
+  const [timezoneSaving, setTimezoneSaving] = useState(false);
 
   useEffect(() => {
     if (m !== "blk" && m !== "conn") return;
@@ -3265,7 +3283,25 @@ export function Settings({ setMe }: { setMe: (profile: any) => void }) {
     }
   };
 
+  const saveTimezone = async () => {
+    if (!timezoneDraft || timezoneSaving) return;
+    setTimezoneSaving(true);
+    setMsg("");
+    setErr("");
+    try {
+      const updated = await api("/me", { method: "PATCH", body: { timezone: timezoneDraft } });
+      setMe(updated);
+      setMsg(`Timezone set to ${updated.timezone}.`);
+    } catch (e: any) {
+      setErr(e?.message || "Could not update timezone.");
+    } finally {
+      setTimezoneSaving(false);
+    }
+  };
+
   const rows = [
+    ["timezone", "◷", "Timezone", `Streak day starts in ${me?.timezone || "Asia/Dhaka"}`],
+
     ["theme", "🎨", "Theme & Color Palette", "Customize StudyPath colors"],
 
     ["pw", "🔒", "Change Password", "Update your login password securely"],
@@ -3294,7 +3330,12 @@ export function Settings({ setMe }: { setMe: (profile: any) => void }) {
 
       <div>
         {rows.map(([k, icon, title, desc]) => (
-          <button key={k} className="set" onClick={() => setM(k)}>
+          <button key={k} className="set" onClick={() => {
+            if (k === "timezone") setTimezoneDraft(me?.timezone || "Asia/Dhaka");
+            setMsg("");
+            setErr("");
+            setM(k);
+          }}>
             <div className="settings-row-content">
               <span className="settings-row-icon">{icon}</span>
 
@@ -3312,6 +3353,24 @@ export function Settings({ setMe }: { setMe: (profile: any) => void }) {
 
       {m && (
         <Modal onClose={close}>
+          {m === "timezone" && (
+            <>
+              <h3>Timezone preference</h3>
+              <p>Streak days and daily tasks use your saved local timezone.</p>
+              <label className="settings-timezone-field">
+                Timezone
+                <select value={timezoneDraft} onChange={e => setTimezoneDraft(e.target.value)}>
+                  {Array.from(new Set([me?.timezone || "Asia/Dhaka", "UTC", ...TIME_ZONE_OPTIONS])).map(zone => (
+                    <option key={zone} value={zone}>{zone}</option>
+                  ))}
+                </select>
+              </label>
+              <button type="button" className="pill" disabled={timezoneSaving || timezoneDraft === me?.timezone} onClick={() => void saveTimezone()}>
+                {timezoneSaving ? "Saving..." : "Save timezone"}
+              </button>
+            </>
+          )}
+
           {m === "theme" && (
             <>
               <h3>Choose Theme Palette</h3>

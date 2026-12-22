@@ -267,7 +267,7 @@ function Shell({
                 {/* New AI Assistant from learning branch */}
                 {R("/assistant", <Assistant me={me} />)}
 
-                {R("/settings", <P.Settings setMe={setMe} />)}
+                {R("/settings", <P.Settings me={me} setMe={setMe} />)}
                 {R("/admin", <P.Admin />)}
                 {R("*", <Navigate to="/" />)}
               </Routes>

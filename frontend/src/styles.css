@@ -1481,11 +1481,15 @@ a.card:hover {
 /* 4-stat row */
 .profile-stats {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 14px;
   margin: 16px 0;
 }
 .profile-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-height: 112px;
   margin: 0;
   padding: 18px 20px;
 }
@@ -1501,6 +1505,27 @@ a.card:hover {
   color: var(--ink2);
   font-size: 12.5px;
   font-weight: 600;
+}
+.profile-stat .profile-stat-note {
+  margin-top: auto;
+  padding-top: 8px;
+  color: var(--ink2);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+.profile-metrics-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: -4px 0 14px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--sp-faint);
+  color: var(--ink2);
+  font-size: 13px;
 }
 
 /* Streak + Sharing row */
@@ -1657,11 +1682,11 @@ a.card:hover {
 
 @media (max-width: 1020px) {
   .profile-top { grid-template-columns: 1fr; }
+  .profile-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .profile-lib-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 760px) {
   .profile-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .profile-mid { grid-template-columns: 1fr; }
 }
 @media (max-width: 650px) {
   .profile-hero {
