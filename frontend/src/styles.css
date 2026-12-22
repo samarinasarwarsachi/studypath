@@ -1208,8 +1208,13 @@ a.card:hover {
   height: 100%;
   object-fit: cover;
   transition: transform 100ms ease;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
 }
+.avatar-crop-window img:active { cursor: grabbing; }
 .avatar-crop-control { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; }
+.avatar-crop-hint { margin: -10px 0 12px; text-align: center; color: var(--ink2); font-size: 13px; }
 .profile-hero-info {
   flex: 1;
   min-width: 0;
@@ -1295,8 +1300,13 @@ a.card:hover {
   background: var(--sp-faint);
   color: var(--ink);
 }
-.profile-share-chip { cursor: pointer; font-family: inherit; }
+.profile-share-chip { cursor: pointer; font-family: inherit; gap: 5px; }
 .profile-share-chip:hover { border-color: var(--accent); }
+.profile-share-state { font-weight: 800; }
+.profile-switch-track { display: inline-flex; align-items: center; width: 27px; height: 16px; flex: none; padding: 2px; border-radius: 99px; background: #94a3b8; transition: background .15s ease; }
+.profile-switch-track i { width: 12px; height: 12px; border-radius: 50%; background: white; transition: transform .15s ease; }
+.profile-share-chip.is-on .profile-switch-track { background: var(--sp-accent-mid); }
+.profile-share-chip.is-on .profile-switch-track i { transform: translateX(11px); }
 .profile-chip.is-on {
   border-color: var(--sp-accent-mid);
   background: var(--sp-accent-soft);

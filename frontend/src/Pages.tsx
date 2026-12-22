@@ -476,6 +476,7 @@ export function Profile({
   const [avatarX, setAvatarX] = useState(50);
   const [avatarY, setAvatarY] = useState(50);
   const avatarCropImage = useRef<HTMLImageElement | null>(null);
+  const avatarDrag = useRef<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
     if (!avatarCropSrc) return;
@@ -767,8 +768,10 @@ export function Profile({
 
             <div className="profile-actions-row">
               <span className="profile-chip">{me.status || "Studying"}</span>
-              <button type="button" className={`profile-chip profile-share-chip${me.sharing ? " is-on" : ""}`} onClick={() => changeSharing(!me.sharing)} aria-label={`Resource sharing ${me.sharing ? "on" : "off"}. Click to turn it ${me.sharing ? "off" : "on"}`}>
-                {me.sharing ? "Sharing on" : "Sharing off"}
+              <button type="button" role="switch" aria-checked={!!me.sharing} aria-label={`Resource sharing is ${me.sharing ? "on" : "off"}. Click to turn it ${me.sharing ? "off" : "on"}.`} title={`Click to turn sharing ${me.sharing ? "off" : "on"}`} className={`profile-chip profile-share-chip${me.sharing ? " is-on" : ""}`} onClick={() => changeSharing(!me.sharing)}>
+                <span>Sharing</span>
+                <span className="profile-share-state">{me.sharing ? "ON" : "OFF"}</span>
+                <span className="profile-switch-track" aria-hidden="true"><i /></span>
               </button>
               <button
                 type="button"
@@ -908,19 +911,30 @@ export function Profile({
               src={avatarCropSrc}
               alt="Profile picture crop preview"
               style={{ objectPosition: `${avatarX}% ${avatarY}%`, transform: `scale(${avatarZoom})` }}
+              onPointerDown={event => {
+                avatarDrag.current = { x: event.clientX, y: event.clientY };
+                event.currentTarget.setPointerCapture(event.pointerId);
+              }}
+              onPointerMove={event => {
+                const previous = avatarDrag.current;
+                const image = avatarCropImage.current;
+                if (!previous || !image?.naturalWidth) return;
+                const size = 280;
+                const scale = Math.max(size / image.naturalWidth, size / image.naturalHeight) * avatarZoom;
+                const overflowX = Math.max(1, image.naturalWidth * scale - size);
+                const overflowY = Math.max(1, image.naturalHeight * scale - size);
+                setAvatarX(value => Math.max(0, Math.min(100, value - (event.clientX - previous.x) * 100 / overflowX)));
+                setAvatarY(value => Math.max(0, Math.min(100, value - (event.clientY - previous.y) * 100 / overflowY)));
+                avatarDrag.current = { x: event.clientX, y: event.clientY };
+              }}
+              onPointerUp={() => { avatarDrag.current = null; }}
+              onPointerCancel={() => { avatarDrag.current = null; }}
             />
           </div>
+          <p className="avatar-crop-hint">Drag the photo to reposition it.</p>
           <label className="avatar-crop-control">
             Zoom
             <input type="range" min="1" max="3" step="0.01" value={avatarZoom} onChange={e => setAvatarZoom(Number(e.target.value))} />
-          </label>
-          <label className="avatar-crop-control">
-            Horizontal position
-            <input type="range" min="0" max="100" value={avatarX} onChange={e => setAvatarX(Number(e.target.value))} />
-          </label>
-          <label className="avatar-crop-control">
-            Vertical position
-            <input type="range" min="0" max="100" value={avatarY} onChange={e => setAvatarY(Number(e.target.value))} />
           </label>
           <div className="row2" style={{ marginTop: 16 }}>
             <button type="button" className="pill alt" onClick={() => setAvatarCropSrc("")}>Cancel</button>
