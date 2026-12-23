@@ -4,7 +4,7 @@ import * as pdfjs from 'pdfjs-dist';
 /* Reads a research paper PDF in the browser and guesses its title, authors, year and whether it is a journal or a conference paper.
    Nothing is uploaded here. The guesses fill the form and the user can still correct them. */
 
-export type PaperGuess = { title: string; author: string; year: number | null; venueType: 'Journal' | 'Conference' | '' };
+export type PaperGuess = { title: string; author: string; year: number | null; venueType: 'Journal' | 'Conference' | ''; doi: string | null };
 
 type Line = { text: string; size: number; y: number };
 
@@ -138,8 +138,14 @@ const venueFrom = (text: string): PaperGuess['venueType'] =>
     : /\b(journal|transactions on)\b/i.test(text) ? 'Journal' : '';
 
 /** Best-effort. Never throws for a normal "could not read it" case: returns empty guesses so the user can type. */
+const DOI_PATTERN = /\b10\.\d{4,9}\/[-._;()/:A-Z0-9]+\b/ig;
+const doiFrom = (text: string): string | null => {
+  const match = text.match(DOI_PATTERN)?.[0];
+  return match ? match.replace(/[.,;]+$/, '') : null;
+};
+
 export async function guessPaper(file: File): Promise<PaperGuess> {
-  const empty: PaperGuess = { title: '', author: '', year: null, venueType: '' };
+  const empty: PaperGuess = { title: '', author: '', year: null, venueType: '', doi: null };
   if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') return empty;
   ensureWorker();
   let doc: pdfjs.PDFDocumentProxy | undefined;
@@ -158,8 +164,15 @@ export async function guessPaper(file: File): Promise<PaperGuess> {
     if (!author && info.Author && !JUNK_TITLE.test(clean(String(info.Author)))) author = clean(String(info.Author)).replace(/\s*[,;]\s*/g, '; ');
 
     const firstPageText = lines.map(l => l.text).join(' ');
-    const year = yearFrom(firstPageText + ' ' + second.map(l => l.text).join(' ').slice(0, 1500), info.CreationDate);
-    return { title, author, year, venueType: venueFrom(firstPageText.slice(0, 1500)) };
+    const secondPageText = second.map(l => l.text).join(' ');
+    const year = yearFrom(firstPageText + ' ' + secondPageText.slice(0, 1500), info.CreationDate);
+    return {
+      title,
+      author,
+      year,
+      venueType: venueFrom(firstPageText.slice(0, 1500)),
+      doi: doiFrom([firstPageText, secondPageText].join(' ')),
+    };
   } catch {
     return empty;
   } finally {

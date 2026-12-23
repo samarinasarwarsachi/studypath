@@ -387,7 +387,13 @@ export async function reconcileStorageQuotas(): Promise<number> {
            and storage_provider is distinct from $2
       `, [owner.user_id, provider]);
       if (mixedProviders.count) {
-        console.info(JSON.stringify({ event: 'storage.quota-reconciliation-skipped', reason: 'mixed-providers' }));
+        console.info(JSON.stringify({
+          event: 'storage.quota-reconciliation-skipped',
+          reason: 'mixed-providers',
+          provider,
+          ownerId: owner.user_id,
+          count: mixedProviders.count,
+        }));
         continue;
       }
 
@@ -414,7 +420,11 @@ export async function reconcileStorageQuotas(): Promise<number> {
           requestHash,
           provider,
           inventory.map(object => object.objectKey),
-          inventory.map(object => ({ provider, object_key: object.objectKey, size_bytes: object.sizeBytes })),
+          JSON.stringify(inventory.map(object => ({
+            provider,
+            object_key: object.objectKey,
+            size_bytes: object.sizeBytes,
+          }))),
           missing.length === 0,
         ],
       );
@@ -426,10 +436,20 @@ export async function reconcileStorageQuotas(): Promise<number> {
         missingFileCount: missing.length,
       }));
     } catch (error) {
+      const details: { errorType: string; errorMessage: string; code?: string } = {
+        errorType: error instanceof Error ? error.name : 'unknown',
+        errorMessage: error instanceof Error ? error.message.slice(0, 500) : 'Unknown provider error',
+      };
+      if (typeof error === 'object' && error !== null && 'code' in error
+        && typeof error.code === 'string') {
+        details.code = error.code;
+      }
       console.error(JSON.stringify({
         event: 'storage.quota-reconciliation-failed',
         provider,
-        error: error instanceof Error ? error.name : 'unknown',
+        ownerId: owner.user_id,
+        error: details.errorType,
+        ...details,
       }));
     }
   }

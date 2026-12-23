@@ -1,4 +1,3 @@
-import { randomBytes } from 'node:crypto'; // used to build the unique auto-generated DOI
 import { Router } from 'express';
 import { one, rows, query, tx } from '../db.js';
 import { wrap, bad, notFound, HttpError } from '../middleware/errors.js';
@@ -213,15 +212,6 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
       }
       // Same DOI = same paper, even if the title was typed differently: reuse the catalogue row and fill what it lacks.
       let resourceId: number | null = null;
-      // CHANGED: DOIs are never typed by the user: each new paper gets its own unique one in real DOI format:
-      //   10.<prefix>/<suffix>, e.g. 10.5555/sp.2026.7f3a9c1b
-      // 10.5555 is Crossref's test prefix, so these can never clash with a real registered paper's DOI.
-      if (kind === 'paper' && !doi) {
-        for (let attempt = 0; attempt < 5 && !doi; attempt++) {
-          const candidate = `10.5555/sp.${year ?? 'na'}.${randomBytes(4).toString('hex')}`;
-          if (!(await t.one('select 1 from resources where lower(doi) = lower($1) limit 1', [candidate]))) doi = candidate;
-        }
-      }
       if (doi) {
         resourceId = (await t.one('select id from resources where type = $1 and lower(doi) = lower($2) limit 1', [kind, doi]))?.id ?? null;
         if (resourceId) {
@@ -239,10 +229,23 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
            do update set field_id = coalesce(resources.field_id, excluded.field_id),
                          publication_name = coalesce(resources.publication_name, excluded.publication_name),
                          year = coalesce(resources.year, excluded.year),
-                         doi = coalesce(resources.doi, excluded.doi)
+                         doi = case
+                           when resources.doi like '10.5555/sp.%' then excluded.doi
+                           else coalesce(excluded.doi, resources.doi)
+                         end
            returning id`, [kind, title, author || null, fieldId, publication || null, year, doi])).id;
       }
-      await t.query('insert into user_resources(user_id, resource_id, tags, folder_id) values ($1,$2,$3::text[],$4) on conflict do nothing', [req.user.id, resourceId, tags, folderId]);
+      await t.query(
+        `insert into user_resources(user_id, resource_id, tags, folder_id)
+         values ($1,$2,$3::text[],$4)
+         on conflict (user_id, resource_id)
+         do update set folder_id = excluded.folder_id,
+                       tags = case
+                         when cardinality(excluded.tags) > 0 then excluded.tags
+                         else user_resources.tags
+                       end`,
+        [req.user.id, resourceId, tags, folderId],
+      );
       return { id: resourceId, kind, title, author, field: field || null, year, doi, tags, folder_id: folderId };
     });
     res.status(201).json(item);

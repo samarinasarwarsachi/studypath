@@ -252,7 +252,7 @@ h1, h2, h3 { font-weight: 800; margin: 20px 0 12px; letter-spacing: -0.015em; }
 h1 { font-size: clamp(26px, 2.8vw, 32px); display: flex; align-items: center; gap: 10px; }
 h2 { font-size: 21px; }
 h3 { font-size: 17px; }
-.mbox h3, .authin h2 { text-align: center; }
+.mbox h3, .authin h2 { text-align: center; overflow-wrap:anywhere; }
 .big { font-size: clamp(34px, 4.4vw, 46px); line-height: 1.08; font-weight: 900; text-transform: uppercase; margin: 6px 0; letter-spacing: -0.02em; }
 .big.sm { font-size: 32px; text-transform: none; }
 p { margin: 8px 0; font-size: 15px; line-height: 1.6; }
@@ -731,6 +731,9 @@ a.card:hover {
   .cover { height: 160px; }
   .row2 { grid-template-columns: 1fr; gap: 10px; }
   .page-hero { padding: 16px 18px; flex-direction: column; align-items: flex-start; }
+  .modal { padding: 12px; }
+  .mbox { padding: 20px 16px; border-radius: 18px; max-height: 92dvh; }
+  .mbox .grid { grid-template-columns: repeat(2, 1fr); }
 }
 
 /* =====================================================================
@@ -2022,7 +2025,23 @@ a.card:hover {
 .admin-stat b { display: block; font-size: 28px; font-weight: 900; }
 .admin-stat span { color: var(--ink2); font-size: 13px; font-weight: 600; }
 .admin-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-.okmsg { color: #2e9d5b; font-weight: 700; text-align: center; margin: 10px 0 0; }
+.okmsg {
+  color: #176b3a;
+  font-weight: 700;
+  text-align: center;
+  margin: 8px 0;
+  padding: 9px 14px;
+  border: 1px solid rgba(46, 157, 91, 0.32);
+  background: rgba(46, 157, 91, 0.13);
+  border-radius: 12px;
+}
+[data-theme="dark"] .okmsg,
+[data-theme="lavender"] .okmsg,
+[data-theme="obsidian"] .okmsg {
+  color: #74d99a;
+  border-color: rgba(116, 217, 154, 0.38);
+  background: rgba(46, 157, 91, 0.18);
+}
 
 @media (max-width: 860px) {
   .home-hero { flex-direction: column; text-align: center; padding: 24px 18px; }

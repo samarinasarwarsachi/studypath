@@ -61,6 +61,16 @@
 .fd-confirm-copy{margin:6px 0 16px;color:var(--ink2);font-size:14px;line-height:1.45}
 .fd-confirm-acts{display:flex;justify-content:flex-end;gap:8px}
 .fd-confirm-acts .pill{margin:0}
+.fd-drop-file{margin:-4px 0 12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fd-drop-option{display:grid;grid-template-columns:20px minmax(0,1fr);align-items:center;gap:12px;min-height:78px;padding:14px 16px;margin-top:10px;border:1.5px solid var(--line);border-radius:14px;background:var(--soft);cursor:pointer}
+.fd-drop-option:has(input:checked){border-color:var(--pill);background:color-mix(in srgb,var(--pill) 8%,var(--soft))}
+.fd-drop-option input[type="radio"]{display:inline-block!important;width:18px!important;height:18px!important;flex:none;margin:0!important;padding:0!important;border:0!important;box-shadow:none!important;background:transparent!important}
+.fd-drop-option>span{display:flex;min-width:0;flex-direction:column;gap:8px}
+.fd-drop-option b{line-height:1.25}
+.fd-drop-option select,.fd-drop-option input:not([type="radio"]){width:100%!important;max-width:none!important;box-sizing:border-box;height:40px;margin:0!important;padding-top:8px!important;padding-bottom:8px!important}
+.fd-drop-name{width:100%!important;box-sizing:border-box}
+.fd-drop-consent{display:grid;grid-template-columns:18px minmax(0,1fr);gap:10px;align-items:start;margin-top:14px;color:var(--ink2);font-size:12.5px;line-height:1.35}
+.fd-drop-consent input[type="checkbox"]{display:inline-block!important;width:18px!important;height:18px!important;margin:0!important}
 .fd-danger-btn{background:#c43c3c !important;border-color:#c43c3c !important;color:#fff !important}
 .fd-danger-btn:hover{background:#a83030 !important}
 
@@ -97,4 +107,5 @@ body.sp-dragging .fd-tile button,body.sp-dragging .fd-tile .fd-menu,body.sp-drag
   .page-hero.fd-hero{padding:12px 14px;flex-direction:column;align-items:stretch}
   .fd-hero__acts{justify-content:flex-start}
   .fd-grid{grid-template-columns:1fr;gap:8px}
+  .fd-table-wrap{-webkit-overflow-scrolling:touch}
 }

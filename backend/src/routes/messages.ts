@@ -135,7 +135,7 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
         where $1 in (c.user_low_id, c.user_high_id) and c.status = 'accepted'
           and not exists (select 1 from blocks b where (b.blocker_id = $1 and b.blocked_id = pr.partner_id)
                                                     or (b.blocker_id = pr.partner_id and b.blocked_id = $1))
-        order by m.created_at desc limit 100`, [req.user.id]));
+        order by m.created_at desc, m.id desc limit 100`, [req.user.id]));
   }));
 
   // ---- Message requests -------------------------------------------------------------------
@@ -433,7 +433,7 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
         );
       }
       await t.query(
-        `update conversations set last_message_at = $2, ${conv.user_low_id === req.user.id ? 'last_read_low_at' : 'last_read_high_at'} = $2 where id = $1`,
+        `update conversations set last_message_at = greatest(coalesce(last_message_at, '-infinity'::timestamptz), $2), ${conv.user_low_id === req.user.id ? 'last_read_low_at' : 'last_read_high_at'} = greatest(coalesce(${conv.user_low_id === req.user.id ? 'last_read_low_at' : 'last_read_high_at'}, '-infinity'::timestamptz), $2) where id = $1`,
         [conv.id, m.created_at]);
       if (isRequest) await notify(t, { userId: other, actorId: req.user.id, type: 'new_message', message: `${req.user.username} sent you a message request`, messageId: m.id });
       else if (accepted) await notify(t, { userId: other, actorId: req.user.id, type: 'new_message', message: `${req.user.username} accepted your message request and replied`, messageId: m.id });
@@ -490,7 +490,7 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
         [item.file_id, req.user.id, m.id.toString(), other, item.original_name, item.mime_type],
       );
       await t.query(
-        `update conversations set last_message_at = $2, ${conv.user_low_id === req.user.id ? 'last_read_low_at' : 'last_read_high_at'} = $2 where id = $1`,
+        `update conversations set last_message_at = greatest(coalesce(last_message_at, '-infinity'::timestamptz), $2), ${conv.user_low_id === req.user.id ? 'last_read_low_at' : 'last_read_high_at'} = greatest(coalesce(${conv.user_low_id === req.user.id ? 'last_read_low_at' : 'last_read_high_at'}, '-infinity'::timestamptz), $2) where id = $1`,
         [conv.id, m.created_at]);
       if (isRequest) await notify(t, { userId: other, actorId: req.user.id, type: 'new_message', message: `${req.user.username} sent you a message request`, messageId: m.id });
       else if (accepted) await notify(t, { userId: other, actorId: req.user.id, type: 'new_message', message: `${req.user.username} accepted your message request and replied`, messageId: m.id });
@@ -560,7 +560,7 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
         );
       }
       await t.query(
-        `update conversations set last_message_at = $2, ${conv.user_low_id === req.user.id ? 'last_read_low_at' : 'last_read_high_at'} = $2 where id = $1`,
+        `update conversations set last_message_at = greatest(coalesce(last_message_at, '-infinity'::timestamptz), $2), ${conv.user_low_id === req.user.id ? 'last_read_low_at' : 'last_read_high_at'} = greatest(coalesce(${conv.user_low_id === req.user.id ? 'last_read_low_at' : 'last_read_high_at'}, '-infinity'::timestamptz), $2) where id = $1`,
         [conv.id, m.created_at]);
       if (isRequest) await notify(t, { userId: other, actorId: req.user.id, type: 'new_message', message: `${req.user.username} sent you a message request`, messageId: m.id });
       else if (accepted) await notify(t, { userId: other, actorId: req.user.id, type: 'new_message', message: `${req.user.username} accepted your message request and replied`, messageId: m.id });

@@ -5,8 +5,8 @@ import { ActionMenu, Dropdown, type DropdownOption } from './Dropdown';
 import { useMultipartUpload } from './MultipartUploadControl';
 import { RenameItem, deleteItem } from './ResourceCard';
 import { FolderPicker, emptyPick, pickReady, resolveFolder } from './FolderPicker';
-import { Err, L, LoadError, Modal, SHARE_CONFIRM, ShareConsent, msgOf, openMyFile, prefetchMyFile } from './shared';
-import { Crumbs, FolderGlyph, FolderHero, FolderTiles, dragProps, useFolderBrowser, type Browser, type FolderView } from './Folders';
+import { Err, L, LoadError, Modal, Okay, SHARE_CONFIRM, ShareConsent, msgOf, openMyFile, prefetchMyFile } from './shared';
+import { Crumbs, ExternalDropDestination, FolderGlyph, FolderHero, FolderTiles, dragProps, pathOf, useFolderBrowser, type Browser, type FolderView } from './Folders';
 import { Icon } from './icons';
 import './resources.css';
 import './research.css';
@@ -153,7 +153,7 @@ function BookModal({ b, onClose, onChanged }: { b: Book; onClose: () => void; on
         setFileId(null);
         setStatus('File permanently deleted.');
       } else {
-        setStatus('File deletion is queued. Use Check deletion to confirm completion.');
+        setStatus('File deletion is queued and will complete shortly.');
       }
       onChanged();
     } catch (e) { setMsg(msgOf(e)); }
@@ -186,9 +186,10 @@ function BookModal({ b, onClose, onChanged }: { b: Book; onClose: () => void; on
               {fileStatus === 'ready' ? 'File available. You can send it in one tap.' : fileStatus === 'quarantined' ? 'Legacy file unavailable' : 'File unavailable'}
             </span>
             {fileStatus === 'ready' && <button className="pill sm" onClick={read}>Open &amp; read</button>}
+            {fileId && <button className="pill alt sm" disabled={busy} onClick={() => { void deleteFile(); }}>Delete file</button>}
           </>
         ) : fileId ? (
-          <button className="pill alt sm" disabled={busy} onClick={() => { void deleteFile(); }}>Check deletion</button>
+          <button className="pill alt sm" disabled={busy} onClick={() => { void deleteFile(); }}>Delete file</button>
         ) : (
           <label className="resource-file-picker">
             Choose file
@@ -214,8 +215,8 @@ function BookModal({ b, onClose, onChanged }: { b: Book; onClose: () => void; on
 }
 
 /* ---------- Add a book modal ---------- */
-function AddBook({ br, initialFile, onClose, onDone }: {
-  br: Browser; initialFile?: File | null; onClose: () => void; onDone: (note?: string) => void;
+function AddBook({ br, initialFile, initialFolderId, initialConsent = false, initialAutoCreate = false, onClose, onDone }: {
+  br: Browser; initialFile?: File | null; initialFolderId?: number | null; initialConsent?: boolean; initialAutoCreate?: boolean; onClose: () => void; onDone: (note?: string) => void;
 }) {
   const [file, setFile] = useState<File | null>(null);
   const [agreed, setAgreed] = useState(false);
@@ -223,10 +224,12 @@ function AddBook({ br, initialFile, onClose, onDone }: {
   const [busy, setBusy] = useState(false);
   const [createdId, setCreatedId] = useState<number | null>(null);
   const multipart = useMultipartUpload();
+  const folderId = initialFolderId === undefined ? br.curId : initialFolderId;
+  const autoSubmitted = React.useRef(false);
 
   React.useEffect(() => {
-    if (initialFile) { setFile(initialFile); setAgreed(false); }
-  }, [initialFile]);
+    if (initialFile) { setFile(initialFile); setAgreed(initialConsent); }
+  }, [initialFile, initialConsent]);
 
   const create = async () => {
     setErr('');
@@ -238,7 +241,7 @@ function AddBook({ br, initialFile, onClose, onDone }: {
         ? { id: createdId }
         : await api<{ id: number }>('/items', {
             method: 'POST',
-            body: { kind: 'book', title: titleFromFile(file.name), folder_id: br.curId },
+            body: { kind: 'book', title: titleFromFile(file.name), folder_id: folderId },
           });
       if (!createdId) setCreatedId(made.id);
       try {
@@ -264,6 +267,13 @@ function AddBook({ br, initialFile, onClose, onDone }: {
     setBusy(false);
   };
 
+  React.useEffect(() => {
+    if (initialAutoCreate && file && agreed && !busy && !createdId && !autoSubmitted.current) {
+      autoSubmitted.current = true;
+      void create();
+    }
+  }, [initialAutoCreate, file, agreed, busy, createdId]);
+
   const removeDraft = async () => {
     if (!createdId || busy) return;
     setBusy(true);
@@ -280,7 +290,7 @@ function AddBook({ br, initialFile, onClose, onDone }: {
   return (
     <Modal onClose={onClose} label="Add a book">
       <h3>Add a book</h3>
-      <small className="c fd-hint">Saving into: {br.trail.map(x => x.name).join(' › ')}</small>
+      <small className="c fd-hint">Saving into: {folderId === null ? br.rootLabel : pathOf(br.map, folderId).map(x => x.name).join(' › ') || br.rootLabel}</small>
       <div className="resource-file-row">
         <label className="resource-file-picker">
           Choose file
@@ -310,7 +320,6 @@ function BookCard({ b, where, onFav, onRead, onDetails, onEdit, onDelete }: {
   b: Book; where: string; onFav: () => void; onRead: () => Promise<void>;
   onDetails: () => void; onEdit: () => void; onDelete: () => void;
 }) {
-  const [opening, setOpening] = useState(false);
   const ready = b.has_file && b.file_status === 'ready';
   return (
     <article className="bk-card" {...dragProps({ t: 'item', id: b.id })}>
@@ -319,7 +328,11 @@ function BookCard({ b, where, onFav, onRead, onDetails, onEdit, onDelete }: {
           <DocGlyph size={20} />
         </span>
         <div className="bk-card__info">
-          <b className="bk-card__title" title={b.title}>{b.title}</b>
+          {ready ? (
+            <button type="button" className="bk-card__title bk-card__open" title={b.title} onClick={() => { void onRead(); }}>{b.title}</button>
+          ) : (
+            <b className="bk-card__title" title={b.title}>{b.title}</b>
+          )}
           <span className="bk-card__meta">
             <span className={'bk-card__pill' + (ready ? ' ready' : '')}>{ready ? 'PDF' : 'No file'}</span>
             {where
@@ -327,38 +340,26 @@ function BookCard({ b, where, onFav, onRead, onDetails, onEdit, onDelete }: {
               : <span>{shortDate(b.added_at)}</span>}
           </span>
         </div>
-        <button
-          type="button"
-          className={'bk-star' + (b.is_favorite ? ' on' : '')}
-          aria-pressed={b.is_favorite}
-          aria-label="Favourite"
-          title={b.is_favorite ? 'Remove favourite' : 'Add to favourites'}
-          onClick={onFav}
-        >
-          {b.is_favorite ? '★' : '☆'}
-        </button>
-      </div>
-
-      <div className="bk-card__acts">
-        {ready && (
+        <div className="bk-card__top-actions">
           <button
             type="button"
-            className="pill sm bk-card__read"
-            disabled={opening}
-            onMouseEnter={() => prefetchMyFile(b.id)}
-            onClick={async () => { setOpening(true); await onRead(); setOpening(false); }}
+            className={'bk-star' + (b.is_favorite ? ' on' : '')}
+            aria-pressed={b.is_favorite}
+            aria-label="Favourite"
+            title={b.is_favorite ? 'Remove favourite' : 'Add to favourites'}
+            onClick={onFav}
           >
-            {opening ? 'Opening…' : 'Read'}
+            {b.is_favorite ? '★' : '☆'}
           </button>
-        )}
-        <button type="button" className="pill alt sm" onClick={onDetails}>Details</button>
-        <ActionMenu
-          name={b.title}
-          actions={[
-            { label: 'Edit name', onClick: onEdit },
-            { label: 'Delete', onClick: onDelete, danger: true },
-          ]}
-        />
+          <ActionMenu
+            name={b.title}
+            actions={[
+              { label: 'Details', onClick: onDetails },
+              { label: 'Edit name', onClick: onEdit },
+              { label: 'Delete', onClick: onDelete, danger: true },
+            ]}
+          />
+        </div>
       </div>
     </article>
   );
@@ -369,7 +370,6 @@ function BookRow({ b, where, showWhere, onFav, onRead, onDetails, onEdit, onDele
   b: Book; where: string; showWhere: boolean; onFav: () => void; onRead: () => Promise<void>;
   onDetails: () => void; onEdit: () => void; onDelete: () => void;
 }) {
-  const [opening, setOpening] = useState(false);
   const ready = b.has_file && b.file_status === 'ready';
   return (
     <tr className="bk-tr" {...dragProps({ t: 'item', id: b.id })}>
@@ -377,7 +377,11 @@ function BookRow({ b, where, showWhere, onFav, onRead, onDetails, onEdit, onDele
         <span className={'bk-card__icon bk-card__icon--sm' + (ready ? ' ready' : '')} aria-hidden="true">
           <DocGlyph size={16} />
         </span>
-        <span className="bk-td-title" title={b.title}>{b.title}</span>
+        {ready ? (
+          <button type="button" className="bk-td-title bk-td-open" title={b.title} onClick={() => { void onRead(); }}>{b.title}</button>
+        ) : (
+          <span className="bk-td-title" title={b.title}>{b.title}</span>
+        )}
       </td>
       {showWhere && <td className="bk-td-where">{where}</td>}
       <td className="bk-td-date">{shortDate(b.added_at)}</td>
@@ -392,21 +396,10 @@ function BookRow({ b, where, showWhere, onFav, onRead, onDetails, onEdit, onDele
           >
             {b.is_favorite ? '★' : '☆'}
           </button>
-          {ready && (
-            <button
-              type="button"
-              className="pill sm"
-              disabled={opening}
-              onMouseEnter={() => prefetchMyFile(b.id)}
-              onClick={async () => { setOpening(true); await onRead(); setOpening(false); }}
-            >
-              {opening ? 'Opening…' : 'Read'}
-            </button>
-          )}
-          <button type="button" className="pill alt sm" onClick={onDetails}>Details</button>
           <ActionMenu
             name={b.title}
             actions={[
+              { label: 'Details', onClick: onDetails },
               { label: 'Edit name', onClick: onEdit },
               { label: 'Delete', onClick: onDelete, danger: true },
             ]}
@@ -428,7 +421,12 @@ export function Books(_props: { me?: any }) {
   const [open, setOpen] = useState<Book | null>(null);
   const [renaming, setRenaming] = useState<Book | null>(null);
   const [msg, setMsg] = useState('');
+  const [notice, setNotice] = useState('');
   const [droppedFile, setDroppedFile] = useState<File | null>(null);
+  const [dropPrompt, setDropPrompt] = useState(false);
+  const [droppedFolderId, setDroppedFolderId] = useState<number | null>(null);
+  const [droppedAutoCreate, setDroppedAutoCreate] = useState(false);
+  const droppedMultipart = useMultipartUpload();
 
   const changeView = (next: FolderView) => {
     setView(next);
@@ -477,12 +475,43 @@ export function Books(_props: { me?: any }) {
     const file = e.dataTransfer.files?.[0];
     if (!file) return;
     e.preventDefault();
-    if (!inFolder) {
-      setMsg('Open a folder first to drop a book into it.');
-      return;
-    }
     setDroppedFile(file);
-    setAdding(true);
+    setDroppedFolderId(inFolder ? br.curId : null);
+    setDroppedAutoCreate(false);
+    setDropPrompt(true);
+  };
+
+  const uploadDroppedBook = async (folderId: number) => {
+    if (!droppedFile) return;
+    setDropPrompt(false);
+    setMsg('');
+    setNotice('Uploading dropped book…');
+    let createdId: number | null = null;
+    try {
+      const made = await api<{ id: number }>('/items', {
+        method: 'POST',
+        body: { kind: 'book', title: titleFromFile(droppedFile.name), folder_id: folderId },
+      });
+      createdId = made.id;
+      if (droppedFile.size > 20 * 1024 * 1024) {
+        validateMultipartFile(droppedFile, 'textbook');
+        const uploaded = await droppedMultipart.upload(droppedFile, 'textbook');
+        await api(`/items/${made.id}/file`, { method: 'POST', body: { file_id: uploaded.fileId } });
+      } else {
+        const form = new FormData();
+        form.append('file', droppedFile);
+        await api(`/items/${made.id}/file`, { method: 'POST', form });
+      }
+      setNotice('Book uploaded.');
+      setDroppedFile(null);
+      rl();
+    } catch (error) {
+      if (createdId) {
+        try { await api(`/items/${createdId}`, { method: 'DELETE' }); } catch { /* best-effort draft cleanup */ }
+      }
+      setNotice('');
+      setMsg(msgOf(error));
+    }
   };
 
   return (
@@ -530,6 +559,7 @@ export function Books(_props: { me?: any }) {
       )}
 
       <Err e={msg} />
+      <Okay text={notice} />
 
       {/* Clean aligned 40px toolbar */}
       <div className="bk-toolbar">
@@ -621,6 +651,12 @@ export function Books(_props: { me?: any }) {
                 <span className="fd-count">{unfiled.length} book{unfiled.length === 1 ? '' : 's'}</span>
               </span>
             </button>
+            <div className="fd-menu" onClick={e => e.stopPropagation()}>
+              <ActionMenu
+                name="Unsorted"
+                actions={[{ label: 'Open', onClick: () => setUnsortedOpen(true) }]}
+              />
+            </div>
           </div>
         )}
         extraRow={!searching && atRoot && !inUnsorted && unfiled.length > 0 && (
@@ -636,7 +672,10 @@ export function Books(_props: { me?: any }) {
             <td className="fd-td-count">{unfiled.length} book{unfiled.length === 1 ? '' : 's'}</td>
             <td className="fd-td-acts">
               <div className="fd-row-acts">
-                <button type="button" className="pill alt sm" onClick={() => setUnsortedOpen(true)}>Open</button>
+                <ActionMenu
+                  name="Unsorted"
+                  actions={[{ label: 'Open', onClick: () => setUnsortedOpen(true) }]}
+                />
               </div>
             </td>
           </tr>
@@ -689,7 +728,13 @@ export function Books(_props: { me?: any }) {
             </div>
           ) : (
             <div className="bk-table-wrap">
-              <table className="bk-table">
+              <table className={`bk-table${searching ? ' bk-table--search' : ''}`}>
+                <colgroup>
+                  <col className="bk-col-name" />
+                  {searching && <col className="bk-col-folder" />}
+                  <col className="bk-col-added" />
+                  <col className="bk-col-actions" />
+                </colgroup>
                 <thead>
                   <tr>
                     <th>Name</th>
@@ -719,13 +764,21 @@ export function Books(_props: { me?: any }) {
         </section>
       )}
 
+      {dropPrompt && droppedFile && (
+        <ExternalDropDestination
+          br={br}
+          fileName={droppedFile.name}
+          noun="book"
+          initialFolderId={droppedFolderId}
+          onClose={() => { setDropPrompt(false); setDroppedFile(null); }}
+          onChoose={folderId => { void uploadDroppedBook(folderId); }}
+        />
+      )}
       {adding && (
         <AddBook
-          key={droppedFile?.name ?? 'manual'}
           br={br}
-          initialFile={droppedFile}
-          onClose={() => { setAdding(false); setDroppedFile(null); }}
-          onDone={note => { setMsg(note ?? ''); rl(); }}
+          onClose={() => setAdding(false)}
+          onDone={note => { setNotice(note ?? ''); setMsg(''); rl(); }}
         />
       )}
       {renaming && (

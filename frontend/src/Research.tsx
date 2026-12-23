@@ -7,7 +7,7 @@ import { ActionMenu, Dropdown, FieldCombobox, type DropdownOption, type FieldGro
 import { mergeFieldGroups } from './researchFields';
 import { RenameItem, deleteItem } from './ResourceCard';
 import { Err, L, LoadError, Modal, Okay, SHARE_CONFIRM, ShareConsent, msgOf, openMyFile, prefetchMyFile, tagList } from './shared';
-import { Crumbs, FolderGlyph, FolderHero, FolderSelect, FolderTiles, dragProps, useFolderBrowser, type Browser, type FolderView } from './Folders';
+import { Crumbs, ExternalDropDestination, FolderGlyph, FolderHero, FolderSelect, FolderTiles, dragProps, pathOf, useFolderBrowser, type Browser, type FolderView } from './Folders';
 import { Icon } from './icons';
 import './resources.css';
 import './research.css';
@@ -150,7 +150,6 @@ function PaperModal({ p, br, onClose, onChanged }: { p: Paper; br: Browser; onCl
     finally { setBusy(false); }
   };
   const read = async () => { try { await openMyFile(p.id); setMsg(''); } catch (e) { setMsg(msgOf(e)); } };
-  const detach = async () => { try { await api(`/items/${p.id}/file`, { method: 'DELETE' }); setHasFile(false); setFileStatus(null); setFileId(null); onChanged(); } catch (e) { setMsg(msgOf(e)); } };
   const deleteFile = async () => {
     if (!fileId) return;
     if (hasFile && !window.confirm('Permanently delete this stored file? This cannot be undone.')) return;
@@ -166,7 +165,7 @@ function PaperModal({ p, br, onClose, onChanged }: { p: Paper; br: Browser; onCl
         setFileId(null);
         setStatus('File permanently deleted.');
       } else {
-        setStatus('File deletion is queued. Use Check deletion to confirm completion.');
+        setStatus('File deletion is queued and will complete shortly.');
       }
       onChanged();
     } catch (e) { setMsg(msgOf(e)); }
@@ -201,11 +200,10 @@ function PaperModal({ p, br, onClose, onChanged }: { p: Paper; br: Browser; onCl
               {fileStatus === 'ready' ? 'File available. You can send it in one tap.' : fileStatus === 'quarantined' ? 'Legacy file unavailable' : 'File unavailable'}
             </span>
             {fileStatus === 'ready' && <button className="pill sm" onClick={read}>Open &amp; read</button>}
-            <button className="x" onClick={detach}>Remove file</button>
-            {fileId && <button className="pill alt sm" disabled={busy} onClick={() => { void deleteFile(); }}>Delete file permanently</button>}
+            {fileId && <button className="pill alt sm" disabled={busy} onClick={() => { void deleteFile(); }}>Delete file</button>}
           </>
         ) : fileId ? (
-          <button className="pill alt sm" disabled={busy} onClick={() => { void deleteFile(); }}>Check deletion</button>
+          <button className="pill alt sm" disabled={busy} onClick={() => { void deleteFile(); }}>Delete file</button>
         ) : (
           <label className="resource-file-picker">Choose file<input type="file" hidden disabled={busy} onChange={e => { attach(e.target.files?.[0]); e.currentTarget.value = ''; }} /></label>
         )}
@@ -224,13 +222,14 @@ function PaperModal({ p, br, onClose, onChanged }: { p: Paper; br: Browser; onCl
 }
 
 /* ---------- Add a paper: choose the file first, StudyPath reads title, authors and year from it ---------- */
-function AddPaper({ groups, br, initialFile, onClose, onDone }: {
-  groups: FieldGroup[]; br: Browser; initialFile?: File | null; onClose: () => void; onDone: (note?: string) => void;
+function AddPaper({ groups, br, initialFile, initialFolderId, onClose, onDone }: {
+  groups: FieldGroup[]; br: Browser; initialFile?: File | null; initialFolderId?: number | null; onClose: () => void; onDone: (note?: string) => void;
 }) {
-  const [f, setF] = useState({ title: '', author: '', year: '', venue: '' as '' | 'Journal' | 'Conference', field: '', tags: '' });
+  const [f, setF] = useState({ title: '', author: '', year: '', venue: '' as '' | 'Journal' | 'Conference', field: '', tags: '', doi: '' });
   const [file, setFile] = useState<File | null>(null), [agreed, setAgreed] = useState(false), [err, setErr] = useState(''), [busy, setBusy] = useState(false), [reading, setReading] = useState(false), [hint, setHint] = useState('');
   const [createdId, setCreatedId] = useState<number | null>(null);
   const multipart = useMultipartUpload();
+  const folderId = initialFolderId === undefined ? br.curId : initialFolderId;
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value });
 
   /* Choosing the file fills Title, Authors, Year and Journal / Conference. The DOI is made by the server when the paper is saved. */
@@ -239,7 +238,13 @@ function AddPaper({ groups, br, initialFile, onClose, onDone }: {
     if (!picked) return;
     setReading(true); // the Add button waits for this quietly (no message), so the form is never saved half-filled
     const g = await guessPaper(picked);
-    setF(cur => ({ ...cur, title: g.title || cur.title, author: g.author || cur.author, year: g.year ? String(g.year) : cur.year, venue: g.venueType || cur.venue }));
+    setF(cur => ({ ...cur,
+      title: g.title || cur.title,
+      author: g.author || cur.author,
+      year: g.year ? String(g.year) : cur.year,
+      venue: g.venueType || cur.venue,
+      doi: g.doi || cur.doi,
+    }));
     setHint(g.title ? 'Title, authors and year were read from the paper. Please check them.' : 'Could not read details from this file. Please type them in.');
     setReading(false);
   };
@@ -256,7 +261,7 @@ function AddPaper({ groups, br, initialFile, onClose, onDone }: {
     try {
       const made = createdId ? { id: createdId } : await api('/items', { method: 'POST', body: {
         kind: 'paper', title, author: f.author, field: f.field.trim(), publication_name: f.venue,
-        year: year ? +year : undefined, tags: tagList(f.tags), folder_id: br.curId, // no DOI sent: the server generates a unique one
+        year: year ? +year : undefined, tags: tagList(f.tags), folder_id: folderId, doi: cleanDoi(f.doi) || undefined,
       } });
       if (!createdId) setCreatedId(made.id);
       if (file) {
@@ -285,18 +290,22 @@ function AddPaper({ groups, br, initialFile, onClose, onDone }: {
   return (
     <Modal onClose={onClose} label="Add a paper">
       <h3>Add a paper</h3>
-      <small className="c fd-hint">Saving into: {[br.rootLabel, ...br.trail.map(x => x.name)].join(' › ')}</small>
+      <small className="c fd-hint">Saving into: {folderId === null ? br.rootLabel : [br.rootLabel, ...pathOf(br.map, folderId).map(x => x.name)].join(' › ')}</small>
 
       <div className="resource-file-row">
-        <span>Upload the paper (PDF):</span>
-        <label className="resource-file-picker">Choose file<input type="file" accept="application/pdf,.pdf" onChange={e => { const picked = e.target.files?.[0] ?? null; e.currentTarget.value = ''; void pickFile(picked); }} /></label>
-        <span className="resource-file-name">{file?.name || 'No file chosen'}</span>
+        {file
+          ? <span className="resource-file-name">{file.name}</span>
+          : (
+            <>
+              <span>Upload the paper (PDF):</span>
+              <label className="resource-file-picker">Choose file<input type="file" accept="application/pdf,.pdf" onChange={e => { const picked = e.target.files?.[0] ?? null; e.currentTarget.value = ''; void pickFile(picked); }} /></label>
+            </>
+          )}
       </div>
-      {file && <ShareConsent checked={agreed} onChange={setAgreed} />}
       {hint && !reading && <small className="c fd-hint">{hint}</small>}
 
       <label className="lbl" htmlFor="paper-doi">DOI</label>
-      <input id="paper-doi" className="rh-doi-auto" value="" readOnly disabled placeholder="Generated automatically when you add the paper" />
+      <input id="paper-doi" value={f.doi} onChange={e => setF(cur => ({ ...cur, doi: e.target.value }))} placeholder="Optional — enter DOI or DOI URL" />
       <input placeholder="Title *" aria-label="Title" value={f.title} onChange={set('title')} />
       <input placeholder="Author(s), separate with ;  e.g. Vaswani, A.; Shazeer, N." aria-label="Authors" value={f.author} onChange={set('author')} />
       <div className="mrow">
@@ -306,6 +315,7 @@ function AddPaper({ groups, br, initialFile, onClose, onDone }: {
       <FieldCombobox label="Field" value={f.field} groups={groups} placeholder="Field (choose from the list or type your own)" onChange={v => setF(cur => ({ ...cur, field: v }))} />
       <label className="lbl" htmlFor="paper-keywords">Keywords (comma separated, max 8)</label>
       <input id="paper-keywords" placeholder="transformers, survey, thesis" value={f.tags} onChange={set('tags')} />
+      {file && <ShareConsent checked={agreed} onChange={setAgreed} />}
 
       <Err e={err} />
       <div className="bk-modal-acts">
@@ -322,7 +332,6 @@ function PaperCard({ p, where, onFav, onRead, onDetails, onEdit, onDelete }: {
   p: Paper; where: string; onFav: () => void; onRead: () => Promise<void>;
   onDetails: () => void; onEdit: () => void; onDelete: () => void;
 }) {
-  const [opening, setOpening] = useState(false);
   const ready = p.has_file && p.file_status === 'ready';
   const pillLabel = ready ? 'PDF' : p.file_status === 'quarantined' ? 'Legacy' : 'No file';
   const meta = metaLine(p);
@@ -336,7 +345,11 @@ function PaperCard({ p, where, onFav, onRead, onDetails, onEdit, onDelete }: {
             <DocGlyph size={20} />
           </span>
           <div className="bk-card__info">
-            <b className="bk-card__title" title={p.title}>{p.title}</b>
+            {ready ? (
+              <button type="button" className="bk-card__title bk-card__open" title={p.title} onClick={() => { void onRead(); }}>{p.title}</button>
+            ) : (
+              <b className="bk-card__title" title={p.title}>{p.title}</b>
+            )}
             <span className="bk-card__meta">
               <span className={'bk-card__pill' + (ready ? ' ready' : '')}>{pillLabel}</span>
               {where
@@ -344,16 +357,26 @@ function PaperCard({ p, where, onFav, onRead, onDetails, onEdit, onDelete }: {
                 : <span>{shortDate(p.added_at)}</span>}
             </span>
           </div>
-          <button
-            type="button"
-            className={'bk-star' + (p.is_favorite ? ' on' : '')}
-            aria-pressed={p.is_favorite}
-            aria-label="Favourite"
-            title={p.is_favorite ? 'Remove favourite' : 'Add to favourites'}
-            onClick={onFav}
-          >
-            {p.is_favorite ? '★' : '☆'}
-          </button>
+          <div className="bk-card__top-actions">
+            <button
+              type="button"
+              className={'bk-star' + (p.is_favorite ? ' on' : '')}
+              aria-pressed={p.is_favorite}
+              aria-label="Favourite"
+              title={p.is_favorite ? 'Remove favourite' : 'Add to favourites'}
+              onClick={onFav}
+            >
+              {p.is_favorite ? '★' : '☆'}
+            </button>
+            <ActionMenu
+              name={p.title}
+              actions={[
+                { label: 'Details', onClick: onDetails },
+                { label: 'Edit name', onClick: onEdit },
+                { label: 'Delete', onClick: onDelete, danger: true },
+              ]}
+            />
+          </div>
         </div>
 
         <span className="rh-card__author" title={meta}>{meta}</span>
@@ -366,30 +389,6 @@ function PaperCard({ p, where, onFav, onRead, onDetails, onEdit, onDelete }: {
           </div>
         )}
       </div>
-
-      <div className="bk-card__acts">
-        {ready && (
-          <button
-            type="button"
-            className="pill sm bk-card__read"
-            disabled={opening}
-            onMouseEnter={() => prefetchMyFile(p.id)}
-            onFocus={() => prefetchMyFile(p.id)}
-            onTouchStart={() => prefetchMyFile(p.id)}
-            onClick={async () => { setOpening(true); await onRead(); setOpening(false); }}
-          >
-            {opening ? 'Opening…' : 'Read'}
-          </button>
-        )}
-        <button type="button" className="pill alt sm" onClick={onDetails}>Details</button>
-        <ActionMenu
-          name={p.title}
-          actions={[
-            { label: 'Edit name', onClick: onEdit },
-            { label: 'Delete', onClick: onDelete, danger: true },
-          ]}
-        />
-      </div>
     </article>
   );
 }
@@ -399,7 +398,6 @@ function PaperRow({ p, where, showWhere, onFav, onRead, onDetails, onEdit, onDel
   p: Paper; where: string; showWhere: boolean; onFav: () => void; onRead: () => Promise<void>;
   onDetails: () => void; onEdit: () => void; onDelete: () => void;
 }) {
-  const [opening, setOpening] = useState(false);
   const ready = p.has_file && p.file_status === 'ready';
   const meta = metaLine(p);
 
@@ -410,7 +408,11 @@ function PaperRow({ p, where, showWhere, onFav, onRead, onDetails, onEdit, onDel
           <DocGlyph size={16} />
         </span>
         <div className="rh-td-text">
-          <span className="bk-td-title" title={p.title}>{p.title}</span>
+          {ready ? (
+            <button type="button" className="bk-td-title bk-td-open" title={p.title} onClick={() => { void onRead(); }}>{p.title}</button>
+          ) : (
+            <span className="bk-td-title" title={p.title}>{p.title}</span>
+          )}
           <span className="rh-td-sub" title={meta}>{meta}</span>
         </div>
       </td>
@@ -427,23 +429,10 @@ function PaperRow({ p, where, showWhere, onFav, onRead, onDetails, onEdit, onDel
           >
             {p.is_favorite ? '★' : '☆'}
           </button>
-          {ready && (
-            <button
-              type="button"
-              className="pill sm"
-              disabled={opening}
-              onMouseEnter={() => prefetchMyFile(p.id)}
-              onFocus={() => prefetchMyFile(p.id)}
-              onTouchStart={() => prefetchMyFile(p.id)}
-              onClick={async () => { setOpening(true); await onRead(); setOpening(false); }}
-            >
-              {opening ? 'Opening…' : 'Read'}
-            </button>
-          )}
-          <button type="button" className="pill alt sm" onClick={onDetails}>Details</button>
           <ActionMenu
             name={p.title}
             actions={[
+              { label: 'Details', onClick: onDetails },
               { label: 'Edit name', onClick: onEdit },
               { label: 'Delete', onClick: onDelete, danger: true },
             ]}
@@ -468,6 +457,8 @@ export function Research(_props: { me?: any }) {
   const [renaming, setRenaming] = useState<Paper | null>(null);
   const [msg, setMsg] = useState('');
   const [droppedFile, setDroppedFile] = useState<File | null>(null);
+  const [dropPrompt, setDropPrompt] = useState(false);
+  const [droppedFolderId, setDroppedFolderId] = useState<number | null>(null);
 
   const changeView = (next: FolderView) => {
     setView(next);
@@ -535,15 +526,18 @@ export function Research(_props: { me?: any }) {
     const file = e.dataTransfer.files?.[0];
     if (!file) return;
     e.preventDefault();
-    if (!inFolder) {
-      setMsg('Open a folder first to drop a paper into it.');
-      return;
-    }
     if (!/\.pdf$/i.test(file.name)) {
       setMsg('Research papers must be PDF files.');
       return;
     }
+    if (!inFolder) {
+      setDroppedFile(file);
+      setDroppedFolderId(null);
+      setDropPrompt(true);
+      return;
+    }
     setDroppedFile(file);
+    setDroppedFolderId(null);
     setAdding(true);
   };
 
@@ -712,6 +706,12 @@ export function Research(_props: { me?: any }) {
                 <span className="fd-count">{unfiled.length} paper{unfiled.length === 1 ? '' : 's'}</span>
               </span>
             </button>
+            <div className="fd-menu" onClick={e => e.stopPropagation()}>
+              <ActionMenu
+                name="Unsorted"
+                actions={[{ label: 'Open', onClick: () => setUnsortedOpen(true) }]}
+              />
+            </div>
           </div>
         )}
         extraRow={!searching && atRoot && !inUnsorted && unfiled.length > 0 && (
@@ -727,7 +727,10 @@ export function Research(_props: { me?: any }) {
             <td className="fd-td-count">{unfiled.length} paper{unfiled.length === 1 ? '' : 's'}</td>
             <td className="fd-td-acts">
               <div className="fd-row-acts">
-                <button type="button" className="pill alt sm" onClick={() => setUnsortedOpen(true)}>Open</button>
+                <ActionMenu
+                  name="Unsorted"
+                  actions={[{ label: 'Open', onClick: () => setUnsortedOpen(true) }]}
+                />
               </div>
             </td>
           </tr>
@@ -780,7 +783,13 @@ export function Research(_props: { me?: any }) {
             </div>
           ) : (
             <div className="bk-table-wrap">
-              <table className="bk-table">
+              <table className={`bk-table${searching ? ' bk-table--search' : ''}`}>
+                <colgroup>
+                  <col className="bk-col-name" />
+                  {searching && <col className="bk-col-folder" />}
+                  <col className="bk-col-added" />
+                  <col className="bk-col-actions" />
+                </colgroup>
                 <thead>
                   <tr>
                     <th>Name</th>
@@ -810,13 +819,28 @@ export function Research(_props: { me?: any }) {
         </section>
       )}
 
+      {dropPrompt && droppedFile && (
+        <ExternalDropDestination
+          br={br}
+          fileName={droppedFile.name}
+          noun="paper"
+          onClose={() => { setDropPrompt(false); setDroppedFile(null); }}
+          onChoose={folderId => {
+            setDroppedFolderId(folderId);
+            setDropPrompt(false);
+            setAdding(true);
+          }}
+        />
+      )}
+
       {adding && (
         <AddPaper
-          key={droppedFile?.name ?? 'manual'}
+          key={`${droppedFile?.name ?? 'manual'}-${droppedFolderId ?? br.curId ?? 'root'}`}
           groups={fieldGroups}
           br={br}
           initialFile={droppedFile}
-          onClose={() => { setAdding(false); setDroppedFile(null); }}
+          initialFolderId={droppedFolderId !== null ? droppedFolderId : br.curId}
+          onClose={() => { setAdding(false); setDroppedFile(null); setDroppedFolderId(null); }}
           onDone={note => { setMsg(note ?? ''); rl(); }}
         />
       )}

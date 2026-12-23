@@ -125,7 +125,7 @@ function useDismiss(
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
-    const down = (e: MouseEvent) => {
+    const down = (e: MouseEvent | TouchEvent) => {
       const target = e.target as Node;
       if (
         !ref.current?.contains(target) &&
@@ -137,9 +137,11 @@ function useDismiss(
       if (e.key === "Escape") onClose();
     };
     document.addEventListener("mousedown", down);
+    document.addEventListener("touchstart", down);
     document.addEventListener("keydown", key);
     return () => {
       document.removeEventListener("mousedown", down);
+      document.removeEventListener("touchstart", down);
       document.removeEventListener("keydown", key);
     };
   }, [open]);
@@ -788,9 +790,14 @@ function Thread({
       const menu = messageMenuPortalRef.current;
       if (!anchor || !menu) return;
       const anchorRect = anchor.getBoundingClientRect();
+      const vv = window.visualViewport;
+      const vh = vv?.height ?? window.innerHeight;
+      const vt = vv?.offsetTop ?? 0;
+      const vw = vv?.width ?? window.innerWidth;
+      const vl = vv?.offsetLeft ?? 0;
       if (
-        anchorRect.bottom < 8 ||
-        anchorRect.top > window.innerHeight - 8
+        anchorRect.bottom < vt + 8 ||
+        anchorRect.top > vt + vh - 8
       ) {
         setMessageMenuId(null);
         return;
@@ -798,17 +805,17 @@ function Thread({
       const menuRect = menu.getBoundingClientRect();
       const topAbove = anchorRect.top - menuRect.height - 8;
       const top = Math.max(
-        8,
-        topAbove >= 8
+        vt + 8,
+        topAbove >= vt + 8
           ? topAbove
-          : Math.min(anchorRect.bottom + 8, window.innerHeight - menuRect.height - 8),
+          : Math.min(anchorRect.bottom + 8, vt + vh - menuRect.height - 8),
       );
+      const preferredLeft = anchorRect.left > vl + vw / 2
+        ? anchorRect.right - menuRect.width
+        : anchorRect.left;
       const left = Math.max(
-        8,
-        Math.min(
-          anchorRect.right - menuRect.width,
-          window.innerWidth - menuRect.width - 8,
-        ),
+        vl + 8,
+        Math.min(preferredLeft, vl + vw - menuRect.width - 8),
       );
       setMessageMenuPosition((current) =>
         current.top === top && current.left === left
@@ -819,9 +826,13 @@ function Thread({
     positionMenu();
     window.addEventListener("resize", positionMenu);
     window.addEventListener("scroll", positionMenu, true);
+    window.visualViewport?.addEventListener("resize", positionMenu);
+    window.visualViewport?.addEventListener("scroll", positionMenu);
     return () => {
       window.removeEventListener("resize", positionMenu);
       window.removeEventListener("scroll", positionMenu, true);
+      window.visualViewport?.removeEventListener("resize", positionMenu);
+      window.visualViewport?.removeEventListener("scroll", positionMenu);
     };
   }, [messageMenuId]);
 
@@ -889,7 +900,12 @@ function Thread({
 
   const list: any[] = useMemo(() => [...L(msgs), ...pending], [msgs, pending]);
   const lastId = list.length ? list[list.length - 1].id : null;
+  const prevUidRef = useRef(uid);
   useLayoutEffect(() => {
+    if (prevUidRef.current !== uid) {
+      prevUidRef.current = uid;
+      stick.current = true;
+    }
     const b = boxRef.current;
     if (b && stick.current) b.scrollTop = b.scrollHeight;
   }, [lastId, list.length, uid]);
@@ -1740,11 +1756,13 @@ function Thread({
                       aria-haspopup="menu"
                       aria-expanded={messageMenuId === String(m.id)}
                       onClick={(event) => {
+                        event.stopPropagation();
                         if (messageMenuId === String(m.id)) {
                           setMessageMenuId(null);
                           return;
                         }
                         messageMenuAnchorRef.current = event.currentTarget;
+                        setActiveMessageActionsId(String(m.id));
                         setMessageMenuId(String(m.id));
                       }}
                     >

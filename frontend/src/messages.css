@@ -142,7 +142,7 @@
 .m-iconbtn--plus{width:42px;height:42px;background:var(--pill);color:#fff}
 .m-iconbtn--plus:hover{background:var(--pill-hover,var(--pill));filter:brightness(1.06)}
 .m-thread{position:relative;display:flex;flex:1;flex-direction:column;min-width:0;min-height:0}
-.m-copy-toast{position:fixed;z-index:40;right:28px;top:82px;padding:8px 13px;border-radius:999px;background:#20272d;color:#fff;border:1px solid rgba(255,255,255,.18);box-shadow:0 8px 24px rgba(0,0,0,.22);font-size:13px;font-weight:800;pointer-events:none;animation:rise .18s ease}
+.m-copy-toast{position:fixed;z-index:130;right:28px;top:82px;padding:8px 13px;border-radius:999px;background:#20272d;color:#fff;border:1px solid rgba(255,255,255,.18);box-shadow:0 8px 24px rgba(0,0,0,.22);font-size:13px;font-weight:800;pointer-events:none;animation:rise .18s ease}
 .m-share-save-toast{position:fixed;z-index:40;left:50%;bottom:24px;transform:translateX(-50%);padding:9px 14px;border-radius:999px;background:#16703a;color:#fff;box-shadow:0 8px 24px rgba(0,0,0,.22);font-size:13px;font-weight:800;pointer-events:none;animation:rise .18s ease}
 .m-thread__head{display:flex;align-items:center;gap:12px;padding:10px 14px;border-bottom:1px solid var(--line);background:var(--bar);box-shadow:0 1px 6px rgba(0,60,90,.06);position:relative;z-index:2}
 .m-thread__who{flex:1;min-width:0}
@@ -167,7 +167,7 @@
 .m-notice{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:11px 16px;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--pill) 9%,var(--mbox));color:var(--ink)}
 .m-notice--ask{background:color-mix(in srgb,var(--pill) 20%,var(--mbox))}
 .m-notice--no{background:color-mix(in srgb,#d23b3b 14%,var(--mbox))}
-.m-notice__t{flex:1;min-width:220px}
+.m-notice__t{flex:1;min-width:0}
 .m-notice__t b{display:block}
 .m-notice__t small{display:block;opacity:.8;font-size:12.5px;line-height:1.4;margin-top:2px;max-width:560px}
 .m-notice__a{display:flex;gap:6px;flex-wrap:wrap}
@@ -194,15 +194,15 @@
 .m-bub.rich .m-bub__text{padding:2px 7px 3px}
 .m-bub__text{white-space:pre-wrap}
 .m-bub__removed{font-style:italic;opacity:.72}
-.m-bub__reply{display:flex;flex-direction:column;gap:2px;max-width:320px;margin:0 0 6px;padding:5px 8px;border-left:3px solid currentColor;border-radius:4px;background:rgba(255,255,255,.16);font-size:12px;opacity:.9}
+.m-bub__reply{display:flex;flex-direction:column;gap:2px;max-width:min(320px,100%);margin:0 0 6px;padding:5px 8px;border-left:3px solid currentColor;border-radius:4px;background:rgba(255,255,255,.16);font-size:12px;opacity:.9}
 .m-bub__reply span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:.85}
 .m-bub__actions{position:absolute;left:100%;top:50%;z-index:20;display:flex;align-items:center;gap:6px;padding:0 0 0 8px;border:0;background:transparent;color:var(--ink);transform:translateY(-50%);opacity:0;visibility:hidden;pointer-events:none;transition:opacity .12s ease,visibility .12s ease}
 .m-bub.me .m-bub__actions{left:auto;right:100%;padding:0 8px 0 0}
 .m-bub:hover .m-bub__actions,.m-bub:focus-within .m-bub__actions,.m-bub--actions-active .m-bub__actions{opacity:1;visibility:visible;pointer-events:auto}
-.m-bub__more{display:flex;align-items:center;justify-content:center;width:32px;height:32px;border:1px solid var(--line);border-radius:50%;padding:0;background:var(--mbox);color:var(--ink);box-shadow:0 2px 8px rgba(0,0,0,.12);cursor:pointer;transition:background .12s ease,transform .12s ease}
+.m-bub__more{display:flex;align-items:center;justify-content:center;width:32px;height:32px;border:1px solid var(--line);border-radius:50%;padding:0;background:var(--mbox);color:var(--ink);box-shadow:0 2px 8px rgba(0,0,0,.12);cursor:pointer;touch-action:manipulation;transition:background .12s ease,transform .12s ease}
 .m-bub__more:hover,.m-bub__more:focus-visible,.m-bub__more[aria-expanded=true]{background:var(--soft);outline:none;transform:scale(1.05)}
 .m-message-menu{position:fixed;z-index:1000;min-width:190px;max-width:calc(100vw - 16px);max-height:calc(100dvh - 16px);overflow-y:auto;padding:8px;border:1px solid color-mix(in srgb,var(--line) 75%,#667085);border-radius:17px;background:var(--mbox);box-shadow:0 12px 30px rgba(18,35,30,.24);color:var(--ink);transform-origin:top right;animation:m-message-pop .12s ease-out}
-.m-message-menu button{position:relative;z-index:1;display:flex;align-items:center;width:100%;min-height:42px;border:0;border-radius:9px;padding:10px 13px;background:transparent;color:inherit;font:inherit;font-size:15px;font-weight:600;line-height:1.3;text-align:left;white-space:nowrap;cursor:pointer}
+.m-message-menu button{position:relative;z-index:1;display:flex;align-items:center;width:100%;min-height:44px;border:0;border-radius:9px;padding:10px 13px;background:transparent;color:inherit;font:inherit;font-size:15px;font-weight:600;line-height:1.3;text-align:left;white-space:nowrap;cursor:pointer;touch-action:manipulation}
 .m-message-menu button:hover,.m-message-menu button:focus-visible{background:var(--soft);outline:none}
 .m-message-menu .m-message-menu__danger{color:#c43c3c}
 .m-message-menu__unsend{margin-top:6px;border-top:1px solid var(--line)!important;border-radius:0 0 9px 9px!important}
@@ -216,13 +216,13 @@
 .m-bub__file small{opacity:.8;text-decoration:underline}
 
 /* shared PDF / note cards */
-.m-share{border:1px solid var(--line);background:rgba(255,255,255,.2);border-radius:14px;padding:9px 11px;margin:2px 0 6px;min-width:230px}
+.m-share{border:1px solid var(--line);background:rgba(255,255,255,.2);border-radius:14px;padding:9px 11px;margin:2px 0 6px;min-width:min(230px,100%);max-width:100%;box-sizing:border-box}
 .m-bub:not(.me) .m-share{background:var(--mbox)}
 .m-share--book{border-left:4px solid #e0a43a}
 .m-share--note{border-left:4px solid #4aa3d6}
 .m-share--paper{border-left:4px solid #8b6bd1}
 .m-share__top{display:flex;flex-direction:column;gap:2px;font-size:13.5px}
-.m-share__file{font-size:12.5px;opacity:.85;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:360px}
+.m-share__file{font-size:12.5px;opacity:.85;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:min(360px,100%)}
 .m-share__ro{display:block;font-size:12px;opacity:.9;margin-top:4px}
 .m-share__acts{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-top:6px}
 .m-share__acts .pill.sm{margin:0}
@@ -279,8 +279,12 @@
 .m-forward__contact:disabled{opacity:.6;cursor:wait}
 .m-forward__empty{padding:10px 2px;text-align:center;opacity:.7}
 @media (pointer:coarse){
-  .m-bub:hover .m-bub__actions{opacity:0;visibility:hidden;pointer-events:none}
+  /* Keep the three dots and reply button visible and tappable on phones (no hidden first-tap requirement). */
+  .m-bub__actions{gap:4px;padding:0 0 0 6px;opacity:.78;visibility:visible;pointer-events:auto}
+  .m-bub.me .m-bub__actions{padding:0 6px 0 0}
   .m-bub:focus-within .m-bub__actions,.m-bub--actions-active .m-bub__actions{opacity:1;visibility:visible;pointer-events:auto}
+  .m-bub{max-width:calc(100% - 76px)}
+  .m-bub__more{width:32px;height:32px}
 }
 .m-device{width:100%;margin:6px 0 4px}
 
@@ -298,16 +302,28 @@
   .m-grid{grid-template-columns:1fr;height:calc(100dvh - 165px);border-radius:16px}
   .m-grid.has-thread .m-side{display:none}
   .m-grid:not(.has-thread) .m-main{display:none}
-  .m-side{border-right:0}
+  .m-side{border-right:0;padding:12px}
+  .m-search input{font-size:16px}
   .m-thread__back{display:flex}
-  .m-bub{max-width:calc(100% - 84px)}
+  .m-thread__head{padding:calc(10px + env(safe-area-inset-top,0px)) 10px 10px;gap:8px}
+  .m-thread__body{padding:12px 10px}
+  .m-bub{max-width:calc(100% - 78px)}
+  .m-bub__actions{gap:4px;padding:0 0 0 6px;opacity:.82;visibility:visible;pointer-events:auto}
+  .m-bub.me .m-bub__actions{padding:0 6px 0 0}
   .m-bub__more{width:32px;height:32px}
+  .m-share{min-width:0;width:100%}
+  .m-share__file{max-width:100%}
+  .m-composer{padding:8px 8px calc(8px + env(safe-area-inset-bottom,0px))}
+  .m-composer__box{gap:4px}
+  .m-iconbtn--plus{width:38px;height:38px}
+  .m-send{width:38px;height:38px}
   /* an open chat takes the whole screen (like Messenger) and is as tall as the VISIBLE area,
      so the message box always sits right on top of the keyboard */
   .m-grid.has-thread{position:fixed;left:0;right:0;top:var(--m-vt,0px);height:var(--m-vh,100dvh);z-index:60;border:0;border-radius:0;margin:0;background:var(--mbox);backdrop-filter:none}
-  .m-field textarea{font-size:16px} /* 16px stops iPhones zooming the page when the box is tapped */
+  .m-field textarea{font-size:16px;padding:9px 12px} /* 16px stops iPhones zooming the page when the box is tapped */
   /* the + menu becomes a sheet that slides up from the bottom */
-  .m-menu--up{position:fixed;left:8px;right:8px;bottom:calc(66px + env(safe-area-inset-bottom,0px));min-width:0;max-height:70vh;overflow-y:auto}
+  .m-menu--up{position:fixed;z-index:85;left:8px;right:8px;bottom:calc(66px + env(safe-area-inset-bottom,0px));min-width:0;max-height:70dvh;overflow-y:auto}
+  .m-menu--down{max-width:calc(100vw - 16px);min-width:min(260px,calc(100vw - 24px))}
 }
 @media(max-width:560px){
   .m-steps{grid-template-columns:1fr}
@@ -326,7 +342,7 @@ html:has(.m-wrap),body:has(.m-wrap){overflow:hidden}
 .m-thread__body{overflow-anchor:none}
 /* notices float above the page, so they never push the message box away */
 .m-wrap>.m-toast{position:absolute;z-index:70;top:10px;left:50%;transform:translateX(-50%);margin:0;width:max-content;max-width:calc(100% - 24px);animation:none}
-.m-wrap .m-copy-toast{position:absolute;right:auto;left:50%;top:auto;bottom:84px;transform:translateX(-50%);animation:none}
+.m-wrap .m-copy-toast{position:absolute;z-index:130;right:auto;left:50%;top:auto;bottom:calc(92px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);animation:none}
 .m-share-save-toast{z-index:130;animation:none}
 .m-composer__box--editing>.m-pop,.m-composer__box--editing>.m-iconbtn--tool{display:none}
 @media(max-width:860px){

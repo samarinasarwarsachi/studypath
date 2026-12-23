@@ -630,16 +630,18 @@ export default function App() {
         .catch(() => {});
 
     // Unread chats + message requests waiting for my answer (the badge on the message icon).
-    const pollDm = () =>
+    const pollDm = () => {
+      const openPartner = window.location.pathname.match(/^\/messages\/([^/]+)/)?.[1] || '';
       Promise.all([api("/inbox"), api("/message-requests?dir=to")])
         .then(([inbox, requests]: any[]) =>
           setDmCount(
             (Array.isArray(inbox)
-              ? inbox.filter((c: any) => isUnread(me?.id, c)).length
+              ? inbox.filter((c: any) => c.partner_id !== openPartner && isUnread(me?.id, c)).length
               : 0) + (Array.isArray(requests) ? requests.length : 0),
           ),
         )
         .catch(() => {});
+    };
 
     poll();
     pollDm();

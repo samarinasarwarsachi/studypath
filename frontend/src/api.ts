@@ -101,7 +101,7 @@ const refreshOnce = async (): Promise<boolean> => {
     }
   }
 
-  const res = await fetch(`${API_BASE_URL}/auth/refresh`, {
+  const res = await fetchWithTimeout(`${API_BASE_URL}/auth/refresh`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ refresh_token: localStorage.refresh || '' }),
@@ -136,6 +136,23 @@ const refresh = () => (refreshing ??= (async () => {
   .finally(() => {
     refreshing = null;
   }));
+
+const API_REQUEST_TIMEOUT_MS = 30_000;
+
+async function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), API_REQUEST_TIMEOUT_MS);
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } catch (error) {
+    if (controller.signal.aborted) {
+      throw new Error('Request timed out. Please check your connection and try again.');
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
 
 export const api = async <T = any>(
   path: string,
@@ -188,7 +205,7 @@ const requestApi = async <T>(
 
   if (body) h['Content-Type'] = 'application/json';
 
-  const res = await fetch(`${API_BASE_URL}${path}`, {
+  const res = await fetchWithTimeout(`${API_BASE_URL}${path}`, {
     method,
     headers: h,
     body: form || (body && JSON.stringify(body)),

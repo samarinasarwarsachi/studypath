@@ -440,7 +440,7 @@ export function PdfReader({ src, fileName }: { src: string; fileName: string }) 
   const [activeNote, setActiveNote] = useState<string | null>(null);   // the text box that was clicked: colour changes go to it
   const pagesEl = useRef<HTMLDivElement>(null);
   const [confirmClear, setConfirmClear] = useState(false);
-  const [pickerAt, setPickerAt] = useState<{ bottom: number; left: number } | null>(null);
+  const [pickerAt, setPickerAt] = useState<{ top?: number; bottom?: number; left: number } | null>(null);
   const [hsl, setHsl] = useState<[number, number, number]>([50, 100, 70]);
   const pickerWrapRef = useRef<HTMLSpanElement>(null);
   const clearWrapRef = useRef<HTMLSpanElement>(null);
@@ -583,7 +583,7 @@ export function PdfReader({ src, fileName }: { src: string; fileName: string }) 
 
   useEffect(() => {
     if (!pickerAt && !confirmClear) return;
-    const onDown = (event: MouseEvent) => {
+    const onDown = (event: MouseEvent | TouchEvent) => {
       const target = event.target as Node;
       if (pickerAt && pickerWrapRef.current && !pickerWrapRef.current.contains(target)) setPickerAt(null);
       if (confirmClear && clearWrapRef.current && !clearWrapRef.current.contains(target)) setConfirmClear(false);
@@ -596,10 +596,12 @@ export function PdfReader({ src, fileName }: { src: string; fileName: string }) 
     };
     const onResize = () => setPickerAt(null);
     document.addEventListener('mousedown', onDown);
+    document.addEventListener('touchstart', onDown);
     document.addEventListener('keydown', onKey);
     window.addEventListener('resize', onResize);
     return () => {
       document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('touchstart', onDown);
       document.removeEventListener('keydown', onKey);
       window.removeEventListener('resize', onResize);
     };
@@ -641,13 +643,13 @@ export function PdfReader({ src, fileName }: { src: string; fileName: string }) 
           if (pickerAt) { setPickerAt(null); return; }
           const r = event.currentTarget.getBoundingClientRect();
           setHsl(hexToHsl(colors[paletteTarget]));
-          // Anchored directly above the palette button so it opens upward.
-          const maxBottom = window.innerHeight - 4;
-          const wantedBottom = window.innerHeight - r.top + 6;
-          setPickerAt({
-            bottom: Math.min(wantedBottom, maxBottom - PICKER_HEIGHT),
-            left: Math.max(8, Math.min(r.left - 130, window.innerWidth - 308)),
-          });
+          const left = Math.max(8, Math.min(r.left - 130, window.innerWidth - 308));
+          // Open directly above the palette button when there is room; otherwise place just below so it never covers the viewer bar.
+          if (r.top >= PICKER_HEIGHT + 12) {
+            setPickerAt({ bottom: window.innerHeight - r.top + 6, left });
+          } else {
+            setPickerAt({ top: Math.min(r.bottom + 6, window.innerHeight - PICKER_HEIGHT - 8), left });
+          }
         }}>
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M12 2.8a9.2 9.2 0 1 0 0 18.4h1.2a2.1 2.1 0 0 0 1.5-3.5c-.8-.9-.2-2.2 1-2.2h1.5a3.1 3.1 0 0 0 3.1-3.1c0-5.3-4.1-9.6-8.3-9.6Z" fill="#fff" stroke="#71838a" strokeWidth="1.2" />

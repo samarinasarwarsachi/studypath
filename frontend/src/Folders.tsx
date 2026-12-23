@@ -228,6 +228,93 @@ export function useFolderBrowser(kind: Kind, rootLabel: string, items: Held[], r
 }
 export type Browser = ReturnType<typeof useFolderBrowser>;
 
+export function ExternalDropDestination({ br, fileName, noun, initialFolderId, onChoose, onClose }: {
+  br: Browser;
+  fileName: string;
+  noun: 'book' | 'paper';
+  initialFolderId?: number | null;
+  onChoose: (folderId: number) => void;
+  onClose: () => void;
+}) {
+  const [mode, setMode] = useState<'existing' | 'new'>(br.folders.length ? 'existing' : 'new');
+  const [folderId, setFolderId] = useState<string>(
+    initialFolderId != null && br.folders.some(folder => folder.id === initialFolderId)
+      ? String(initialFolderId)
+      : br.folders[0] ? String(br.folders[0].id) : '',
+  );
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [consent, setConsent] = useState(false);
+
+  const choose = async () => {
+    setError('');
+    if (!consent) return setError('Confirm that you have the right to share the dropped file.');
+    if (mode === 'existing') {
+      const id = Number(folderId);
+      if (!Number.isFinite(id)) return setError('Choose an existing folder.');
+      onChoose(id);
+      return;
+    }
+    const clean = name.trim().replace(/\s+/g, ' ');
+    if (!clean) return setError('Folder name is required.');
+    setBusy(true);
+    try {
+      const folder = await api<{ id: number }>('/folders', {
+        method: 'POST',
+        body: { kind: br.kind, name: clean, parent_id: null },
+      });
+      br.reloadFolders();
+      onChoose(folder.id);
+    } catch (e) {
+      setError(msgOf(e));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal onClose={onClose} label={`Choose where to add ${fileName}`}>
+      <h3>Add dropped {noun}</h3>
+      <p className="c fd-drop-file">{fileName}</p>
+      {br.folders.length > 0 && (
+        <label className="fd-drop-option">
+          <input type="radio" name="dropDestination" checked={mode === 'existing'} onChange={() => setMode('existing')} />
+          <span>
+            <b>Use an existing folder</b>
+            <select className="fd-sel" value={folderId} onChange={e => setFolderId(e.target.value)} disabled={mode !== 'existing'}>
+              {br.folders.map(folder => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
+            </select>
+          </span>
+        </label>
+      )}
+      <label className="fd-drop-option">
+        <input type="radio" name="dropDestination" checked={mode === 'new'} onChange={() => setMode('new')} />
+        <span>
+          <b>Create a new folder</b>
+          <input
+            className="fd-drop-name"
+            value={name}
+            onChange={e => setName(e.target.value)}
+            placeholder="Folder name"
+            disabled={mode !== 'new'}
+          />
+        </span>
+      </label>
+      <label className="fd-drop-consent">
+        <input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)} />
+        <span>I have the right to share this file. It is not pirated or copyrighted material I may not distribute.</span>
+      </label>
+      <Err e={error} />
+      <div className="fd-confirm-acts">
+        <button type="button" className="pill alt" onClick={onClose} disabled={busy}>Cancel</button>
+        <button type="button" className="pill" onClick={() => void choose()} disabled={busy}>
+          {busy ? 'Creating…' : 'Continue'}
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
 /* ---------- Pieces ---------- */
 
 export function FolderSelect({ folders, value, onChange, rootLabel, exclude, label, allowRoot = true }: {
@@ -368,7 +455,6 @@ function FolderRow({ br, f, onAskDelete }: { br: Browser; f: Folder; onAskDelete
       <td className="fd-td-count">{summary}</td>
       <td className="fd-td-acts" onClick={e => e.stopPropagation()}>
         <div className="fd-row-acts">
-          <button type="button" className="pill alt sm" onClick={() => br.open(f.id)}>Open</button>
           <ActionMenu
             name={f.name}
             actions={[
