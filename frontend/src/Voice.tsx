@@ -275,12 +275,14 @@ export function VoiceBubble({ id, name, getUrl, mine }: { id: string; name?: str
       <button className="m-voice__play" onClick={toggle} aria-label={playing ? 'Pause voice message' : 'Play voice message'}>
         <Icon n={playing ? 'pause' : 'play'} s={20} />
       </button>
-      <div className="m-voice__wave" onClick={seek} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress * 100)}>
-        {peaks.map((p, i) => (
-          <i key={i} className={i / peaks.length < progress ? 'on' : ''} style={{ height: Math.round(6 + p * 22) + 'px' }} />
-        ))}
+      <div className="m-voice__body">
+        <div className="m-voice__wave" onClick={seek} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress * 100)}>
+          {peaks.map((p, i) => (
+            <i key={i} className={i / peaks.length < progress ? 'on' : ''} style={{ height: Math.round(5 + p * 17) + 'px' }} />
+          ))}
+        </div>
+        <span className="m-voice__time">{failed ? 'Retry' : mmss(playing || pos > 0 ? pos : dur)}</span>
       </div>
-      <span className="m-voice__time">{failed ? 'Retry' : mmss(playing || pos > 0 ? pos : dur)}</span>
       {data && <button className="m-voice__speed" onClick={cycle} aria-label="Playback speed">{speed}x</button>}
     </div>
   );

@@ -274,6 +274,13 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
                          and lower(rs.title) = lower(btrim(regexp_replace(
                                regexp_replace(coalesce(r.display_name, f.original_name), '\\.pdf$', '', 'i'), '\\s+', ' ', 'g'))))))
                   as saved_to_books,
+                exists (select 1 from user_resources ur join resources rs on rs.id = ur.resource_id
+                   where ur.user_id = $2 and ur.file_id is not null and m.file_id is not null
+                     and (ur.file_id = m.file_id
+                       or (m.share_kind = 'paper' and rs.type = 'paper'
+                         and lower(rs.title) = lower(btrim(regexp_replace(
+                               regexp_replace(coalesce(r.display_name, f.original_name), '\\.pdf$', '', 'i'), '\\s+', ' ', 'g'))))))
+                  as saved_to_papers,
                 exists (select 1 from notes n join note_collections nc on nc.id = n.collection_id
                    where nc.user_id = $2 and m.file_id is not null and n.file_id = m.file_id) as saved_to_notes
            from messages m
@@ -573,7 +580,7 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
   // ---- Save a shared PDF / text note I RECEIVED into my own library.
   //   share_kind 'book'  -> Books   (My Books)
   //   share_kind 'note'  -> Notes   (My Notes, a PDF file or a text note)
-  //   share_kind 'paper' -> never saved: research papers are read-only.
+  //   share_kind 'paper' -> Research (My Research Papers)
   // Edit the text/caption of one of my own messages (not a GIF or voice message).
   r.patch('/messages/:id', limit({ max: 120, key: byUser }), wrap(async (req, res) => {
     const body = v.str(req.body.body, { name: 'Message', min: 1, max: 4000 });
@@ -608,11 +615,10 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
         where m.id = $1 and not m.is_removed and $2 in (c.user_low_id, c.user_high_id) and m.sender_id <> $2`, [id, req.user.id]);
     if (!m) notFound('Message');
     if (!m.share_kind) bad('This message cannot be saved');
-    if (m.share_kind === 'paper') bad('Research papers are read-only. You can read this paper here, but it cannot be saved or changed.', 403);
     if (m.file_id && !m.original_name) bad('The file is no longer available', 410);
     const baseName = m.original_name ? String(m.original_name).replace(/\.pdf$/i, '') : '';
 
-    if (m.share_kind === 'book') {
+    if (m.share_kind === 'book' || m.share_kind === 'paper') {
       if (!m.file_id) bad('There is no file to save');
       const title = v.str(req.body.title || baseName, { name: 'Title', min: 1, max: 300 }).replace(/\s+/g, ' ');
       const author = v.str(req.body.author ?? '', { name: 'Author', max: 300 }).replace(/\s+/g, ' ');
@@ -621,13 +627,13 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
       const folderId = hasFolderId ? v.id(rawFolderId, 'folder_id') : null;
       const resourceId = await tx(async t => {
         if (folderId !== null && !(await t.one(
-          `select 1 from library_folders where id = $1 and user_id = $2 and kind = 'book'::resource_type`,
-          [folderId, req.user.id],
+          `select 1 from library_folders where id = $1 and user_id = $2 and kind = $3::resource_type`,
+          [folderId, req.user.id, m.share_kind],
         ))) notFound('Folder');
         const rid = (await t.one(
-          `insert into resources(type, title, author) values ('book', $1, $2)
+          `insert into resources(type, title, author) values ($3::resource_type, $1, $2)
            on conflict (type, lower(title), lower(coalesce(author,''))) do update set title = resources.title
-           returning id`, [title, author || null])).id;
+           returning id`, [title, author || null, m.share_kind])).id;
         const saved = await t.one(
           `insert into user_resources(user_id, resource_id, file_id, folder_id) values ($1,$2,$3,$4)
            on conflict (user_id, resource_id) do update
@@ -644,7 +650,7 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
         );
         return rid;
       });
-      return res.json({ ok: true, kind: 'book', id: resourceId, title, folder_id: folderId });
+      return res.json({ ok: true, kind: m.share_kind, id: resourceId, title, folder_id: folderId });
     }
 
     // share_kind === 'note'

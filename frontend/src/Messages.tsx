@@ -207,6 +207,30 @@ async function openAttachment(m: any, flash?: (k: "ok" | "err", t: string) => vo
   }
 }
 
+async function downloadAttachment(
+  m: any,
+  flash?: (k: "ok" | "err", t: string) => void,
+) {
+  try {
+    const url = await freshAttachmentLink(m);
+    if (!url) throw new Error("The file is not available.");
+    const name = m.attachment_name || "file";
+    const response = await fetch(url);
+    if (!response.ok) throw new Error("The file could not be downloaded.");
+    const blob = await response.blob();
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = objectUrl;
+    link.download = name;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+  } catch (e) {
+    flash?.("err", msgOf(e));
+  }
+}
+
 /* Images in a chat are downloaded ONCE and then shown from memory. (Before, every 4-second refresh produced a new signed
    link for every picture, so the browser re-downloaded them all the time; sooner or later one request failed and the
    picture turned into a broken icon.) */
@@ -288,9 +312,9 @@ const stamp = (d: string) => `${dayLabel(d)}, ${clock(d)}`;
 /* ---- what a shared message is: decides which options the receiver sees ---- */
 type ShareKind = "book" | "note" | "paper";
 const SHARE_LABEL: Record<ShareKind, string> = {
-  book: "Book · PDF",
+  book: "Book",
   note: "Notes",
-  paper: "Research paper · read only",
+  paper: "Research paper",
 };
 const isPdfName = (n?: string) => extOfName(n) === "pdf";
 const stripPdf = (n?: string) => String(n || "").replace(/\.pdf$/i, "");
@@ -320,9 +344,8 @@ const previewOf = (x: any): string => {
 };
 
 /** Card shown inside a bubble for a shared PDF / note.
- *  Book  -> Read + Save to Books      Notes -> Read + Save to Notes      Research paper -> Read only (nothing else) */
+ *  Book / paper -> Read + Save to personal collection + Download      Notes -> Read + Save to Notes */
 function ShareBox({ m, mine, meId, onSaved }: { m: any; mine: boolean; meId: string; onSaved: () => void }) {
-  const nav = useNavigate();
   const kind = m.share_kind as ShareKind,
     name: string = m.attachment_name || "",
     hasFile = !!m.attachment_name;
@@ -332,23 +355,22 @@ function ShareBox({ m, mine, meId, onSaved }: { m: any; mine: boolean; meId: str
     [busy, setBusy] = useState(false),
     [err, setErr] = useState(""),
     [more, setMore] = useState(false);
-  const [done, setDone] = useState<null | { to: "book" | "note"; collection?: string }>(null);
   const [title, setTitle] = useState(isText ? firstLine : stripPdf(name)),
     [collection, setCollection] = useState("Shared Notes");
   const [pick, setPick] = useState(emptyPick()),
     [toast, setToast] = useState(false),
     [opening, setOpening] = useState(false);
+  const noteKey = `studypath:saved-note:${meId}:${m.id}`;
+  const savedTo =
+    kind === "book" && m.saved_to_books
+      ? "Books"
+      : kind === "paper" && m.saved_to_papers
+        ? "Research Hub"
+        : kind === "note" && (m.saved_to_notes || (isText && localStorage.getItem(noteKey)))
+          ? "Notes"
+        : null;
   const toastTimer = useRef<number | null>(null);
   useEffect(() => () => { if (toastTimer.current) window.clearTimeout(toastTimer.current); }, []);
-  // A written note has no file to compare with, so this browser remembers that it was saved.
-  const noteKey = `studypath:saved-note:${meId}:${m.id}`;
-  const saved =
-    done ||
-    (kind === "book" && m.saved_to_books ? { to: "book" as const } : null) ||
-    (kind === "note" && (m.saved_to_notes || (isText && localStorage.getItem(noteKey)))
-      ? { to: "note" as const }
-      : null);
-
   const read = async () => {
     setOpening(true);
     setErr("");
@@ -359,18 +381,19 @@ function ShareBox({ m, mine, meId, onSaved }: { m: any; mine: boolean; meId: str
     setBusy(true);
     setErr("");
     try {
-      if (kind === "book") {
-        const folder_id = await resolveFolder(pick);
+      if (kind === "book" || kind === "paper") {
+        const folder_id = await resolveFolder(pick, kind);
         setPick(emptyPick(folder_id)); // a retry must not create the same folder twice
         await api<{ id: number }>("/messages/" + m.id + "/save", { method: "POST", body: { folder_id } });
-        setToast(true);
-        if (toastTimer.current) window.clearTimeout(toastTimer.current);
-        toastTimer.current = window.setTimeout(() => setToast(false), 1000);
+        setToast(kind === "book");
+        if (kind === "book") {
+          if (toastTimer.current) window.clearTimeout(toastTimer.current);
+          toastTimer.current = window.setTimeout(() => setToast(false), 1000);
+        }
       } else {
         await api("/messages/" + m.id + "/save", { method: "POST", body: { title: title.trim(), collection: collection.trim() } });
-        if (isText) localStorage.setItem(noteKey, "1");
+        localStorage.setItem(noteKey, "1");
       }
-      setDone({ to: kind === "book" ? "book" : "note" });
       setOpen(false);
       onSaved();
     } catch (e) {
@@ -395,48 +418,56 @@ function ShareBox({ m, mine, meId, onSaved }: { m: any; mine: boolean; meId: str
           )}
         </>
       )}
-      {kind === "paper" && (
-        <small className="m-share__ro">
-          <Icon n="lock" s={13} /> Read only. It cannot be saved, downloaded or changed.
-        </small>
-      )}
       <div className="m-share__acts">
         {hasFile && !m.sending && (
           <button className="pill sm" onClick={read} disabled={!m.attachment || opening}>{opening ? "Opening…" : "Read"}</button>
         )}
-        {!mine && !m.sending && (kind === "book" || kind === "note") && !saved && (
-          <button className="pill alt sm" onClick={() => setOpen((o) => !o)}>
-            Save to {kind === "book" ? "Books" : "Notes"}
-          </button>
+        {hasFile && !m.sending && (
+          <button className="pill alt sm" onClick={() => void downloadAttachment(m)}>Download</button>
         )}
-        {saved && (
-          <button className="pill alt sm" onClick={() => nav(saved.to === "book" ? "/books" : "/notes")}>
-            Open {saved.to === "book" ? "Books" : "Notes"}
+        {!mine && !m.sending && (kind === "book" || kind === "paper" || kind === "note") && (
+          <button
+            className="pill alt sm"
+            disabled={!!savedTo}
+            onClick={() => setOpen((o) => !o)}
+          >
+            {savedTo
+              ? `Saved to ${savedTo}`
+              : `Save to ${kind === "book" ? "Books" : kind === "paper" ? "Research Hub" : "Notes"}`}
           </button>
         )}
       </div>
       {!open && <Err e={err} />}
       {toast && createPortal(<div className="m-share-save-toast" role="status">Saved to Books</div>, document.body)}
-      {open && !saved && (
+      {open && (kind === "book" || kind === "paper") &&
+        createPortal(
+          <Modal onClose={() => setOpen(false)} label={kind === "book" ? "Save book to Books" : "Save paper to Research Hub"}>
+            <h3>{kind === "book" ? "Save to Books" : "Save to Research Hub"}</h3>
+            <FolderPicker value={pick} onChange={setPick} kind={kind} />
+            <Err e={err} />
+            <div className="m-share__acts">
+              <button className="pill sm" disabled={busy || !pickReady(pick)} onClick={save}>
+                {busy ? "Saving…" : kind === "book" ? "Save to Books" : "Save to Research Hub"}
+              </button>
+              <button className="pill alt sm" onClick={() => setOpen(false)}>Cancel</button>
+            </div>
+          </Modal>,
+          document.body,
+        )}
+      {open && kind === "note" && (
         <div className="m-share__form">
-          {kind === "book" ? (
-            <FolderPicker value={pick} onChange={setPick} />
-          ) : (
-            <>
-              <label>
-                Note title
-                <input value={title} maxLength={150} onChange={(e) => setTitle(e.target.value)} placeholder="Note title (optional)" />
-              </label>
-              <label>
-                Notes collection
-                <input value={collection} maxLength={30} onChange={(e) => setCollection(e.target.value)} placeholder="e.g. CSE 3109" />
-              </label>
-            </>
-          )}
+          <label>
+            Note title
+            <input value={title} maxLength={150} onChange={(e) => setTitle(e.target.value)} placeholder="Note title (optional)" />
+          </label>
+          <label>
+            Notes collection
+            <input value={collection} maxLength={30} onChange={(e) => setCollection(e.target.value)} placeholder="e.g. CSE 3109" />
+          </label>
           <Err e={err} />
           <div className="m-share__acts">
-            <button className="pill sm" disabled={busy || (kind === "book" && !pickReady(pick))} onClick={save}>
-              {busy ? "Saving…" : kind === "book" ? "Save to Books" : "Save to Notes"}
+            <button className="pill sm" disabled={busy} onClick={save}>
+              {busy ? "Saving…" : "Save to Notes"}
             </button>
             <button className="pill alt sm" onClick={() => setOpen(false)}>Cancel</button>
           </div>
@@ -1359,7 +1390,9 @@ function Thread({
     setPicking(false);
     const el = fileRef.current;
     if (!el) return;
-    el.accept = k ? "application/pdf,.pdf" : "";
+    el.accept = k
+      ? "application/pdf,.pdf"
+      : "image/*,.jpg,.jpeg,.png,.gif,.webp,.pdf,.txt,.md,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.zip";
     el.click();
   };
   const onFileChosen = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1686,20 +1719,11 @@ function Thread({
                     ? " m-bub--actions-active"
                     : "")
                 }
-                onMouseEnter={() => {
-                  if (!isTouchDevice()) setActiveMessageActionsId(String(m.id));
-                }}
-                onMouseLeave={() => {
-                  if (!isTouchDevice() && messageMenuId !== String(m.id)) {
-                    setActiveMessageActionsId((cur) => (cur === String(m.id) ? null : cur));
-                  }
-                }}
                 onClick={(e) => {
-                  if (!isTouchDevice() || m.is_removed || m.sending) return;
+                  if (m.is_removed || m.sending) return;
                   if ((e.target as Element).closest('button, a, input, textarea, [role="menu"]')) return;
                   setActiveMessageActionsId((cur) => (cur === String(m.id) ? null : String(m.id)));
                 }}
-                title={new Date(m.created_at).toLocaleString()}
               >
                 {m.is_removed ? (
                   <div className="m-bub__removed">{mine ? "You unsent a message" : "This message was unsent"}</div>
@@ -1844,6 +1868,9 @@ function Thread({
                     : deliveryLabel(m.delivery_state) + " · " + clock(m.created_at)}
                 </small>
               )}
+              {!isLastOfMine && activeMessageActionsId === String(m.id) && !m.is_removed && (
+                <small className="m-status">{dayLabel(m.created_at) + " · " + clock(m.created_at)}</small>
+              )}
             </React.Fragment>
           );
         })}
@@ -1939,6 +1966,7 @@ function Thread({
               <input
                 ref={fileRef}
                 type="file"
+                accept="image/*,.jpg,.jpeg,.png,.gif,.webp,.pdf,.txt,.md,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.zip"
                 hidden
                 style={{ display: "none" }}
                 onChange={onFileChosen}
@@ -2636,6 +2664,7 @@ export function Messages({ me }: { me: any }) {
                 {x.has_stored_file ? "Send a different file" : "Send file"}
                 <input
                   type="file"
+                  accept="image/*,.jpg,.jpeg,.png,.gif,.webp,.pdf,.txt,.md,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.zip"
                   hidden
                   style={{ display: "none" }}
                   onChange={(ev) => sendFile(x.id, ev)}
