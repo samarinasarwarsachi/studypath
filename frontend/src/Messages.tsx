@@ -62,20 +62,21 @@ function normalizeMobileImageFile(file: File): File {
   if (type === "image/jpg") type = "image/jpeg";
 
   const inferred =
-    type === "image/jpeg" ? "jpg" :
-    type === "image/png" ? "png" :
+    type === "image/jpeg" || ext === "jpg" || ext === "jpeg" ? "jpg" :
+    type === "image/png" || ext === "png" ? "png" :
     "";
   if (!inferred) return file;
+  type = inferred === "png" ? "image/png" : "image/jpeg";
 
   // Some mobile browsers return gallery photos with no/incorrect extension.
   // Give the upload a real supported name and MIME instead of rejecting it as an unknown file.
   const supportedExt =
     (inferred === "jpg" && (ext === "jpg" || ext === "jpeg")) ||
     (inferred === "png" && ext === "png");
-  if (supportedExt) return file;
+  if (supportedExt && file.type === type) return file;
 
   const base = name.replace(/\.[^.]+$/, "").replace(/[^\w.-]+/g, "-") || "image";
-  return new File([file], `${base}.${inferred}`, {
+  return new File([file], supportedExt ? name : `${base}.${inferred}`, {
     type,
     lastModified: file.lastModified,
   });

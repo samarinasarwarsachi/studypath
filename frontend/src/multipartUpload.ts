@@ -39,7 +39,7 @@ export const CATEGORY_LIMITS: Record<MultipartCategory, number> = {
   source_archive: 200 * 1024 * 1024,
   lecture_notes: 50 * 1024 * 1024,
   presentation: 100 * 1024 * 1024,
-  image: 15 * 1024 * 1024,
+  image: 30 * 1024 * 1024,
   video: 500 * 1024 * 1024,
 };
 

@@ -10,7 +10,7 @@ export const MAX_FILE_BYTES_BY_CATEGORY = Object.freeze({
   source_archive: 200 * MEBIBYTE,
   lecture_notes: 50 * MEBIBYTE,
   presentation: 100 * MEBIBYTE,
-  image: 15 * MEBIBYTE,
+  image: 30 * MEBIBYTE,
   video: 500 * MEBIBYTE,
 });
 
