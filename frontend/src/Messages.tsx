@@ -52,6 +52,35 @@ import { CHAT_READ_EVENT, isUnread, markChatRead } from "./chatRead";
 const IMAGE_EXT = ["png", "jpg", "jpeg", "gif", "webp"];
 const REQUEST_MAX = 500; // characters in a message request (the server enforces the same limit)
 
+const MOBILE_IMAGE_ACCEPT =
+  "image/jpeg,image/png,image/jpg,image/*,.jpg,.jpeg,.png,.gif,.webp";
+
+function normalizeMobileImageFile(file: File): File {
+  const name = String(file.name || "");
+  const ext = extOfName(name);
+  let type = file.type || "";
+  if (type === "image/jpg") type = "image/jpeg";
+
+  const inferred =
+    type === "image/jpeg" ? "jpg" :
+    type === "image/png" ? "png" :
+    "";
+  if (!inferred) return file;
+
+  // Some mobile browsers return gallery photos with no/incorrect extension.
+  // Give the upload a real supported name and MIME instead of rejecting it as an unknown file.
+  const supportedExt =
+    (inferred === "jpg" && (ext === "jpg" || ext === "jpeg")) ||
+    (inferred === "png" && ext === "png");
+  if (supportedExt) return file;
+
+  const base = name.replace(/\.[^.]+$/, "").replace(/[^\w.-]+/g, "-") || "image";
+  return new File([file], `${base}.${inferred}`, {
+    type,
+    lastModified: file.lastModified,
+  });
+}
+
 const ago = (d: string | number | Date) => {
   const m = Math.max(0, Math.round((Date.now() - new Date(d).getTime()) / 6e4));
   return m < 1
@@ -1392,7 +1421,7 @@ function Thread({
     if (!el) return;
     el.accept = k
       ? "application/pdf,.pdf"
-      : "image/*,.jpg,.jpeg,.png,.gif,.webp,.pdf,.txt,.md,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.zip";
+      : `${MOBILE_IMAGE_ACCEPT},.pdf,.txt,.md,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.zip`;
     el.click();
   };
   const onFileChosen = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1405,8 +1434,9 @@ function Thread({
       setErr("Please choose a PDF file.");
       return;
     }
+    const normalized = normalizeMobileImageFile(f);
     setErr("");
-    setFile(f);
+    setFile(normalized);
     setKind(k);
   };
   const shareText = () => {
@@ -1966,7 +1996,7 @@ function Thread({
               <input
                 ref={fileRef}
                 type="file"
-                accept="image/*,.jpg,.jpeg,.png,.gif,.webp,.pdf,.txt,.md,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.zip"
+                accept={`${MOBILE_IMAGE_ACCEPT},.pdf,.txt,.md,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.zip`}
                 hidden
                 style={{ display: "none" }}
                 onChange={onFileChosen}
@@ -2494,9 +2524,10 @@ export function Messages({ me }: { me: any }) {
     id: number | string,
     ev: React.ChangeEvent<HTMLInputElement>,
   ) => {
-    const f = ev.target.files?.[0];
+    const selected = ev.target.files?.[0];
     ev.target.value = "";
-    if (!f) return;
+    if (!selected) return;
+    const f = normalizeMobileImageFile(selected);
     const form = new FormData();
     form.append("file", f);
     run(
@@ -2664,7 +2695,7 @@ export function Messages({ me }: { me: any }) {
                 {x.has_stored_file ? "Send a different file" : "Send file"}
                 <input
                   type="file"
-                  accept="image/*,.jpg,.jpeg,.png,.gif,.webp,.pdf,.txt,.md,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.zip"
+                  accept={`${MOBILE_IMAGE_ACCEPT},.pdf,.txt,.md,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.zip`}
                   hidden
                   style={{ display: "none" }}
                   onChange={(ev) => sendFile(x.id, ev)}
