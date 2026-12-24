@@ -1,4 +1,6 @@
-import { query, rows } from '../db.js';
+import { query, rows, one } from '../db.js';
+import { config } from '../config.js';
+import { sendMail } from '../services/mail.js';
 import { reconcileStaleReservations } from '../services/ai-budget.js';
 import { storageService } from '../services/storage.js';
 
@@ -28,9 +30,25 @@ export async function todoReminders() {
                        and t.task_date = (now() at time zone p.timezone)::date)
         and not exists (select 1 from notifications n
                          where n.user_id = p.user_id and n.type = 'todo_reset_reminder'
-                           and n.created_at > now() - interval '20 hours')`);
+                         and n.created_at > now() - interval '20 hours')
+     returning user_id, message`);
+
+  // Same reminder by e-mail (like Google Classroom). A mail failure must never break the job or lose the in-app notification.
+  for (const n of r.rows) {
+    try {
+      const u = await one('select email, full_name from users where id = $1', [n.user_id]);
+      if (!u?.email) continue;
+      await sendMail(
+        u.email,
+        'StudyPath: you still have unfinished study tasks',
+        `Hi ${u.full_name || 'there'},\n\n${n.message}\n\nOpen your to-do list: ${config.mail.appUrl}/notes\n\n- StudyPath`,
+      );
+    } catch (e) {
+      console.error('[todo-reminders] e-mail failed:', e.message);
+    }
+  }
   return r.rowCount;
-}
+}  
 
 
 // Files nothing references any more (see view v_orphan_files): delete the stored object, then soft-delete the row.

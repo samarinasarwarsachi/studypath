@@ -93,6 +93,18 @@ export const config = Object.freeze({
     pairWindowDays: num(env.PAIR_WINDOW_DAYS, 7),
   }),
 
+  // E-mail reminders (optional): leave SMTP_HOST empty to turn e-mail off.
+  mail: Object.freeze({
+    host: env.SMTP_HOST || '',
+    port: num(env.SMTP_PORT, 587),
+    user: env.SMTP_USER || '',
+    pass: env.SMTP_PASS || '',
+    from: env.MAIL_FROM || env.SMTP_USER || '',
+    // Safety switch for development on a shared database: if set, mail goes ONLY to these addresses.
+    onlyTo: list(env.MAIL_ONLY_TO, []).map(s => s.toLowerCase()),
+    appUrl: (env.APP_URL || list(env.CORS_ORIGINS, ['http://localhost:5173'])[0]).replace(/\/+$/, ''),
+  }),
+
   jobs: Object.freeze({
     enabled: bool(env.ENABLE_JOBS, true),
   }),
