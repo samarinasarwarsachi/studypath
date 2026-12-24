@@ -8,14 +8,21 @@ import { storageService } from '../services/storage.js';
  */
 const timers = [];
 
-// FR-42: tell students with unfinished tasks that the list resets within an hour (local 23:00-23:59).
+// FR-42: tell students with unfinished tasks that their deadline is within the hour.
+// Default (no deadline set): local 23:00-23:59, i.e. the list resets within an hour.
+// With a deadline set (user_profiles.todo_deadline, e.g. 14:00): the hour before that time.
 export async function todoReminders() {
   const r = await query(
     `insert into notifications(user_id, type, message)
      select p.user_id, 'todo_reset_reminder',
-            'Your to-do list is about to reset within 1h. Check out now what you haven''t completed yet!'
+            case when p.todo_deadline is null
+                 then 'Your to-do list is about to reset within 1h. Check out now what you haven''t completed yet!'
+                 else 'Your study deadline is within 1h. Check out now what you haven''t completed yet!' end
        from user_profiles p
-      where extract(hour from (now() at time zone p.timezone)) = 23
+      where (case when p.todo_deadline is null
+                  then (now() at time zone p.timezone)::time >= time '23:00'
+                  else (now() at time zone p.timezone)::time >= p.todo_deadline - interval '1 hour'
+                   and (now() at time zone p.timezone)::time <  p.todo_deadline end)
         and exists (select 1 from todo_tasks t
                      where t.user_id = p.user_id and not t.is_done
                        and t.task_date = (now() at time zone p.timezone)::date)
@@ -24,6 +31,7 @@ export async function todoReminders() {
                            and n.created_at > now() - interval '20 hours')`);
   return r.rowCount;
 }
+
 
 // Files nothing references any more (see view v_orphan_files): delete the stored object, then soft-delete the row.
 export async function cleanupOrphanFiles(storage = storageService) {

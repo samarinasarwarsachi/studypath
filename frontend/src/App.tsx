@@ -396,23 +396,52 @@ export default function App() {
     };
   }, [authed, me]);
 
-  // Poll unread notifications.
+  // Poll unread notifications. When a NEW one arrives, play a short beep and show a browser notification.
   useEffect(() => {
     if (!authed) return;
+    let last = -1; // -1 = first poll: do not alert for notifications that already existed
+
+    // Browsers only allow the permission prompt after a user gesture, so ask on the first click.
+    const ask = () => {
+      if ("Notification" in window && Notification.permission === "default") Notification.requestPermission();
+    };
+    window.addEventListener("click", ask, { once: true });
+
+    const alertUser = () => {
+      try {
+        const Ctx = window.AudioContext || (window as any).webkitAudioContext;
+        const ctx = new Ctx();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.frequency.value = 880;
+        gain.gain.value = 0.1;
+        osc.start();
+        osc.stop(ctx.currentTime + 0.3);
+      } catch {}
+      if ("Notification" in window && Notification.permission === "granted") {
+        new Notification("StudyPath", { body: "You have a new notification. Check the bell." });
+      }
+    };
 
     const poll = () =>
       api("/notifications")
-        .then((n: any[]) =>
-          setUnread(
-            n.filter((x: any) => !x.read).length
-          )
-        )
+        .then((n: any[]) => {
+          const count = n.filter((x: any) => !x.read).length;
+          setUnread(count);
+          if (last !== -1 && count > last) alertUser();
+          last = count;
+        })
         .catch(() => {});
 
     poll();
 
     const i = setInterval(poll, 15000);
-    return () => clearInterval(i);
+    return () => {
+      clearInterval(i);
+      window.removeEventListener("click", ask);
+    };
   }, [authed]);
 
   const retryProfile = async () => {

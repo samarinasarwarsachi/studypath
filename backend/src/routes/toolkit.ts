@@ -268,6 +268,26 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
     }));
   }));
 
+
+
+  // Optional daily study deadline in the user's local time (e.g. 14:00). The reminder goes out in the hour before it.
+  // NULL = default behaviour (reminder between 23:00 and 23:59, just before the list resets at midnight).
+  r.get('/todos/deadline', wrap(async (req, res) => {
+    const row = await one(`select to_char(todo_deadline, 'HH24:MI') as time from user_profiles where user_id = $1`, [req.user.id]);
+    res.json({ time: row?.time ?? null });
+  }));
+
+  r.put('/todos/deadline', wrap(async (req, res) => {
+    const raw = req.body.time;
+    let time: string | null = null;
+    if (raw !== null && raw !== undefined && raw !== '') {
+      time = v.str(raw, { name: 'Time', min: 5, max: 5 });
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time) || time < '01:00') bad('Pick a time between 01:00 and 23:59');
+    }
+    await query('update user_profiles set todo_deadline = $2 where user_id = $1', [req.user.id, time]);
+    res.json({ time });
+  }));
+
     // Edit a task's text (only the owner can).
   r.put('/todos/:id', wrap(async (req, res) => {
     const text = v.str(req.body.text, { name: 'Task', min: 1, max: 300 });

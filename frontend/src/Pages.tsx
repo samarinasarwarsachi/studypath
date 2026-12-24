@@ -547,6 +547,8 @@ function Todo({ onClose }: { onClose: () => void }) {
   const [t, setT] = useState(''), [td, rl] = useLoad('/todos');
   const [er, setEr] = useState(''), [busy, setBusy] = useState(false);
   const [showBulk, setShowBulk] = useState(false), [bulk, setBulk] = useState('');
+  const [dl, rdl] = useLoad('/todos/deadline'), [dt, setDt] = useState('');
+  useEffect(() => { setDt(dl?.time ?? ''); }, [dl?.time]);
   const [editId, setEditId] = useState<number | null>(null), [editVal, setEditVal] = useState('');
 
   // The list only shows "today", so re-fetch every minute: it empties by itself after 12:00 AM.
@@ -572,6 +574,10 @@ function Todo({ onClose }: { onClose: () => void }) {
     if (editId === null || !text) return setEditId(null);
     run(async () => { await api('/todos/' + editId, { method: 'PUT', body: { text } }); setEditId(null); });
   };
+  const saveDeadline = () => run(async () => {
+    await api('/todos/deadline', { method: 'PUT', body: { time: dt || null } });
+    await rdl();
+  });
   const fresh = () => window.confirm("Delete all of today's tasks?") &&
     run(() => api('/todos/schedule', { method: 'POST', body: { tasks: [] } }));
   const saveSchedule = () => run(async () => {
@@ -634,6 +640,15 @@ function Todo({ onClose }: { onClose: () => void }) {
         />
         <button className="pill sm" onClick={add} disabled={busy}>Add</button>
       </div>
+
+      <div className="row" style={{ marginTop: 12, alignItems: 'center' }}>
+        <label htmlFor="todo-deadline" style={{ fontSize: 13, fontWeight: 600 }}>Finish by</label>
+        <input id="todo-deadline" type="time" value={dt} onChange={e => setDt(e.target.value)} />
+        <button className="pill sm" onClick={saveDeadline} disabled={busy || (dt || '') === (dl?.time ?? '')}>Set</button>
+      </div>
+      <p className="c" style={{ fontSize: 12, opacity: 0.7, marginTop: 4 }}>
+        {dl?.time ? `You'll get a reminder 1 hour before ${dl.time}. Clear the time and press Set to go back to the default (11 PM).` : 'Optional: pick a time and you will get a reminder 1 hour before it. Default reminder: 11 PM.'}
+      </p>
 
       {showBulk ? (
         <>
