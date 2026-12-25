@@ -159,10 +159,12 @@ const ProfileLoading = ({
         </div>
       ) : (
         <div className="profile-loading-card profile-loading-card--loading">
-          <span className="profile-loading-avatar" aria-hidden="true" />
-          <span className="profile-loading-line profile-loading-line--name" aria-hidden="true" />
-          <span className="profile-loading-line profile-loading-line--short" aria-hidden="true" />
-          <p>Loading your StudyPath profile…</p>
+          <div className="profile-loading-brand" aria-label="StudyPath">
+            <span className="profile-loading-brand__mark" aria-hidden="true">S</span>
+            <span>StudyPath</span>
+          </div>
+          <span className="profile-loading-spinner" aria-hidden="true" />
+          <p>Getting your profile ready...</p>
         </div>
       )}
       {confirmLogout && (
