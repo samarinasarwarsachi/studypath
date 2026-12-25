@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import multer from 'multer';
 import { one, rows, query, tx } from '../db.js';
-import { wrap, bad, notFound } from '../middleware/errors.js';
+import { wrap, bad, notFound, HttpError } from '../middleware/errors.js';
 import { upload, saveUpload, discardFile, inspectUpload } from '../services/files.js';
 import { createFileDeliveryUrl } from '../services/storage-delivery.js';
 import { colorToHex } from './me.js';
@@ -11,7 +11,72 @@ import * as v from '../middleware/validate.js';
 import type { AppDependencies } from '../types/app.js';
 
 const COLOR_NAME = `case upper(n.paper_color) when '#FFFFFF' then 'white' when '#FDD8A8' then 'peach' when '#8FD3F6' then 'blue' else n.paper_color end`;
-const collectionName = raw => v.str(raw, { name: 'Collection', min: 1, max: 30 }).replace(/\s+/g, ' ');
+const MAX_NOTE_FOLDER_DEPTH = 8;
+const MAX_NOTE_FOLDERS = 200;
+
+const folderNameOf = (raw: unknown, field = 'Folder name'): string => {
+  const s = v.str(raw, { name: field, min: 1, max: 80 }).replace(/\s+/g, ' ');
+  if (/[\\/]/.test(s)) bad('A folder name cannot contain / or \\');
+  return s;
+};
+
+const noteFolderIdOf = async (db: { one: typeof one }, raw: unknown, userId: string): Promise<number | null> => {
+  if (raw === undefined || raw === null || raw === '') return null;
+  const id = v.id(raw, 'parent_id');
+  if (!(await db.one('select 1 from note_collections where id = $1 and user_id = $2', [id, userId]))) {
+    notFound('Folder');
+  }
+  return id;
+};
+
+const noteAncestorsOf = (db: { rows: typeof rows }, folderId: number, userId: string) => db.rows(
+  `with recursive up as (
+     select id, parent_id, 1 as depth from note_collections where id = $1 and user_id = $2
+     union all
+     select c.id, c.parent_id, up.depth + 1 from note_collections c join up on c.id = up.parent_id where c.user_id = $2
+   )
+   select id, depth from up order by depth`,
+  [folderId, userId],
+);
+
+const noteSubtreeHeight = async (db: { one: typeof one }, folderId: number, userId: string): Promise<number> =>
+  (await db.one(
+    `with recursive down as (
+       select id, 1 as h from note_collections where id = $1 and user_id = $2
+       union all
+       select c.id, down.h + 1 from note_collections c join down on c.parent_id = down.id where c.user_id = $2
+     )
+     select max(h)::int as h from down`,
+    [folderId, userId],
+  ))?.h ?? 1;
+
+async function ensureRootCollection(t: { one: typeof one }, userId: string, rawName: unknown): Promise<{ id: number; course_code: string }> {
+  const name = folderNameOf(rawName, 'Collection');
+  const existing = await t.one(
+    `select id, course_code from note_collections
+      where user_id = $1 and parent_id is null and lower(course_code) = lower($2)`,
+    [userId, name],
+  );
+  if (existing) return existing;
+  try {
+    return await t.one(
+      `insert into note_collections(user_id, course_code, parent_id)
+       values ($1, $2, null)
+       returning id, course_code`,
+      [userId, name],
+    );
+  } catch (err: any) {
+    if (err?.code === '23505') {
+      const hit = await t.one(
+        `select id, course_code from note_collections
+          where user_id = $1 and parent_id is null and lower(course_code) = lower($2)`,
+        [userId, name],
+      );
+      if (hit) return hit;
+    }
+    throw err;
+  }
+}
 
 /** Allowed mime types for inline note images. */
 const IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
@@ -42,18 +107,33 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
     res.json({ ok: true });
   }));
 
-  // ---------- Notes
+    // ---------- Notes
   const NOTE_LIST = `
-    select n.id, c.course_code as collection, n.title, n.lecture_no, n.paper, ${COLOR_NAME} as color,
-           n.content, (n.file_id is not null) as has_file, n.updated_at
-      from notes n join note_collections c on c.id = n.collection_id
-     where c.user_id = $1 and ($2::text is null or c.course_code = $2) and ($3 = '' or n.title ilike $4)
+    select n.id, n.collection_id, c.course_code as collection, n.title, n.lecture_no, n.paper, ${COLOR_NAME} as color,
+           n.content, (n.file_id is not null) as has_file, n.file_id, f.status as file_status,
+           coalesce(fr.mime_type, f.mime_type) as file_mime,
+           coalesce(fr.display_name, f.original_name) as file_name,
+           n.is_favorite, n.created_at, n.updated_at
+      from notes n
+      join note_collections c on c.id = n.collection_id
+      left join files f on f.id = n.file_id and f.deleted_at is null
+      left join lateral (
+        select r.display_name, r.mime_type from public.file_references r
+         where r.file_id = n.file_id and r.user_id = c.user_id
+           and r.reference_kind = 'note' and r.source_id = n.id::text
+         limit 1
+      ) fr on true
+     where c.user_id = $1
+       and ($2::bigint is null or n.collection_id = $2)
+       and ($3::text is null or c.course_code = $3)
+       and ($4 = '' or n.title ilike $5)
      order by c.course_code, n.lecture_no nulls last, n.id`;
 
   r.get('/notes', wrap(async (req, res) => {
     const q = v.str(req.query.q ?? '', { name: 'q', max: 100 });
-    const col = req.query.collection ? collectionName(req.query.collection) : null;
-    const rawList = await rows(NOTE_LIST, [req.user.id, col, q, v.like(q)]);
+    const colId = req.query.collection_id ? v.id(req.query.collection_id, 'collection_id') : null;
+    const col = !colId && req.query.collection ? folderNameOf(req.query.collection, 'Collection') : null;
+    const rawList = await rows(NOTE_LIST, [req.user.id, colId, col, q, v.like(q)]);
     const list = rawList.map(({ content, ...rest }) => {
       let preview = '';
       if (content) {
@@ -71,46 +151,175 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
 
   r.get('/notes/collections', wrap(async (req, res) => {
     res.json(await rows(
-      `select c.id, c.course_code as title, count(n.id)::int as notes
-         from note_collections c left join notes n on n.collection_id = c.id
-        where c.user_id = $1 group by c.id order by c.course_code`, [req.user.id]));
+      `select c.id, c.parent_id, c.course_code as title, c.course_code as name, c.created_at,
+              count(n.id)::int as notes
+         from note_collections c
+         left join notes n on n.collection_id = c.id
+        where c.user_id = $1
+        group by c.id
+        order by lower(c.course_code), c.id`, [req.user.id]));
   }));
 
-  // Rename a note collection / folder
+  // Create a new empty folder or nested subfolder
+  r.post('/notes/collections', wrap(async (req, res) => {
+    const name = folderNameOf(req.body?.name ?? req.body?.title ?? req.body?.collection, 'Folder name');
+    const folder = await tx(async t => {
+      const parentId = await noteFolderIdOf(t, req.body?.parent_id, req.user.id);
+      if (parentId && (await noteAncestorsOf(t, parentId, req.user.id)).length >= MAX_NOTE_FOLDER_DEPTH) {
+        bad(`Folders can be nested at most ${MAX_NOTE_FOLDER_DEPTH} levels deep`);
+      }
+      const { n } = await t.one('select count(*)::int as n from note_collections where user_id = $1', [req.user.id]);
+      if (n >= MAX_NOTE_FOLDERS) {
+        bad(`You can have at most ${MAX_NOTE_FOLDERS} folders here`);
+      }
+      try {
+        return await t.one(
+          `insert into note_collections(user_id, course_code, parent_id)
+           values ($1, $2, $3)
+           returning id, parent_id, course_code as name, course_code as title, 0::int as notes, created_at`,
+          [req.user.id, name, parentId],
+        );
+      } catch (err: any) {
+        if (err?.code === '23505') bad('A folder with this name already exists here', 409);
+        throw err;
+      }
+    });
+    res.status(201).json(folder);
+  }));
+
+  // Rename or move a folder/subfolder by ID
+  r.patch('/notes/collections/id/:id', wrap(async (req, res) => {
+    const id = v.id(req.params.id);
+    const b = req.body ?? {};
+    if (b.name === undefined && b.parent_id === undefined) bad('Nothing to update');
+    const updated = await tx(async t => {
+      const cur = await t.one(
+        'select id, parent_id, course_code from note_collections where id = $1 and user_id = $2 for update',
+        [id, req.user.id],
+      );
+      if (!cur) notFound('Folder');
+      const name = b.name !== undefined ? folderNameOf(b.name, 'Folder name') : null;
+      let parentId: number | null = cur.parent_id;
+      if (b.parent_id !== undefined) {
+        parentId = await noteFolderIdOf(t, b.parent_id, req.user.id);
+        if (parentId !== null) {
+          const chain = await noteAncestorsOf(t, parentId, req.user.id);
+          if (chain.some(a => a.id === id)) bad('A folder cannot be moved into itself or into one of its own subfolders');
+          if (chain.length + (await noteSubtreeHeight(t, id, req.user.id)) > MAX_NOTE_FOLDER_DEPTH) {
+            bad(`Folders can be nested at most ${MAX_NOTE_FOLDER_DEPTH} levels deep`);
+          }
+        }
+      }
+      try {
+        return await t.one(
+          `update note_collections
+              set course_code = coalesce($3, course_code),
+                  parent_id = $4
+            where id = $1 and user_id = $2
+            returning id, parent_id, course_code as name, course_code as title`,
+          [id, req.user.id, name, parentId],
+        );
+      } catch (err: any) {
+        if (err?.code === '23505') bad('A folder with this name already exists there', 409);
+        throw err;
+      }
+    });
+    res.json({ ok: true, ...updated });
+  }));
+
+  // Delete a folder and all subfolders & notes inside it
+  r.delete('/notes/collections/id/:id', wrap(async (req, res) => {
+    const id = v.id(req.params.id);
+    await tx(async t => {
+      const target = await t.one(
+        'select id from note_collections where id = $1 and user_id = $2 for update',
+        [id, req.user.id],
+      );
+      if (!target) return;
+      const noteIds = await t.rows(
+        `with recursive tree as (
+           select id from note_collections where id = $1 and user_id = $2
+           union all
+           select c.id from note_collections c join tree on c.parent_id = tree.id where c.user_id = $2
+         )
+         select n.id::text as sid from notes n join tree on tree.id = n.collection_id`,
+        [id, req.user.id],
+      );
+      if (noteIds.length) {
+        await t.query(
+          `delete from public.file_references
+            where user_id = $1 and reference_kind = 'note' and source_id = any($2::text[])`,
+          [req.user.id, noteIds.map(x => x.sid)],
+        );
+      }
+      await t.query('delete from note_collections where id = $1 and user_id = $2', [id, req.user.id]);
+    });
+    res.json({ ok: true });
+  }));
+
+  // Legacy rename by folder name (kept for compatibility)
   const renameCollection = wrap(async (req, res) => {
-    const oldName = collectionName(req.params.name);
-    const newName = collectionName(req.body.name || req.body.title || req.body.collection);
+    const oldName = folderNameOf(req.params.name, 'Collection');
+    const newName = folderNameOf(req.body.name || req.body.title || req.body.collection, 'Collection');
     if (oldName === newName) {
       return res.json({ ok: true, name: newName });
     }
-
-    const existing = await one(
-      `select id from note_collections where user_id = $1 and course_code = $2`,
-      [req.user.id, newName]
+    const target = await one(
+      `select id, parent_id from note_collections
+        where user_id = $1 and course_code = $2
+        order by parent_id nulls first, id limit 1`,
+      [req.user.id, oldName],
     );
-    if (existing) {
-      bad('A folder with this name already exists', 409);
-    }
+    if (!target) notFound('Folder');
+    const clash = await one(
+      `select id from note_collections
+        where user_id = $1 and coalesce(parent_id, 0) = coalesce($2::bigint, 0)
+          and lower(course_code) = lower($3) and id <> $4`,
+      [req.user.id, target.parent_id, newName, target.id],
+    );
+    if (clash) bad('A folder with this name already exists', 409);
 
     const row = await one(
       `update note_collections
           set course_code = $1
-        where user_id = $2 and course_code = $3
+        where id = $2 and user_id = $3
         returning id, course_code as name`,
-      [newName, req.user.id, oldName]
+      [newName, target.id, req.user.id],
     );
-    if (!row) notFound('Folder');
-
     res.json({ ok: true, name: row.name });
   });
 
   r.patch('/notes/collections/:name', renameCollection);
   r.put('/notes/collections/:name', renameCollection);
 
+  // Signed file URL for opening uploaded PDF notes in the shared PdfReader
+  r.get('/notes/:id/file', wrap(async (req, res) => {
+    const f = await one(
+      `select f.id, f.storage_key, f.storage_provider,
+              coalesce(fr.display_name, f.original_name) as original_name,
+              coalesce(fr.mime_type, f.mime_type) as mime_type
+         from notes n
+         join note_collections c on c.id = n.collection_id
+         join files f on f.id = n.file_id and f.deleted_at is null and f.status = 'ready'
+         left join lateral (
+           select r.display_name, r.mime_type from public.file_references r
+            where r.file_id = n.file_id and r.user_id = c.user_id
+              and r.reference_kind = 'note' and r.source_id = n.id::text
+            limit 1
+         ) fr on true
+        where n.id = $1 and c.user_id = $2`,
+      [v.id(req.params.id), req.user.id],
+    );
+    if (!f) notFound('File');
+    const url = await createFileDeliveryUrl(f, req.user.id, storage);
+    if (!url) throw new HttpError(503, 'The file is temporarily unavailable. Please try again.');
+    res.json({ url, name: f.original_name, mime: f.mime_type });
+  }));
+
   r.get('/notes/:id', wrap(async (req, res) => {
     const note = await one(
-      `select n.id, c.course_code as collection, n.title, n.lecture_no, n.paper, ${COLOR_NAME} as color,
-              coalesce(n.content, '') as content, n.updated_at, f.id as file_id,
+      `select n.id, n.collection_id, c.course_code as collection, n.title, n.lecture_no, n.paper, ${COLOR_NAME} as color,
+              coalesce(n.content, '') as content, n.is_favorite, n.created_at, n.updated_at, f.id as file_id,
               f.storage_key, f.storage_provider,
               coalesce(fr.display_name, f.original_name) as original_name,
               coalesce(fr.mime_type, f.mime_type) as mime_type
@@ -130,6 +339,7 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
         id: file_id, storage_key, storage_provider, original_name, mime_type,
       }, req.user.id, storage);
       out.file_name = original_name;
+      out.file_mime = mime_type;
     }
     if (out.content) {
       out.content = decrypt(out.content, req.user.id);
@@ -137,49 +347,102 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
     res.json(out);
   }));
 
-  // Create a note on chosen paper (FR-44). Lecture_n numbering is computed in the same statement.
+  // Create a note on chosen paper (FR-44). Supports collection_id (nested folders) or root collection name.
   r.post('/notes', wrap(async (req, res) => {
-    const collection = collectionName(req.body.collection);
+    const collectionId = req.body?.collection_id !== undefined && req.body?.collection_id !== null && req.body?.collection_id !== ''
+      ? v.id(req.body.collection_id, 'collection_id')
+      : null;
+    const collection = collectionId ? null : folderNameOf(req.body.collection ?? 'General', 'Collection');
     const paper = v.oneOf(req.body.paper ?? 'plain', ['plain', 'grid', 'graph'], 'paper');
     const color = colorToHex(req.body.color);
     const rawContent = v.str(req.body.content ?? '', { name: 'Content', max: 200_000 });
     const title = v.str(req.body.title ?? '', { name: 'Title', max: 150 });
     const cleanContent = sanitizeNoteHtml(rawContent);
     const encryptedContent = cleanContent ? encrypt(cleanContent, req.user.id) : '';
-    res.status(201).json(await createNote({ userId: req.user.id, collection, paper, color, content: encryptedContent, title, fileId: null }));
+    res.status(201).json(await createNote({
+      userId: req.user.id,
+      collection,
+      collectionId,
+      paper,
+      color,
+      content: encryptedContent,
+      title,
+      fileId: null,
+    }));
   }));
 
-  r.put('/notes/:id', wrap(async (req, res) => {
-    const sets = [], params = [v.id(req.params.id), req.user.id];
-    let newCollectionName: string | null = null;
-    if (req.body.content !== undefined) {
-      const rawContent = v.str(req.body.content, { name: 'Content', max: 200_000 });
-      const cleanContent = sanitizeNoteHtml(rawContent);
-      const encryptedContent = cleanContent ? encrypt(cleanContent, req.user.id) : '';
-      params.push(encryptedContent);
-      sets.push(`content = $${params.length}`);
-    }
-    if (req.body.title !== undefined) { params.push(v.str(req.body.title, { name: 'Title', min: 1, max: 150 })); sets.push(`title = $${params.length}`); }
-    if (req.body.collection !== undefined) {
-      newCollectionName = collectionName(req.body.collection);
-      const targetCol = await one(
-        `insert into note_collections(user_id, course_code) values ($1, $2)
-         on conflict (user_id, course_code) do update set course_code = excluded.course_code returning id`,
-        [req.user.id, newCollectionName]
+  const updateNote = wrap(async (req, res) => {
+    const noteId = v.id(req.params.id);
+    const b = req.body ?? {};
+    const result = await tx(async t => {
+      const existing = await t.one(
+        `select n.id, n.collection_id
+           from notes n
+           join note_collections c on c.id = n.collection_id
+          where n.id = $1 and c.user_id = $2`,
+        [noteId, req.user.id],
       );
-      const nextNum = await one('select coalesce(max(lecture_no), 0) + 1 as n from notes where collection_id = $1', [targetCol.id]);
-      params.push(targetCol.id);
-      sets.push(`collection_id = $${params.length}`);
-      params.push(nextNum.n);
-      sets.push(`lecture_no = $${params.length}`);
-    }
-    if (!sets.length) bad('Nothing to update');
-    const row = await one(
-      `update notes n set ${sets.join(', ')}
-         from note_collections c where n.id = $1 and c.id = n.collection_id and c.user_id = $2 returning n.id`, params);
-    if (!row) notFound('Note');
-    res.json({ ok: true, ...(newCollectionName ? { collection: newCollectionName } : {}) });
-  }));
+      if (!existing) notFound('Note');
+
+      const sets: string[] = [];
+      const params: unknown[] = [noteId, req.user.id];
+      let movedCol: { id: number; course_code: string } | null = null;
+
+      if (b.content !== undefined) {
+        const rawContent = v.str(b.content, { name: 'Content', max: 200_000 });
+        const cleanContent = sanitizeNoteHtml(rawContent);
+        const encryptedContent = cleanContent ? encrypt(cleanContent, req.user.id) : '';
+        params.push(encryptedContent);
+        sets.push(`content = $${params.length}`);
+      }
+      if (b.title !== undefined) {
+        params.push(v.str(b.title, { name: 'Title', min: 1, max: 150 }));
+        sets.push(`title = $${params.length}`);
+      }
+      if (b.is_favorite !== undefined) {
+        if (typeof b.is_favorite !== 'boolean') bad('is_favorite must be true or false');
+        params.push(b.is_favorite);
+        sets.push(`is_favorite = $${params.length}`);
+      }
+      if (b.collection_id !== undefined) {
+        const targetId = v.id(b.collection_id, 'collection_id');
+        movedCol = await t.one(
+          'select id, course_code from note_collections where id = $1 and user_id = $2',
+          [targetId, req.user.id],
+        );
+        if (!movedCol) notFound('Folder');
+      } else if (b.collection !== undefined) {
+        movedCol = await ensureRootCollection(t, req.user.id, b.collection);
+      }
+
+      if (movedCol && movedCol.id !== existing.collection_id) {
+        const nextNum = await t.one('select coalesce(max(lecture_no), 0) + 1 as n from notes where collection_id = $1', [movedCol.id]);
+        params.push(movedCol.id);
+        sets.push(`collection_id = $${params.length}`);
+        params.push(nextNum.n);
+        sets.push(`lecture_no = $${params.length}`);
+      }
+
+      if (!sets.length) {
+        if (movedCol) return { ok: true, collection: movedCol.course_code, collection_id: movedCol.id };
+        bad('Nothing to update');
+      }
+      await t.query(
+        `update notes n set ${sets.join(', ')}
+           from note_collections c
+          where n.id = $1 and c.id = n.collection_id and c.user_id = $2`,
+        params,
+      );
+      return {
+        ok: true,
+        ...(movedCol ? { collection: movedCol.course_code, collection_id: movedCol.id } : {}),
+      };
+    });
+    res.json(result);
+  });
+
+  r.put('/notes/:id', updateNote);
+  r.patch('/notes/:id', updateNote);
 
   r.delete('/notes/:id', wrap(async (req, res) => {
     const noteId = v.id(req.params.id);
@@ -194,9 +457,17 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
     res.json({ ok: true });
   }));
 
-  // Upload an existing note (FR-45).
+  // Upload an existing PDF note (FR-45). Strictly PDF only (no images or other formats).
   r.post('/notes/upload', upload.single('file'), wrap(async (req, res) => {
-    const collection = collectionName(req.body.collection || 'General');
+    const collectionId = req.body?.collection_id !== undefined && req.body?.collection_id !== null && req.body?.collection_id !== ''
+      ? v.id(req.body.collection_id, 'collection_id')
+      : null;
+    const collection = collectionId ? null : folderNameOf(req.body?.collection || 'General', 'Collection');
+    if (collectionId !== null) {
+      const target = await one('select 1 from note_collections where id = $1 and user_id = $2', [collectionId, req.user.id]);
+      if (!target) notFound('Folder');
+    }
+
     const db = { one, query };
     let fileRow;
     if (req.body.file_id) {
@@ -213,14 +484,28 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
       if (!['legacy', 'lecture_notes'].includes(fileRow.file_category)) {
         bad('File category does not match a study document', 409);
       }
-      if (!['application/pdf', 'text/plain', 'text/markdown'].includes(fileRow.mime_type)) {
-        bad('Study documents must be a PDF, text, or Markdown file', 409);
+      if (fileRow.mime_type !== 'application/pdf') {
+        bad('Only PDF files are allowed for notes', 409);
       }
     } else {
+      const info = inspectUpload(req.file);
+      if (info.mime !== 'application/pdf') {
+        bad('Only PDF files are allowed for notes');
+      }
       fileRow = await saveUpload({ db, storage, userId: req.user.id, file: req.file, idempotencyKey: req.headers['idempotency-key'] });
     }
+    const cleanTitle = fileRow.original_name.replace(/\.pdf$/i, '').trim().slice(0, 150) || fileRow.original_name.slice(0, 150);
     try {
-      const note = await createNote({ userId: req.user.id, collection, paper: 'plain', color: '#FFFFFF', content: null, title: fileRow.original_name.slice(0, 150), fileId: fileRow.id });
+      const note = await createNote({
+        userId: req.user.id,
+        collection,
+        collectionId,
+        paper: 'plain',
+        color: '#FFFFFF',
+        content: null,
+        title: cleanTitle,
+        fileId: fileRow.id,
+      });
       await query(
         `insert into public.file_references(file_id,user_id,reference_kind,source_id,display_name,mime_type)
          values($1,$2,'note',$3,$4,$5) on conflict do nothing`,
@@ -296,18 +581,45 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
     res.json({ state: 'available', url });
   }));
 
-  async function createNote({ userId, collection, paper, color, content, title, fileId }) {
+    async function createNote({
+    userId,
+    collection,
+    collectionId = null,
+    paper,
+    color,
+    content,
+    title,
+    fileId,
+  }: {
+    userId: string;
+    collection?: string | null;
+    collectionId?: number | null;
+    paper: string;
+    color: string;
+    content: string | null;
+    title: string;
+    fileId: number | null;
+  }) {
     return tx(async t => {
-      const col = await t.one(
-        `insert into note_collections(user_id, course_code) values ($1,$2)
-         on conflict (user_id, course_code) do update set course_code = excluded.course_code returning id`, [userId, collection]);
-      // Serialise concurrent creates in the same collection so lecture numbers stay unique.
+      let col: { id: number; course_code: string } | null = null;
+      if (collectionId !== null && collectionId !== undefined) {
+        col = await t.one(
+          'select id, course_code from note_collections where id = $1 and user_id = $2',
+          [collectionId, userId],
+        );
+        if (!col) notFound('Folder');
+      } else {
+        col = await ensureRootCollection(t, userId, collection || 'General');
+      }
+      // Serialise concurrent creates in the same folder so lecture numbers stay unique.
       await t.query('select pg_advisory_xact_lock($1)', [col.id]);
       const { n } = await t.one('select coalesce(max(lecture_no), 0) + 1 as n from notes where collection_id = $1', [col.id]);
       const note = await t.one(
         `insert into notes(collection_id, file_id, title, lecture_no, paper, paper_color, content)
          values ($1,$2,$3,$4,$5::paper_type,$6,$7)
-         returning id, title, lecture_no, paper`, [col.id, fileId, title || `Lecture_${n}`, n, paper, color, content]);
+         returning id, collection_id, title, lecture_no, paper, is_favorite, created_at`,
+        [col.id, fileId, title || `Lecture_${n}`, n, paper, color, content],
+      );
       if (fileId) {
         await t.query(
           `insert into public.file_references(file_id,user_id,reference_kind,source_id,display_name,mime_type)

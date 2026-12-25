@@ -1,0 +1,170 @@
+/* PATH: StudyPath/frontend/src/notes.css */
+/* Notes hub extending folders.css + books.css for the StudyPath Notes workflow. */
+
+.nt-page {
+  max-width: 1280px;
+  min-height: calc(100vh - 96px);
+  margin: 0 auto;
+}
+
+.nt-root-cta {
+  display: flex;
+  justify-content: center;
+  margin: 18px 0 8px;
+}
+
+.nt-root-cta .pill {
+  margin: 0;
+  height: 42px;
+  padding: 0 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.nt-empty-acts {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.nt-empty-acts .pill {
+  margin: 0;
+}
+
+.nt-card-preview {
+  font-size: 12.5px;
+  line-height: 1.38;
+  color: var(--ink2);
+  margin: 2px 0 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.nt-paper-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  flex: none;
+}
+
+.nt-upload-zone {
+  margin: 12px 0 8px;
+  padding: 26px 16px;
+  border-radius: 14px;
+  border: 1.5px dashed var(--line);
+  background: var(--soft);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+  transition: border-color .15s ease, background .15s ease;
+}
+
+.nt-upload-zone.over {
+  border-color: var(--pill);
+  background: color-mix(in srgb, var(--pill) 10%, var(--soft));
+}
+
+.nt-upload-zone small {
+  color: var(--ink2);
+  font-size: 12.5px;
+}
+
+.nt-upload-zone .pill {
+  margin-top: 4px;
+  cursor: pointer;
+}
+
+.nt-modal-acts {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 18px;
+}
+
+.nt-modal-acts .pill {
+  margin: 0;
+}
+
+.nt-paper-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.nt-paper-opt {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--soft);
+  padding: 10px 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color .15s ease, transform .15s ease;
+}
+
+.nt-paper-opt:hover {
+  border-color: var(--pill);
+  transform: translateY(-1px);
+}
+
+.nt-paper-opt.on {
+  border-color: var(--pill);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--pill) 25%, transparent);
+}
+
+.nt-paper-swatch {
+  width: 100%;
+  height: 54px;
+  border-radius: 8px;
+  border: 1px solid rgba(0, 0, 0, .12);
+  display: grid;
+  place-items: center;
+  color: #0e4f68;
+  font-weight: 800;
+}
+
+.nt-tint-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.nt-tint-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(0, 0, 0, .18);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  color: #0e4f68;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.nt-tint-btn.on {
+  outline: 2.5px solid var(--pill);
+  outline-offset: 2px;
+}
+
+
+.nt-card,
+.nt-row {
+  cursor: pointer;
+}

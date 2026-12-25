@@ -98,6 +98,33 @@ export async function openMyFile(itemId: number) {
   viewFile({ url: f.url, name: f.name || 'File', mime: f.mime });
 }
 
+const noteFileLinks = new Map<number, { at: number; link: Promise<FileLink> }>();
+const noteFileLinkOf = (noteId: number): Promise<FileLink> => {
+  const hit = noteFileLinks.get(noteId);
+  if (hit && Date.now() - hit.at < FILE_LINK_MS) return hit.link;
+  const link = api<FileLink>(`/notes/${noteId}/file`);
+  noteFileLinks.set(noteId, { at: Date.now(), link });
+  link.catch(() => noteFileLinks.delete(noteId));
+  return link;
+};
+
+/** Preload the PDF reader chunk and signed URL when hovering an uploaded PDF note. */
+export const prefetchNoteFile = (noteId: number) => {
+  void import('./PdfReader').catch(() => { /* it will load again when the viewer opens */ });
+  void noteFileLinkOf(noteId).catch(() => { /* the real click shows the error */ });
+};
+
+/** Open an uploaded PDF note using the same in-app PdfReader as Books and Research. */
+export async function openNoteFile(noteId: number) {
+  void import('./PdfReader').catch(() => { /* it will load again when the viewer opens */ });
+  const f = await noteFileLinkOf(noteId);
+  if (!f?.url) {
+    noteFileLinks.delete(noteId);
+    throw new Error('The file is temporarily unavailable. Please try again.');
+  }
+  viewFile({ url: f.url, name: f.name || 'Study Note.pdf', mime: f.mime || 'application/pdf' });
+}
+
 export function FileViewerHost() {
   const [file, setFile] = useState<ViewerFile | null>(null);
   const [src, setSrc] = useState('');          // what the viewer shows (a local blob when possible)

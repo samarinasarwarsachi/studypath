@@ -56,7 +56,7 @@ const P = {
     import("./Pages.tsx").then(({ Question }) => ({ default: Question })),
   ),
   Notes: lazy(() =>
-    import("./Pages.tsx").then(({ Notes }) => ({ default: Notes })),
+    import("./Notes.tsx").then(({ Notes }) => ({ default: Notes })),
   ),
   Collection: lazy(() =>
     import("./Pages.tsx").then(({ Collection }) => ({ default: Collection })),
@@ -91,9 +91,12 @@ function preloadRoute(path: string) {
   let moduleName = "pages";
   let loadModule: () => Promise<unknown> = () => import("./Pages.tsx");
 
-  if (path.startsWith("/notes/edit/")) {
+    if (path.startsWith("/notes/edit/")) {
     moduleName = "note-editor";
     loadModule = () => import("./NoteEditor.tsx");
+  } else if (path === "/notes") {
+    moduleName = "notes";
+    loadModule = () => import("./Notes.tsx");
   } else if (path === "/books") {
     moduleName = "books";
     loadModule = () => import("./Books.tsx");

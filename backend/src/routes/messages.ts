@@ -662,9 +662,17 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
       bad('This note is already saved in your Notes', 409);
     }
     const note = await tx(async t => {
-      const col = await t.one(
-        `insert into note_collections(user_id, course_code) values ($1,$2)
-         on conflict (user_id, course_code) do update set course_code = excluded.course_code returning id`, [req.user.id, collection]);
+            let col = await t.one(
+        `select id from note_collections
+          where user_id = $1 and parent_id is null and lower(course_code) = lower($2)`,
+        [req.user.id, collection],
+      );
+      if (!col) {
+        col = await t.one(
+          `insert into note_collections(user_id, course_code, parent_id) values ($1,$2,null) returning id`,
+          [req.user.id, collection],
+        );
+      }
       await t.query('select pg_advisory_xact_lock($1)', [col.id]);
       const { n } = await t.one('select coalesce(max(lecture_no), 0) + 1 as n from notes where collection_id = $1', [col.id]);
       const saved = await t.one(

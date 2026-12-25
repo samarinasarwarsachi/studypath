@@ -17,7 +17,7 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { useEditor, EditorContent } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Placeholder from "@tiptap/extension-placeholder";
@@ -40,6 +40,7 @@ import NoteSideTools from "./NoteSideTools";
 import NoteTableSideTools from "./NoteTableSideTools";
 import { api } from "./api";
 import { validateMultipartFile } from "./api";
+import { openNoteFile, prefetchNoteFile, viewFile } from "./shared";
 import { MultipartUploadStatus, useMultipartUpload } from "./MultipartUploadControl";
 import {
   resolveNoteImageUrl,
@@ -92,7 +93,6 @@ export const FontSize = Extension.create({
 });
 
 // ─── Types ───────────────────────────────────────────────────────────────────
-
 interface NoteData {
   id: number;
   title: string;
@@ -100,8 +100,10 @@ interface NoteData {
   paper: string;
   color: string;
   collection: string;
+  collection_id?: number;
   file_url?: string;
   file_name?: string;
+  file_mime?: string;
 }
 
 type SaveStatus = "idle" | "saving" | "saved" | "error";
@@ -238,6 +240,7 @@ function Skeleton() {
 export default function NoteEditor() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const location = useLocation();
 
   // ── data state ────────────────────────────────────────────────────────────
   const [note, setNote] = useState<NoteData | null>(null);
@@ -739,21 +742,35 @@ export default function NoteEditor() {
   }, [editor, startImageUrlsRefresh]);
 
   // ── back navigation ───────────────────────────────────────────────────────
+  const returnBack = useCallback(() => {
+    const from = (location.state as { from?: string } | null)?.from;
+    if (window.history.length > 1) {
+      navigate(-1);
+    } else if (from) {
+      navigate(from, { replace: true });
+    } else {
+      navigate(
+        note?.collection_id ? `/notes?folder=${note.collection_id}` : "/notes",
+        { replace: true },
+      );
+    }
+  }, [location.state, navigate, note?.collection_id]);
+
   const goBack = async () => {
-  if (isDirty) {
-    if (saveTimer.current) {
-      clearTimeout(saveTimer.current);
-      saveTimer.current = null;
+    if (isDirty) {
+      if (saveTimer.current) {
+        clearTimeout(saveTimer.current);
+        saveTimer.current = null;
+      }
+
+      const saved = await doSave();
+
+      // Stay in the editor if saving failed.
+      if (!saved) return;
     }
 
-    const saved = await doSave();
-
-    // Stay in the editor if saving failed.
-    if (!saved) return;
-  }
-
-  navigate(-1);
-};
+    returnBack();
+  };
   // ─────────────────────────────────────────────────────────────────────────
   // Render
   // ─────────────────────────────────────────────────────────────────────────
@@ -765,7 +782,7 @@ export default function NoteEditor() {
           <button
             type="button"
             className="ne-back-btn"
-            onClick={() => navigate(-1)}
+            onClick={returnBack}
             aria-label="Go back"
           >
             ‹
@@ -783,7 +800,7 @@ export default function NoteEditor() {
           <button
             type="button"
             className="ne-back-btn"
-            onClick={() => navigate(-1)}
+            onClick={returnBack}
             aria-label="Go back"
           >
             ‹
@@ -795,7 +812,7 @@ export default function NoteEditor() {
             Couldn't load this note
           </h2>
           <p style={{ opacity: 0.8, color: "var(--ink)" }}>{loadError}</p>
-          <button className="pill" onClick={() => navigate(-1)}>
+          <button className="pill" onClick={returnBack}>
             ← Go Back
           </button>
         </div>
@@ -840,14 +857,22 @@ export default function NoteEditor() {
           <p style={{ fontWeight: 700, fontSize: 17, color: "var(--ink)" }}>
             {note.file_name ?? "Attached document"}
           </p>
-          <a
-            href={note.file_url}
-            target="_blank"
-            rel="noreferrer"
+                    <button
+            type="button"
             className="pill"
+            onMouseEnter={() => prefetchNoteFile(note.id)}
+            onClick={() => {
+              void openNoteFile(note.id).catch(() =>
+                viewFile({
+                  url: note.file_url!,
+                  name: note.file_name || note.title || "Study Note.pdf",
+                  mime: note.file_mime || "application/pdf",
+                }),
+              );
+            }}
           >
-            Open Attached Document
-          </a>
+            Open &amp; Read PDF
+          </button>
         </div>
       </div>
     );
@@ -979,19 +1004,21 @@ export default function NoteEditor() {
         onCancel={() => { void multipart.cancel().catch(error => setImgError(error instanceof Error ? error.message : "Could not cancel image upload")); }}
       />
 
-      {/* Editor body — also the drag-drop target */}
+            {/* Editor body — also the drag-drop target */}
       <div className="ne-body">
         <div className="ne-layout">
-          {!isLocked && <NoteTableSideTools editor={editor} />}
+          <div className="ne-tools-dock">
+            <div className={isLocked ? "ne-locked-tools ne-side-wrap" : "ne-side-wrap"}>
+              <NoteSideTools editor={editor} />
+            </div>
+            {!isLocked && <NoteTableSideTools editor={editor} />}
+          </div>
           <div
             ref={paperRef}
             className={`ne-paper ${isLocked ? "is-locked" : ""}`}
             style={paperStyle(note?.paper ?? "plain", note?.color ?? "white")}
           >
             <EditorContent editor={editor} />
-          </div>
-          <div className={isLocked ? "ne-locked-tools" : ""}>
-            <NoteSideTools editor={editor} />
           </div>
         </div>
       </div>
