@@ -137,3 +137,61 @@ StudyPath Security Team
 Personalized Learning. Better Together.`,
   };
 };
+
+
+export const todoReminderEmail = ({
+  recipientName,
+  taskTitle,
+  categoryName,
+  priority,
+  dueLabel,
+  description,
+  appUrl,
+}: {
+  recipientName: string;
+  taskTitle: string;
+  categoryName?: string | null;
+  priority: string;
+  dueLabel: string;
+  description?: string | null;
+  appUrl?: string;
+}): EmailContent => {
+  const safeName = escapeHtml(recipientName || 'Student');
+  const safeTitle = escapeHtml(taskTitle);
+  const safeDue = escapeHtml(dueLabel);
+  const safeCategory = categoryName ? escapeHtml(categoryName) : null;
+  const safePriority = escapeHtml(priority.charAt(0).toUpperCase() + priority.slice(1));
+  const safeDesc = description ? escapeHtml(description) : null;
+  const todoUrl = appUrl ? `${appUrl.replace(/\/+$/, '')}/todos` : '';
+  const safeUrl = todoUrl ? escapeHtml(todoUrl) : '';
+
+  return {
+    subject: `StudyPath Reminder: ${taskTitle}`,
+    html: shell(
+      `Upcoming study task: ${taskTitle}`,
+      'Task Reminder',
+      `<p style="margin:0 0 16px;font-size:16px;line-height:1.65;">Hi ${safeName},</p>
+       <p style="margin:0 0 18px;font-size:16px;line-height:1.65;">This is your scheduled StudyPath reminder for:</p>
+       <div style="margin:0 0 20px;padding:18px 20px;border-left:4px solid #16a6a1;border-radius:10px;background:#f2fbfb;color:#18324b;">
+         <div style="font-size:18px;font-weight:700;margin-bottom:8px;">${safeTitle}</div>
+         <div style="font-size:14px;color:#355672;line-height:1.6;">
+           <strong>Scheduled:</strong> ${safeDue}<br>
+           <strong>Priority:</strong> ${safePriority}
+           ${safeCategory ? `<br><strong>Category:</strong> ${safeCategory}` : ''}
+         </div>
+         ${safeDesc ? `<p style="margin:12px 0 0;font-size:14px;color:#425b72;line-height:1.55;">${safeDesc}</p>` : ''}
+       </div>
+       ${safeUrl ? `<p style="margin:0 0 18px;text-align:center;"><a href="${safeUrl}" style="display:inline-block;padding:12px 24px;border-radius:999px;background:#087e83;color:#ffffff;font-size:15px;font-weight:700;text-decoration:none;">Open To-Do List</a></p>` : ''}
+       <p style="margin:0;color:#425b72;font-size:13px;line-height:1.6;">You received this email because you enabled email reminders for this task in StudyPath.</p>`,
+    ),
+    text: `Hi ${recipientName || 'Student'},
+
+This is your scheduled StudyPath reminder:
+
+Task: ${taskTitle}
+Scheduled: ${dueLabel}
+Priority: ${priority}
+${categoryName ? `Category: ${categoryName}\n` : ''}${description ? `Details: ${description}\n` : ''}${todoUrl ? `\nOpen your To-Do List: ${todoUrl}\n` : ''}
+StudyPath Team`,
+  };
+};

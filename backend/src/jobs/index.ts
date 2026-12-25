@@ -1,6 +1,8 @@
 import { query, rows, one, tx } from '../db.js';
 import { reconcileStaleReservations } from '../services/ai-budget.js';
 import { authService } from '../services/auth.js';
+import { createBrevoMailer } from '../services/email.js';
+import { todoReminderEmail } from '../services/auth-email-templates.js';
 import { config } from '../config.js';
 import { clearAuthCache } from '../middleware/auth.js';
 import { getStorageAdapter } from '../services/storage.js';
@@ -256,16 +258,121 @@ export async function processOrphanDeletions(deleteObject: StorageObjectDeleter 
  */
 const timers = [];
 
-// FR-42: tell students with unfinished tasks that the list resets within an hour (local 23:00-23:59).
+const sendTodoReminderEmail = createBrevoMailer({
+  apiKey: config.email.brevoApiKey,
+  fromAddress: config.email.fromAddress,
+  fromName: config.email.fromName,
+});
+
+function formatTaskScheduleLabel(dueDate: string, dueTime: string | null): string {
+  return dueTime ? `${dueDate} at ${dueTime}` : `${dueDate} (9:00 AM default reminder)`;
+}
+
+function formatLeadTime(minutes: number | null): string {
+  if (!minutes) return 'soon';
+  if (minutes % 1440 === 0) {
+    const d = minutes / 1440;
+    return `in ${d} day${d === 1 ? '' : 's'}`;
+  }
+  if (minutes % 60 === 0) {
+    const h = minutes / 60;
+    return `in ${h} hour${h === 1 ? '' : 's'}`;
+  }
+  return `in ${minutes} minute${minutes === 1 ? '' : 's'}`;
+}
+
+export async function todoTaskReminders(): Promise<number> {
+  const claimed = await tx(async t => {
+    const list = await t.rows(
+      `with due as (
+         select t.id
+           from todo_tasks t
+           join users u on u.id = t.user_id
+          where u.status = 'active'
+            and t.reminder_enabled
+            and not t.is_done
+            and t.reminder_sent_at is null
+            and t.remind_at is not null
+            and t.remind_at <= now()
+          order by t.remind_at asc
+          limit 50
+          for update of t skip locked
+       ),
+       marked as (
+         update todo_tasks t
+            set reminder_sent_at = now()
+           from due
+          where t.id = due.id
+          returning t.id, t.user_id, t.task_text, t.description, t.priority,
+                    t.category_id, t.due_date, t.due_time, t.reminder_offset_minutes, t.remind_email
+       )
+       select m.id, m.user_id, m.task_text, m.description, m.priority,
+              to_char(m.due_date, 'YYYY-MM-DD') as due_date,
+              to_char(m.due_time, 'HH24:MI') as due_time,
+              m.reminder_offset_minutes, m.remind_email,
+              u.email, u.full_name, u.username,
+              cat.name as category_name
+         from marked m
+         join users u on u.id = m.user_id
+         left join todo_categories cat on cat.id = m.category_id`,
+    );
+
+    for (const item of list) {
+      const lead = formatLeadTime(item.reminder_offset_minutes);
+      const dueStr = formatTaskScheduleLabel(item.due_date, item.due_time);
+      const notifMsg = `Reminder: "${item.task_text}" is scheduled ${lead} (${dueStr}).`;
+      const inserted = await t.one(
+        `insert into notifications(user_id, type, message)
+         values ($1, 'todo_task_reminder', $2)
+         returning id`,
+        [item.user_id, notifMsg],
+      );
+      item.notification_id = inserted?.id ?? null;
+    }
+    return list;
+  });
+
+  if (!claimed.length) return 0;
+
+  const emailReady = Boolean(config.email.brevoApiKey && config.email.fromAddress);
+  for (const item of claimed) {
+    if (!item.remind_email || !item.email || !emailReady) continue;
+    try {
+      await sendTodoReminderEmail(
+        item.email,
+        todoReminderEmail({
+          recipientName: item.full_name || item.username,
+          taskTitle: item.task_text,
+          categoryName: item.category_name,
+          priority: item.priority || 'medium',
+          dueLabel: formatTaskScheduleLabel(item.due_date, item.due_time),
+          description: item.description,
+          appUrl: config.email.appUrl,
+        }),
+      );
+      if (item.notification_id) {
+        await query('update notifications set email_sent_at = now() where id = $1', [item.notification_id]);
+      }
+    } catch (error) {
+      console.error('[job:todo-task-reminders] email delivery failed:', error instanceof Error ? error.message : 'unknown');
+    }
+  }
+
+  return claimed.length;
+}
+
+// FR-42: tell students with unfinished daily-reset tasks that today's list resets within an hour (local 23:00-23:59).
 export async function todoReminders() {
   const r = await query(
     `insert into notifications(user_id, type, message)
      select p.user_id, 'todo_reset_reminder',
-            'Your to-do list is about to reset within 1h. Check out now what you haven''t completed yet!'
+            'Your daily to-do list is about to reset within 1h. Check out what you haven''t completed yet!'
        from user_profiles p
       where extract(hour from (now() at time zone p.timezone)) = 23
         and exists (select 1 from todo_tasks t
-                     where t.user_id = p.user_id and not t.is_done
+                     where t.user_id = p.user_id
+                       and t.daily_reset
+                       and not t.is_done
                        and t.task_date = (now() at time zone p.timezone)::date)
         and not exists (select 1 from notifications n
                          where n.user_id = p.user_id and n.type = 'todo_reset_reminder'
@@ -596,13 +703,14 @@ export async function pruneAiTables() {
 }
 
 
-// Old to-do rows are never shown again (the list only shows "today"), so remove anything older than a week.
+// Old daily-reset rows are never shown again (the daily list only shows "today"), so remove old daily-reset rows.
 export async function cleanupOldTodos() {
-  const r = await query(`delete from todo_tasks where task_date < current_date - 7`);
+  const r = await query(`delete from todo_tasks where daily_reset and task_date < current_date - 7`);
   return r.rowCount ?? 0;
 }
 export function startJobs() {
-  every(10 * 60 * 1000, 'todo-reminders', todoReminders); 
+  every(60 * 1000, 'todo-task-reminders', todoTaskReminders);
+  every(10 * 60 * 1000, 'todo-reminders', todoReminders);
   every(24 * 60 * 60 * 1000, 'todo-cleanup', cleanupOldTodos);
   every(6 * 60 * 60 * 1000, 'file-cleanup', () => cleanupOrphanFiles());
   every(5 * 60 * 1000, 'ai-reconcile', () => reconcileStaleReservations());

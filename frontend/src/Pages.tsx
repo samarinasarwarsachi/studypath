@@ -1214,8 +1214,8 @@ export function Notifications() {
     }
   };
 
-  const targetOf = (x: any) => {
-    if (x.type === "todo_reset_reminder") return "/notes";
+    const targetOf = (x: any) => {
+    if (x.type === "todo_reset_reminder" || x.type === "todo_task_reminder") return "/todos";
 
     if (x.question_id) return "/questions/" + x.question_id;
 
@@ -1228,7 +1228,13 @@ export function Notifications() {
     const target = targetOf(x);
 
     const icon =
-      x.type === "todo_reset_reminder" ? "📝" : x.question_id ? "💬" : "🔔";
+      x.type === "todo_task_reminder"
+        ? "⏰"
+        : x.type === "todo_reset_reminder"
+          ? "📝"
+          : x.question_id
+            ? "💬"
+            : "🔔";
 
     return (
       <button
@@ -1476,233 +1482,6 @@ function Paper({ onClose, done }: { onClose: () => void; done: () => void }) {
         </button>
       </div>
     </Modal>
-  );
-}
-
-export function Todos() {
-  const [t, setT] = useState(""),
-    [td, rl] = useLoad("/todos");
-  const [er, setEr] = useState(""),
-    [busy, setBusy] = useState(false);
-  const [showBulk, setShowBulk] = useState(false),
-    [bulk, setBulk] = useState("");
-  const [editId, setEditId] = useState<number | null>(null),
-    [editVal, setEditVal] = useState("");
-
-  // The list only shows "today", so re-fetch every minute: it empties by itself after 12:00 AM.
-  useEffect(() => {
-    const id = setInterval(rl, 60_000);
-    return () => clearInterval(id);
-  }, []);
-
-  // One place for loading / error handling: every button goes through run().
-  const run = async (fn: () => Promise<unknown>) => {
-    if (busy) return;
-    setBusy(true);
-    setEr("");
-    try {
-      await fn();
-      await rl();
-    } catch (e) {
-      setEr(e instanceof Error ? e.message : "Something went wrong");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const add = () =>
-    t.trim() &&
-    run(async () => {
-      await api("/todos", { method: "POST", body: { text: t.trim() } });
-      setT("");
-    });
-  const toggle = (id: number) =>
-    run(() => api("/todos/" + id, { method: "PATCH" }));
-  const del = (id: number) =>
-    run(() => api("/todos/" + id, { method: "DELETE" }));
-  const saveEdit = () => {
-    const text = editVal.trim();
-    if (editId === null || !text) return setEditId(null);
-    run(async () => {
-      await api("/todos/" + editId, { method: "PUT", body: { text } });
-      setEditId(null);
-    });
-  };
-  const fresh = () =>
-    window.confirm("Delete all of today's tasks?") &&
-    run(() => api("/todos/schedule", { method: "POST", body: { tasks: [] } }));
-  const saveSchedule = () =>
-    run(async () => {
-      const tasks = bulk
-        .split(/\r?\n/)
-        .map((s) => s.trim())
-        .filter(Boolean);
-      await api("/todos/schedule", { method: "POST", body: { tasks } });
-      setBulk("");
-      setShowBulk(false);
-    });
-
-  const items = L(td);
-  const total = items.length;
-  const done = items.filter((x) => x.done).length;
-  const pct = total ? Math.round((done / total) * 100) : 0;
-
-  return (
-    <div className="todo-wrap">
-      <div className="page-head">
-        <h1>Daily Study To-Do</h1>
-        <p>
-          Plan today&apos;s study goals and stay on track. Your list resets
-          automatically at 12:00 AM.
-        </p>
-      </div>
-
-      <div className="card todo-card">
-        <div className="todo-top">
-          <div>
-            <h2 style={{ margin: 0, fontSize: 18 }}>Today&apos;s Tasks</h2>
-            <p className="todo-sub">
-              {total
-                ? `${done} of ${total} completed (${pct}%)`
-                : "No tasks added for today yet"}
-            </p>
-          </div>
-          <div className="todo-top__actions">
-            <button
-              className="pill sm alt"
-              onClick={() => setShowBulk((v) => !v)}
-              disabled={busy}
-            >
-              {showBulk ? "Close Schedule" : "Create New Schedule"}
-            </button>
-            {total > 0 && (
-              <button className="pill sm alt" onClick={fresh} disabled={busy}>
-                Reset All
-              </button>
-            )}
-          </div>
-        </div>
-
-        {total > 0 && (
-          <div className="todo-progress" aria-label={`Progress ${pct}%`}>
-            <div className="todo-progress__bar" style={{ width: `${pct}%` }} />
-          </div>
-        )}
-
-        <div className="todo-add">
-          <input
-            placeholder="New task (e.g. Finish Chapter 4 exercises)…"
-            value={t}
-            maxLength={300}
-            onChange={(e) => setT(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && add()}
-          />
-          <button className="pill sm" onClick={add} disabled={busy || !t.trim()}>
-            Add Task
-          </button>
-        </div>
-
-        <Err e={er} />
-
-        {showBulk && (
-          <div className="todo-bulk">
-            <textarea
-              rows={5}
-              value={bulk}
-              placeholder={
-                "One task per line, e.g.\nRead Lecture 2\nFinish OS lab"
-              }
-              onChange={(e) => setBulk(e.target.value)}
-            />
-            <div className="todo-bulk__foot">
-              <span className="todo-sub">
-                Saving replaces today&apos;s current task list.
-              </span>
-              <div className="row" style={{ gap: 8 }}>
-                <button
-                  className="pill sm alt"
-                  onClick={() => setShowBulk(false)}
-                  disabled={busy}
-                >
-                  Cancel
-                </button>
-                <button
-                  className="pill sm"
-                  onClick={saveSchedule}
-                  disabled={busy}
-                >
-                  Save Schedule
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        <div className="todo-list">
-          {total ? (
-            items.map((x) => (
-              <div key={x.id} className={`todo-row${x.done ? " is-done" : ""}`}>
-                {editId === x.id ? (
-                  <input
-                    autoFocus
-                    className="todo-edit"
-                    value={editVal}
-                    maxLength={300}
-                    onChange={(e) => setEditVal(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") saveEdit();
-                      if (e.key === "Escape") setEditId(null);
-                    }}
-                    onBlur={saveEdit}
-                  />
-                ) : (
-                  <button
-                    type="button"
-                    className="todo-check"
-                    onClick={() => toggle(x.id)}
-                  >
-                    <span className="todo-box" aria-hidden="true">
-                      {x.done ? "✓" : ""}
-                    </span>
-                    <span className="todo-text">{x.text}</span>
-                  </button>
-                )}
-                <div className="todo-row__btns">
-                  <button
-                    className="x"
-                    title="Edit"
-                    aria-label="Edit task"
-                    onClick={() => {
-                      setEditId(x.id);
-                      setEditVal(x.text);
-                    }}
-                  >
-                    ✎
-                  </button>
-                  <button
-                    className="x"
-                    title="Delete"
-                    aria-label="Delete task"
-                    onClick={() => del(x.id)}
-                  >
-                    ✕
-                  </button>
-                </div>
-              </div>
-            ))
-          ) : (
-            <div className="todo-empty">
-              <p className="b" style={{ margin: "0 0 4px" }}>
-                Nothing on your study list for today.
-              </p>
-              <p className="todo-sub">
-                Add a study goal above or create a quick schedule for the day.
-              </p>
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
   );
 }
 

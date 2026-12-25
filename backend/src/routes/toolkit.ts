@@ -632,53 +632,384 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
     });
   }
 
-  // ---------- To-do ("Today's Task"; "resets at 12 am" = we only ever show the user's local today)
+    // ---------- To-do (Personal tasks, Scheduled tasks + Reminders, Categories & Daily-reset tasks)
   const TODAY = `(now() at time zone p.timezone)::date`;
+  const PRIORITY_VALUES = ['low', 'medium', 'high'] as const;
+  const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+  const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/;
+  const HEX_RE = /^#[0-9A-Fa-f]{6}$/;
+
+  const parseDueDate = (raw: unknown): string | null => {
+    if (raw === undefined || raw === null || raw === '') return null;
+    const s = v.str(raw, { name: 'Due date', min: 10, max: 10 });
+    if (!DATE_RE.test(s)) bad('Due date must be in YYYY-MM-DD format');
+    const [y, m, d] = s.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) {
+      bad('Due date is not a valid calendar date');
+    }
+    return s;
+  };
+
+  const parseDueTime = (raw: unknown): string | null => {
+    if (raw === undefined || raw === null || raw === '') return null;
+    const s = v.str(raw, { name: 'Due time', min: 5, max: 8 });
+    if (!TIME_RE.test(s)) bad('Due time must be in HH:MM format');
+    return s.length === 5 ? `${s}:00` : s;
+  };
+
+  const parseOffsetMinutes = (raw: unknown): number | null => {
+    if (raw === undefined || raw === null || raw === '') return null;
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < 1 || n > 10080) {
+      bad('Reminder lead time must be between 1 minute and 7 days (10080 minutes)');
+    }
+    return n;
+  };
+
+  const resolveCategoryId = async (userId: string, raw: unknown): Promise<number | null> => {
+    if (raw === undefined || raw === null || raw === '') return null;
+    const catId = v.id(raw, 'category_id');
+    const hit = await one('select id from todo_categories where id = $1 and user_id = $2', [catId, userId]);
+    if (!hit) notFound('Category');
+    return hit.id;
+  };
+
+  const TODO_SELECT = `
+    t.id,
+    t.task_text as text,
+    t.task_text as title,
+    coalesce(t.description, '') as description,
+    t.is_done as done,
+    t.task_date as day,
+    t.daily_reset,
+    t.category_id,
+    cat.name as category_name,
+    cat.color as category_color,
+    t.priority,
+    to_char(t.due_date, 'YYYY-MM-DD') as due_date,
+    to_char(t.due_time, 'HH24:MI') as due_time,
+    t.due_at,
+    t.reminder_enabled,
+    t.reminder_offset_minutes,
+    t.remind_email,
+    t.remind_at,
+    t.reminder_sent_at,
+    t.completed_at,
+    t.created_at,
+    t.updated_at,
+    to_char(${TODAY}, 'YYYY-MM-DD') as user_today`;
+
+  r.get('/todos/categories', wrap(async (req, res) => {
+    res.json(await rows(
+      `select c.id, c.name, c.color, c.created_at,
+              count(t.id)::int as total_tasks,
+              count(t.id) filter (where t.is_done)::int as done_tasks
+         from todo_categories c
+         join user_profiles p on p.user_id = c.user_id
+         left join todo_tasks t on t.category_id = c.id
+           and (not t.daily_reset or t.task_date = ${TODAY})
+        where c.user_id = $1
+        group by c.id
+        order by lower(c.name), c.id`,
+      [req.user.id],
+    ));
+  }));
+
+  r.post('/todos/categories', wrap(async (req, res) => {
+    const name = v.str(req.body?.name, { name: 'Category name', min: 1, max: 40 }).replace(/\s+/g, ' ');
+    const rawColor = req.body?.color ? v.str(req.body.color, { name: 'Color', min: 7, max: 7 }) : '#2f86a3';
+    if (!HEX_RE.test(rawColor)) bad('Category color must be a hex color like #2f86a3');
+    const existing = await one(
+      'select id from todo_categories where user_id = $1 and lower(name) = lower($2)',
+      [req.user.id, name],
+    );
+    if (existing) bad('A category with this name already exists', 409);
+    const { n } = await one('select count(*)::int as n from todo_categories where user_id = $1', [req.user.id]);
+    if (n >= 50) bad('You can create at most 50 categories', 409);
+
+    const created = await one(
+      `insert into todo_categories(user_id, name, color)
+       values ($1, $2, $3)
+       returning id, name, color, created_at, 0::int as total_tasks, 0::int as done_tasks`,
+      [req.user.id, name, rawColor],
+    );
+    res.status(201).json(created);
+  }));
+
+  r.patch('/todos/categories/:id', wrap(async (req, res) => {
+    const catId = v.id(req.params.id, 'category_id');
+    const cur = await one('select id, name, color from todo_categories where id = $1 and user_id = $2', [catId, req.user.id]);
+    if (!cur) notFound('Category');
+
+    const name = req.body?.name !== undefined
+      ? v.str(req.body.name, { name: 'Category name', min: 1, max: 40 }).replace(/\s+/g, ' ')
+      : cur.name;
+    const color = req.body?.color !== undefined
+      ? v.str(req.body.color, { name: 'Color', min: 7, max: 7 })
+      : cur.color;
+    if (!HEX_RE.test(color)) bad('Category color must be a hex color like #2f86a3');
+
+    if (name.toLowerCase() !== cur.name.toLowerCase()) {
+      const clash = await one(
+        'select id from todo_categories where user_id = $1 and lower(name) = lower($2) and id <> $3',
+        [req.user.id, name, catId],
+      );
+      if (clash) bad('A category with this name already exists', 409);
+    }
+
+    const updated = await one(
+      `update todo_categories set name = $3, color = $4 where id = $1 and user_id = $2
+       returning id, name, color, created_at`,
+      [catId, req.user.id, name, color],
+    );
+    res.json(updated);
+  }));
+
+  r.delete('/todos/categories/:id', wrap(async (req, res) => {
+    await query('delete from todo_categories where id = $1 and user_id = $2', [v.id(req.params.id, 'category_id'), req.user.id]);
+    res.json({ ok: true });
+  }));
+
   r.get('/todos', wrap(async (req, res) => {
     res.json(await rows(
-      `select t.id, t.task_text as text, t.is_done as done, t.task_date as day
-         from todo_tasks t join user_profiles p on p.user_id = t.user_id
-        where t.user_id = $1 and t.task_date = ${TODAY} order by t.id`, [req.user.id]));
+      `select ${TODO_SELECT}
+         from todo_tasks t
+         join user_profiles p on p.user_id = t.user_id
+         left join todo_categories cat on cat.id = t.category_id
+        where t.user_id = $1
+          and (not t.daily_reset or t.task_date = ${TODAY})
+        order by t.is_done asc,
+                 t.due_date asc nulls last,
+                 t.due_time asc nulls last,
+                 t.id desc`,
+      [req.user.id],
+    ));
   }));
 
   r.post('/todos', wrap(async (req, res) => {
-    const text = v.str(req.body.text, { name: 'Task', min: 1, max: 300 });
-    const row = await one(
-      `insert into todo_tasks(user_id, task_text, task_date)
-       select $1, $2, ${TODAY} from user_profiles p where p.user_id = $1
-          and (select count(*) from todo_tasks x where x.user_id = $1 and x.task_date = ${TODAY}) < 100
-       returning id, task_text as text, is_done as done, task_date as day`, [req.user.id, text]);
-    if (!row) bad('You can have at most 100 tasks per day', 409);
-    res.status(201).json(row);
+    const b = req.body ?? {};
+    const text = v.str(b.text ?? b.title, { name: 'Task', min: 1, max: 300 });
+    const description = b.description !== undefined && b.description !== null
+      ? v.str(b.description, { name: 'Details', max: 2000 }) || null
+      : null;
+    const priority = b.priority !== undefined
+      ? v.oneOf(b.priority, [...PRIORITY_VALUES], 'priority')
+      : 'medium';
+    const categoryId = await resolveCategoryId(req.user.id, b.category_id);
+    const dueDate = parseDueDate(b.due_date);
+    const dueTime = dueDate ? parseDueTime(b.due_time) : null;
+
+    // Personal (no-deadline) or scheduled tasks persist across days; plain `{ text }` preserves legacy midnight reset.
+    const dailyReset = dueDate ? false : (typeof b.daily_reset === 'boolean' ? b.daily_reset : true);
+
+    const reminderRequested = Boolean(b.reminder_enabled);
+    if (reminderRequested && !dueDate) {
+      bad('Reminders require a scheduled due date');
+    }
+    const reminderEnabled = Boolean(dueDate && reminderRequested);
+    const reminderOffset = reminderEnabled ? (parseOffsetMinutes(b.reminder_offset_minutes) ?? 30) : null;
+    const remindEmail = reminderEnabled ? Boolean(b.remind_email) : false;
+
+    const inserted = await one(
+      `insert into todo_tasks(
+         user_id, task_text, description, category_id, priority, daily_reset, task_date,
+         due_date, due_time, due_at,
+         reminder_enabled, reminder_offset_minutes, remind_email, remind_at
+       )
+       select $1, $2, $3, $4, $5, $6, coalesce($7::date, ${TODAY}),
+              $7::date, $8::time,
+              case when $7::date is not null and $8::time is not null
+                   then (($7::date + $8::time) at time zone p.timezone)
+                   else null end,
+              $9, $10, $11,
+              case when $9 and $7::date is not null
+                   then ((($7::date + coalesce($8::time, time '09:00:00')) at time zone p.timezone) - ($10::int * interval '1 minute'))
+                   else null end
+         from user_profiles p
+        where p.user_id = $1
+          and (select count(*) from todo_tasks x where x.user_id = $1 and (not x.daily_reset or x.task_date = ${TODAY})) < 300
+       returning id`,
+      [
+        req.user.id,
+        text,
+        description,
+        categoryId,
+        priority,
+        dailyReset,
+        dueDate,
+        dueTime,
+        reminderEnabled,
+        reminderOffset,
+        remindEmail,
+      ],
+    );
+    if (!inserted) bad('You can have at most 300 active tasks at once', 409);
+
+    const fullRow = await one(
+      `select ${TODO_SELECT}
+         from todo_tasks t
+         join user_profiles p on p.user_id = t.user_id
+         left join todo_categories cat on cat.id = t.category_id
+        where t.id = $1 and t.user_id = $2`,
+      [inserted.id, req.user.id],
+    );
+    res.status(201).json(fullRow);
   }));
 
-  // "Create a new schedule": replace today's list in one go.
+  // "Create a new schedule": replace today's daily-reset list in one go (keeps personal & scheduled tasks safe).
   r.post('/todos/schedule', wrap(async (req, res) => {
     const tasks = (Array.isArray(req.body.tasks) ? req.body.tasks : []).slice(0, 100).map(t => v.str(t, { name: 'Task', min: 1, max: 300 }));
     res.json(await tx(async t => {
-      await t.query(`delete from todo_tasks x using user_profiles p where x.user_id = $1 and p.user_id = $1 and x.task_date = ${TODAY}`, [req.user.id]);
+      await t.query(
+        `delete from todo_tasks x using user_profiles p
+          where x.user_id = $1 and p.user_id = $1 and x.daily_reset and x.task_date = ${TODAY}`,
+        [req.user.id],
+      );
       if (!tasks.length) return [];
       return t.rows(
-        `insert into todo_tasks(user_id, task_text, task_date)
-         select $1, x, ${TODAY} from unnest($2::text[]) with ordinality as u(x, ord), user_profiles p where p.user_id = $1 order by ord
-         returning id, task_text as text, is_done as done, task_date as day`, [req.user.id, tasks]);
+        `insert into todo_tasks(user_id, task_text, task_date, daily_reset)
+         select $1, x, ${TODAY}, true from unnest($2::text[]) with ordinality as u(x, ord), user_profiles p
+          where p.user_id = $1 order by ord
+         returning id, task_text as text, task_text as title, is_done as done, task_date as day, daily_reset`,
+        [req.user.id, tasks],
+      );
     }));
   }));
 
-    // Edit a task's text (only the owner can).
-  r.put('/todos/:id', wrap(async (req, res) => {
-    const text = v.str(req.body.text, { name: 'Task', min: 1, max: 300 });
-    const row = await one(
-      `update todo_tasks set task_text = $3 where id = $1 and user_id = $2
-       returning id, task_text as text, is_done as done, task_date as day`, [v.id(req.params.id), req.user.id, text]);
-    if (!row) notFound('Task');
-    res.json(row);
-  }));
-  r.patch('/todos/:id', wrap(async (req, res) => {
-    const row = await one('update todo_tasks set is_done = not is_done where id = $1 and user_id = $2 returning id, is_done as done', [v.id(req.params.id), req.user.id]);
-    if (!row) notFound('Task');
-    res.json({ ok: true, ...row });
-  }));
+  const updateTodo = wrap(async (req, res) => {
+    const taskId = v.id(req.params.id);
+    const cur = await one('select * from todo_tasks where id = $1 and user_id = $2', [taskId, req.user.id]);
+    if (!cur) notFound('Task');
+
+    const b = req.body ?? {};
+    const hasFields = Object.keys(b).length > 0;
+
+    // Empty PATCH body toggles completion (backward-compatible with simple checkbox calls)
+    if (!hasFields && req.method === 'PATCH') {
+      const toggled = await one(
+        `update todo_tasks
+            set is_done = not is_done,
+                completed_at = case when not is_done then now() else null end
+          where id = $1 and user_id = $2
+          returning id, is_done as done, completed_at`,
+        [taskId, req.user.id],
+      );
+      return res.json({ ok: true, ...toggled });
+    }
+
+    const nextText = (b.text !== undefined || b.title !== undefined)
+      ? v.str(b.text ?? b.title, { name: 'Task', min: 1, max: 300 })
+      : cur.task_text;
+    const nextDesc = b.description !== undefined
+      ? (b.description ? v.str(b.description, { name: 'Details', max: 2000 }) || null : null)
+      : cur.description;
+    const nextPriority = b.priority !== undefined
+      ? v.oneOf(b.priority, [...PRIORITY_VALUES], 'priority')
+      : cur.priority;
+    const nextCatId = b.category_id !== undefined
+      ? await resolveCategoryId(req.user.id, b.category_id)
+      : cur.category_id;
+
+    const curDueDate = cur.due_date ? String(cur.due_date).slice(0, 10) : null;
+    const curDueTime = cur.due_time ? String(cur.due_time).slice(0, 8) : null;
+
+    const nextDueDate = b.due_date !== undefined ? parseDueDate(b.due_date) : curDueDate;
+    const nextDueTime = nextDueDate
+      ? (b.due_time !== undefined ? parseDueTime(b.due_time) : curDueTime)
+      : null;
+
+    const nextDailyReset = nextDueDate
+      ? false
+      : (typeof b.daily_reset === 'boolean' ? b.daily_reset : cur.daily_reset);
+
+    let nextDone = cur.is_done;
+    if (b.done !== undefined) {
+      if (typeof b.done !== 'boolean') bad('done must be true or false');
+      nextDone = b.done;
+    }
+
+    const nextReminderEnabled = b.reminder_enabled !== undefined
+      ? Boolean(b.reminder_enabled)
+      : Boolean(cur.reminder_enabled);
+    if (nextReminderEnabled && !nextDueDate) {
+      bad('Reminders require a scheduled due date');
+    }
+
+    const finalReminderEnabled = Boolean(nextDueDate && nextReminderEnabled);
+    const nextOffset = finalReminderEnabled
+      ? (b.reminder_offset_minutes !== undefined ? parseOffsetMinutes(b.reminder_offset_minutes) : (cur.reminder_offset_minutes ?? 30))
+      : null;
+    const nextRemindEmail = finalReminderEnabled
+      ? (b.remind_email !== undefined ? Boolean(b.remind_email) : Boolean(cur.remind_email))
+      : false;
+
+    const scheduleChanged =
+      nextDueDate !== curDueDate
+      || nextDueTime !== curDueTime
+      || finalReminderEnabled !== Boolean(cur.reminder_enabled)
+      || nextOffset !== (cur.reminder_offset_minutes ?? null)
+      || nextRemindEmail !== Boolean(cur.remind_email);
+
+    await one(
+      `update todo_tasks t
+          set task_text = $3,
+              description = $4,
+              category_id = $5,
+              priority = $6,
+              daily_reset = $7,
+              due_date = $8::date,
+              due_time = $9::time,
+              due_at = case when $8::date is not null and $9::time is not null
+                            then (($8::date + $9::time) at time zone p.timezone)
+                            else null end,
+              is_done = $10,
+              completed_at = case when $10 and not t.is_done then now()
+                                  when not $10 then null
+                                  else t.completed_at end,
+              reminder_enabled = $11,
+              reminder_offset_minutes = $12,
+              remind_email = $13,
+              remind_at = case when $11 and $8::date is not null
+                               then ((($8::date + coalesce($9::time, time '09:00:00')) at time zone p.timezone) - ($12::int * interval '1 minute'))
+                               else null end,
+              reminder_sent_at = case when not $11 then null
+                                      when $14 then null
+                                      else t.reminder_sent_at end
+         from user_profiles p
+        where t.id = $1 and t.user_id = $2 and p.user_id = t.user_id
+       returning t.id`,
+      [
+        taskId,
+        req.user.id,
+        nextText,
+        nextDesc,
+        nextCatId,
+        nextPriority,
+        nextDailyReset,
+        nextDueDate,
+        nextDueTime,
+        nextDone,
+        finalReminderEnabled,
+        nextOffset,
+        nextRemindEmail,
+        scheduleChanged,
+      ],
+    );
+
+    const updated = await one(
+      `select ${TODO_SELECT}
+         from todo_tasks t
+         join user_profiles p on p.user_id = t.user_id
+         left join todo_categories cat on cat.id = t.category_id
+        where t.id = $1 and t.user_id = $2`,
+      [taskId, req.user.id],
+    );
+    res.json({ ok: true, ...updated });
+  });
+
+  r.put('/todos/:id', updateTodo);
+  r.patch('/todos/:id', updateTodo);
 
   r.delete('/todos/:id', wrap(async (req, res) => {
     await query('delete from todo_tasks where id = $1 and user_id = $2', [v.id(req.params.id), req.user.id]);
