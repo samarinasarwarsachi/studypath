@@ -1003,6 +1003,7 @@ a.card:hover {
 .profile-loading-card--loading{display:flex;flex-direction:column;align-items:center;gap:22px}
 .profile-loading-brand{display:flex;align-items:center;gap:11px;font-size:1.35rem;font-weight:750;letter-spacing:-.035em;color:var(--ink)}
 .profile-loading-brand__mark{display:grid;place-items:center;width:38px;height:38px;border-radius:12px;background:var(--pill);color:var(--tx);font-size:1.2rem;letter-spacing:0}
+.profile-loading-brand__mark img{display:block;width:28px;height:28px;object-fit:contain}
 .profile-loading-spinner{width:34px;height:34px;border:3px solid var(--line);border-top-color:var(--pill);border-radius:50%;animation:page-spin .85s linear infinite}
 .profile-loading-card--loading p{margin:0;color:var(--ink2);font-size:1rem;font-weight:550}
 @media(prefers-reduced-motion:reduce){.profile-loading-spinner{animation-duration:2.4s}}

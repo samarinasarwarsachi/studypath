@@ -16,6 +16,7 @@ import {
 } from "react-router-dom";
 import { CHAT_READ_EVENT, isUnread } from "./chatRead";
 import { api, logout, SESSION_CLEARED_EVENT } from "./api";
+import lampImg from "./assets/lamp_final.png";
 import { getSupabaseClient, isSupabaseConfigured } from "./authClient";
 import { applyTheme, getSavedThemeId } from "./themes";
 import { FileViewerHost } from "./shared";
@@ -160,7 +161,7 @@ const ProfileLoading = ({
       ) : (
         <div className="profile-loading-card profile-loading-card--loading">
           <div className="profile-loading-brand" aria-label="StudyPath">
-            <span className="profile-loading-brand__mark" aria-hidden="true">S</span>
+            <span className="profile-loading-brand__mark" aria-hidden="true"><img src={lampImg} alt="" /></span>
             <span>StudyPath</span>
           </div>
           <span className="profile-loading-spinner" aria-hidden="true" />
