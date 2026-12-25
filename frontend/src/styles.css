@@ -2285,3 +2285,114 @@ a.card:hover {
   color: var(--ink2);
   font-size: 14px;
 }
+
+
+/* ---------- Standalone Daily Study To-Do page ---------- */
+.todo-wrap { max-width: 760px; margin: 0 auto; }
+.todo-card { padding: 22px; }
+.todo-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.todo-top__actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.todo-sub { margin: 4px 0 0; font-size: 13px; color: var(--ink2); }
+.todo-progress {
+  height: 7px;
+  border-radius: 999px;
+  background: var(--soft);
+  border: 1px solid var(--line);
+  overflow: hidden;
+  margin-top: 14px;
+}
+.todo-progress__bar {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--pill);
+  transition: width 0.2s ease;
+}
+.todo-add {
+  display: flex;
+  gap: 10px;
+  margin-top: 16px;
+}
+.todo-add input { flex: 1; }
+.todo-bulk {
+  margin-top: 14px;
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--soft);
+  border: 1px solid var(--line);
+}
+.todo-bulk textarea { width: 100%; }
+.todo-bulk__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+.todo-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 18px;
+}
+.todo-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--soft);
+  border: 1px solid var(--line);
+}
+.todo-check {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: none;
+  border: 0;
+  padding: 0;
+  text-align: left;
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+.todo-box {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
+  border-radius: 6px;
+  border: 1.5px solid var(--pill);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--on-pill, #fff);
+  background: transparent;
+}
+.todo-row.is-done .todo-box {
+  background: var(--pill);
+}
+.todo-text {
+  font-size: 15px;
+  font-weight: 600;
+  word-break: break-word;
+}
+.todo-row.is-done .todo-text {
+  text-decoration: line-through;
+  opacity: 0.6;
+}
+.todo-edit { flex: 1; }
+.todo-row__btns { display: flex; align-items: center; gap: 4px; }
+.todo-empty {
+  text-align: center;
+  padding: 28px 16px;
+}

@@ -37,14 +37,34 @@ export default function NoteToolbar({ editor, onImageUpload }: NoteToolbarProps)
   }
 
   // Heading / block level
+  // Sizes used when a "heading" is applied to only part of a line
+  const INLINE_SIZES: Record<string, string> = { h1: '32px', h2: '24px', h3: '20px' };
+  const inlineLevel = Object.keys(INLINE_SIZES).find(
+    key => INLINE_SIZES[key] === editor.getAttributes('textStyle').fontSize
+  );
+
   const currentBlock =
     editor.isActive('heading', { level: 1 }) ? 'h1' :
     editor.isActive('heading', { level: 2 }) ? 'h2' :
     editor.isActive('heading', { level: 3 }) ? 'h3' :
+    inlineLevel && editor.isActive('bold') ? inlineLevel :
     'p';
 
   const handleBlockChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const val = e.target.value;
+    const { empty, from, to, $from, $to } = editor.state.selection;
+    const partOfLine =
+      !empty &&
+      $from.parent.type.name === 'paragraph' &&
+      $from.sameParent($to) &&
+      (from > $from.start() || to < $from.end());
+
+    if (partOfLine) {
+      if (val === 'p') editor.chain().focus().unsetFontSize().unsetBold().run();
+      else editor.chain().focus().setFontSize(INLINE_SIZES[val]).setBold().run();
+      return;
+    }
+
     if (val === 'h1') editor.chain().focus().toggleHeading({ level: 1 }).run();
     else if (val === 'h2') editor.chain().focus().toggleHeading({ level: 2 }).run();
     else if (val === 'h3') editor.chain().focus().toggleHeading({ level: 3 }).run();

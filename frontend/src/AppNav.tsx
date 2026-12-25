@@ -39,10 +39,22 @@ const PATHS: Record<string, string[]> = {
     "M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z",
   ],
   admin: ["M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"],
-  logout: [
+    logout: [
     "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4",
     "M16 17l5-5-5-5",
     "M21 12H9",
+  ],
+  profile: [
+    "M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2",
+    "M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z",
+  ],
+  todo: [
+    "M9 6h11",
+    "M9 12h11",
+    "M9 18h11",
+    "M3.5 6l1.5 1.5L7.5 5",
+    "M3.5 12l1.5 1.5L7.5 10.5",
+    "M3.5 18l1.5 1.5L7.5 16.5",
   ],
 };
 
@@ -123,10 +135,11 @@ export default function AppNav({
     };
   }, [open]);
 
-  const study: Item[] = [
+   const study: Item[] = [
     { to: "/", icon: "home", label: "Home" },
     { to: "/courses", icon: "courses", label: "Courses" },
     { to: "/notes", icon: "notes", label: "Notes" },
+    { to: "/todos", icon: "todo", label: "To-Do List" },
     { to: "/books", icon: "books", label: "Books" },
     { to: "/research", icon: "research", label: "Research" },
   ];
@@ -138,6 +151,7 @@ export default function AppNav({
   ];
 
   const account: Item[] = [
+    { to: "/profile", icon: "profile", label: "My Profile" },
     { to: "/settings", icon: "settings", label: "Settings" },
     ...(me?.role === "admin"
       ? [{ to: "/admin", icon: "admin", label: "Admin" }]

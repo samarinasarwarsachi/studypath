@@ -61,6 +61,9 @@ const P = {
   Collection: lazy(() =>
     import("./Pages.tsx").then(({ Collection }) => ({ default: Collection })),
   ),
+  Todos: lazy(() =>
+    import("./Pages.tsx").then(({ Todos }) => ({ default: Todos })),
+  ),
   Settings: lazy(() =>
     import("./Pages.tsx").then(({ Settings }) => ({ default: Settings })),
   ),
@@ -258,6 +261,7 @@ function Shell({
                 {R("/questions/:id", <P.Question />)}
                 {R("/notes", <P.Notes />)}
                 {R("/notes/:name", <P.Collection />)}
+                {R("/todos", <P.Todos />)}
 
                 {/* Books and Research features from the current branch */}
                 {R("/books", <Books me={me} />)}

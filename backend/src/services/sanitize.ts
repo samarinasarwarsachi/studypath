@@ -122,7 +122,8 @@
 import sanitizeHtml from 'sanitize-html';
 
 // Only allow standard 6-digit hex colors.
-const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
+// Accepts #rrggbb and rgb(r, g, b); the editor outputs the rgb form.
+const HEX_COLOR = /^(#[0-9a-f]{6}|rgb\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*\))$/i;
 
 // Font sizes supported by the Note editor: 6px–120px.
 const FONT_SIZE = /^(?:[6-9]|[1-9][0-9]|1[01][0-9]|120)px$/i;

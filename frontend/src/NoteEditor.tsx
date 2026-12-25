@@ -304,7 +304,7 @@ export default function NoteEditor() {
       Underline,
       TextStyle,
       Color,
-      Highlight.configure({ multicolor: true }),
+      Highlight.extend({ inclusive: false }).configure({ multicolor: true }),
       TextAlign.configure({ types: ["heading", "paragraph"] }),
       FontSize,
       Link.configure({
@@ -714,7 +714,7 @@ export default function NoteEditor() {
         const html = normalizeLegacy(data.content ?? "");
         const activeEditor = editorRef.current;
         if (activeEditor && !activeEditor.isDestroyed) {
-          activeEditor.commands.setContent(html, { emitUpdate: false });
+          activeEditor.chain().setMeta("addToHistory", false).setContent(html, { emitUpdate: false }).run();
           lastSavedHtml.current = activeEditor.getHTML();
           startImageUrlsRefresh(activeEditor);
         } else {
@@ -731,7 +731,7 @@ export default function NoteEditor() {
   const pendingContent = useRef<string | null>(null);
   useEffect(() => {
     if (editor && !editor.isDestroyed && pendingContent.current !== null) {
-      editor.commands.setContent(pendingContent.current, { emitUpdate: false });
+      editor.chain().setMeta("addToHistory", false).setContent(pendingContent.current, { emitUpdate: false }).run();
       lastSavedHtml.current = editor.getHTML();
       pendingContent.current = null;
       startImageUrlsRefresh(editor);
