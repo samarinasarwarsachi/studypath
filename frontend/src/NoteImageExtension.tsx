@@ -18,7 +18,13 @@ import {
   ReactNodeViewRenderer,
   type NodeViewProps,
 } from '@tiptap/react';
-import { noteImageStateMessage, type NoteImageResolutionState } from './noteImageProcessing';
+import { api } from './api';
+import {
+  noteImageStateMessage,
+  resolveNoteImageUrl,
+  type NoteImageResolutionState,
+  type NoteImageUrlResponse,
+} from './noteImageProcessing';
 
 export type ImageAlignment = 'left' | 'center' | 'right';
 
@@ -188,11 +194,30 @@ function NoteImageView({ node, updateAttributes, selected, deleteNode }: NodeVie
     align: ImageAlignment;
     scanState: NoteImageResolutionState | null;
   };
+  const fileId = node.attrs['data-file-id'] as string | number | null;
   const state = scanState === 'available' ? 'error' : scanState ?? 'unavailable';
 
   const imgRef = useRef<HTMLImageElement>(null);
+  const imageRecoveryStarted = useRef(false);
   const resizeStartX = useRef(0);
   const resizeStartW = useRef(0);
+
+  const handleImageError = useCallback(async () => {
+    if (!fileId || imageRecoveryStarted.current) {
+      updateAttributes({ src: null, scanState: 'error' });
+      return;
+    }
+
+    imageRecoveryStarted.current = true;
+    const result = await resolveNoteImageUrl(
+      () => api<NoteImageUrlResponse>(`/notes/images/${fileId}/url`),
+    );
+    if (result.state === 'available' && result.url !== src) {
+      updateAttributes({ src: result.url, scanState: 'available' });
+      return;
+    }
+    updateAttributes({ src: null, scanState: result.state === 'unavailable' ? 'unavailable' : 'error' });
+  }, [fileId, src, updateAttributes]);
 
   // Wrapper text-align mirrors the image's block alignment
   const wrapStyle: React.CSSProperties =
@@ -245,6 +270,7 @@ function NoteImageView({ node, updateAttributes, selected, deleteNode }: NodeVie
             title={title ?? undefined}
             style={imgStyle}
             draggable={false}
+            onError={() => { void handleImageError(); }}
           />
         ) : (
           <span
