@@ -61,7 +61,7 @@ const P = {
   Collection: lazy(() =>
     import("./Pages.tsx").then(({ Collection }) => ({ default: Collection })),
   ),
-    Todos: lazy(() =>
+  Todos: lazy(() =>
     import("./Todos.tsx").then(({ Todos }) => ({ default: Todos })),
   ),
   Settings: lazy(() =>
