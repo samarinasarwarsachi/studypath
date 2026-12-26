@@ -21,6 +21,8 @@ import {
 } from "./MultipartUploadControl";
 import { GOALS } from "./content";
 import Landing from "./Landing";
+import Lectures from "./Lectures";
+import { BookRow, OneRow, PlaylistCards, views } from "./PlaylistRow";
 import lampFinal from "./assets/lamp_final.png";
 
 const L = (x: any): any[] => (Array.isArray(x) ? x : []);
@@ -2308,7 +2310,40 @@ export function Courses() {
     [q, setQ] = useState(sp.get("q") || ""),
     showAll = q || sp.get("all");
   const [res] = useLoad("/courses?all=1&q=" + encodeURIComponent(q), [q]),
-    [mine] = useLoad("/my-courses");
+    [mine] = useLoad("/my-playlists"),
+    [started] = useLoad("/continue-learning"),
+    [popular] = useLoad("/popular-playlists");
+  const navigate = useNavigate();
+  const [finding, setFinding] = useState(false),
+    [findError, setFindError] = useState("");
+  const discover = async () => {
+    if (!q.trim() || finding) return;
+    setFinding(true);
+    setFindError("");
+    try {
+      const r = await api("/courses/discover", { method: "POST", body: { q: q.trim() } });
+      navigate(`/courses/${r.courseId}${r.topic ? "?topic=" + encodeURIComponent(r.topic) : ""}`);
+    } catch (x: any) {
+      setFindError(x.message);
+    } finally {
+      setFinding(false);
+    }
+  };
+  const see = sp.get("see");
+  if (see === "saved" || see === "book")
+    return (
+      <div>
+        <Link className="pill alt sm" to="/courses">← Back to Courses</Link>
+        {see === "book" ? (
+          <BookRow full />
+        ) : (
+          <>
+            <h2>My Personal Collection</h2>
+            <PlaylistCards list={L(mine)} />
+          </>
+        )}
+      </div>
+    );
   return (
     <div>
       <div className="page-head">
@@ -2318,7 +2353,35 @@ export function Courses() {
           collection.
         </p>
       </div>
-      <Search v={q} set={setQ} ph="Type a course or playlist name…" />
+      <Search v={q} set={setQ} ph="Type any subject, for example compiler design" onEnter={discover} />
+      {q.trim() && (
+        <button className="pill sm" disabled={finding} onClick={discover}>
+          {finding ? "Finding playlists…" : `Find “${q.trim()}” courses on YouTube`}
+        </button>
+      )}
+      <Err e={findError} />
+      {!q && (
+        <>
+          <h2>My Personal Collection</h2>
+          {L(mine).length ? (
+            <OneRow list={L(mine)} more="/courses?see=saved" />
+          ) : (
+            <div className="card c">
+              <p style={{ margin: 0, color: "var(--ink2)" }}>
+                You haven’t saved any courses yet. Search above or open a course to
+                add it here.
+              </p>
+            </div>
+          )}
+        </>
+      )}
+      {!q && <BookRow />}
+      {!showAll && L(popular).length > 0 && (
+        <>
+          <h2>Popular playlists</h2>
+          <PlaylistCards list={L(popular)} />
+        </>
+      )}
       {showAll && (
         <>
           <h2>{q ? `Search Results for "${q}"` : "All Courses"}</h2>
@@ -2327,22 +2390,17 @@ export function Courses() {
           ) : (
             <div className="card c">
               <p style={{ margin: 0, color: "var(--ink2)" }}>
-                No matching courses found.
+                Not in StudyPath yet. Use the button above to find it on YouTube.
               </p>
             </div>
           )}
         </>
       )}
-      <h2>My Personal Collection</h2>
-      {L(mine).length ? (
-        <Tiles list={mine} to={(c) => "/courses/" + c.id} />
-      ) : (
-        <div className="card c">
-          <p style={{ margin: 0, color: "var(--ink2)" }}>
-            You haven’t saved any courses yet. Search above or open a course to
-            add it here.
-          </p>
-        </div>
+      {L(started).length > 0 && (
+        <>
+          <h2>Continue learning</h2>
+          <PlaylistCards list={L(started)} />
+        </>
       )}
     </div>
   );
@@ -2350,9 +2408,12 @@ export function Courses() {
 
 export function Course() {
   const { id } = useParams(),
-    [d] = useLoad("/courses/" + id),
+    [params, setParams] = useSearchParams(),
+    [d, reload] = useLoad("/courses/" + id),
     [pl, setPl] = useState<any>(null),
     [q, setQ] = useState("");
+  const [savedCourses, reloadSaved] = useLoad("/my-courses");
+  const saved = savedCourses ? L(savedCourses).some((c) => String(c.id) === id) : undefined;
 
   const [qs, rl] = useLoad(
     pl
@@ -2371,11 +2432,62 @@ export function Course() {
   const [asking, setAsking] = useState(false);
   const multipart = useMultipartUpload();
 
+  // The folder shows the course's own playlists; each topic searched inside it has its own list.
+  const topic = params.get("topic");
+  const topics = [...new Set<string>(L(d?.playlists).flatMap((p) => p.topics ?? []))].sort();
+  const hasVideos = L(d?.playlists).some((p) => p.youtube_playlist_id && p.is_main);
+  const show = (next: { topic?: string | null; playlist?: number }) => {
+    const q: Record<string, string> = {};
+    if (next.topic) q.topic = next.topic;
+    if (next.playlist) q.playlist = String(next.playlist);
+    setParams(q, { replace: true });
+  };
+  // Placeholder search links are hidden once real playlists exist.
+  // The 12 most viewed, plus any the student has watched or has open.
+  const playlists = L(d?.playlists)
+    .filter((p) => !hasVideos || !/youtube\.com\/results/.test(p.url))
+    .filter((p) => (topic ? p.topics?.includes(topic) : p.is_main !== false) || p.id === Number(params.get("playlist")))
+    .filter((p, i) => i < 12 || p.watched_at || p.id === Number(params.get("playlist")));
+  const selected = playlists.find((p) => p.id === pl);
+  const [finding, setFinding] = useState(false);
+  const findPlaylists = () => {
+    setFinding(true);
+    setCourseMsg("");
+    api("/courses/discover", { method: "POST", body: { q: d.course.title } })
+      .then(() => { setPl(null); return reload(); })
+      .catch((x: any) => setCourseMsg(x.message))
+      .finally(() => setFinding(false));
+  };
+
+  // Nothing opens by itself: only a playlist the student picked (kept in the address).
   useEffect(() => {
-    if (d?.playlists?.[0] && !pl) {
-      setPl(d.playlists[0].id);
-    }
-  }, [d, pl]);
+    const wanted = Number(params.get("playlist"));
+    setPl(playlists.some((x) => x.id === wanted) ? wanted : null);
+  }, [d, id, params]);
+  const lastWatched = playlists.reduce((a: any, x: any) => (x.watched_at && (!a || x.watched_at > a.watched_at) ? x : a), null);
+
+  // An older course with fewer playlists is topped up once, in the background.
+  const toppedUp = useRef("");
+  useEffect(() => {
+    if (String(d?.course?.id) !== id || !d.needs_more || !hasVideos || toppedUp.current === id) return;
+    toppedUp.current = id!;
+    api("/courses/discover", { method: "POST", body: { q: d.course.title } }).then(reload).catch(() => {});
+  }, [d, id]);
+
+  // A course that has no playlists yet gets them as soon as it is opened.
+  const searched = useRef("");
+  useEffect(() => {
+    if (String(d?.course?.id) !== id || hasVideos || searched.current === id) return;
+    searched.current = id!;
+    findPlaylists();
+  }, [d, id]);
+
+  const open = !!selected?.youtube_playlist_id && !selected.unavailable;
+  const player = useRef<HTMLDivElement>(null);
+  const choose = (playlistId: number) => {
+    show({ topic, playlist: playlistId });
+    player.current?.scrollIntoView({ behavior: "smooth" });
+  };
 
   const ask = async () => {
     if (!pl || asking) return;
@@ -2432,9 +2544,10 @@ export function Course() {
     api("/my-courses/" + id, {
       method: add ? "POST" : "DELETE",
     })
-      .then(() =>
-        setCourseMsg(add ? "Added to My Courses." : "Removed from My Courses."),
-      )
+      .then(() => {
+        setCourseMsg(add ? "Added to My Courses." : "Removed from My Courses.");
+        return reloadSaved();
+      })
       .catch((x: any) => setEr(x.message));
   };
 
@@ -2453,12 +2566,16 @@ export function Course() {
         </div>
 
         <div className="page-hero__actions">
-          <button className="pill sm" onClick={() => toggleCourse(true)}>
-            + My Courses
-          </button>
-          <button className="pill alt sm" onClick={() => toggleCourse(false)}>
-            Remove
-          </button>
+          {saved === false && (
+            <button className="pill sm" onClick={() => toggleCourse(true)}>
+              + My Courses
+            </button>
+          )}
+          {saved && (
+            <button className="pill alt sm" onClick={() => toggleCourse(false)}>
+              Remove
+            </button>
+          )}
           <Back />
         </div>
       </div>
@@ -2469,42 +2586,67 @@ export function Course() {
         </p>
       )}
 
-      <h2>Playlists</h2>
+      <div ref={player} style={{ scrollMarginTop: 90 }}>
+        {open && (
+          <>
+            <button className="pill alt sm" onClick={() => show({ topic })}>← Choose another playlist</button>
+            <h2>{selected.title}</h2>
+            <Lectures key={selected.id} playlistId={selected.id} />
+          </>
+        )}
+      </div>
 
-      {L(d?.playlists).length ? (
-        <div className="playlist-grid">
-          {L(d?.playlists).map((p) => (
+      {!open && (
+        <>
+      {topics.length > 0 && (
+        <p>
+          <b>Topics: </b>
+          <button className={topic ? "pill alt sm" : "pill sm"} onClick={() => show({})}>Whole course</button>
+          {topics.map((t) => (
+            <button key={t} className={topic === t ? "pill sm" : "pill alt sm"} style={{ textTransform: "capitalize" }} onClick={() => show({ topic: t })}>
+              {t}
+            </button>
+          ))}
+        </p>
+      )}
+      <h2 style={{ textTransform: topic ? "capitalize" : undefined }}>
+        {topic ? `${d?.course?.title} › ${topic}` : "Choose a playlist"}
+      </h2>
+
+      {d?.course && !hasVideos && (
+        <button className="pill sm" disabled={finding} onClick={findPlaylists}>
+          {finding ? "Finding playlists…" : "Find playlists on YouTube"}
+        </button>
+      )}
+
+      {playlists.length ? (
+        <div className="playlist-grid playlist-grid--small">
+          {playlists.map((p) => (
             <div
               key={p.id}
               role="button"
               tabIndex={0}
               className={"playlist-card" + (p.id === pl ? " on" : "")}
-              onClick={() => setPl(p.id)}
+              onClick={() => choose(p.id)}
               onKeyDown={(e) =>
-                (e.key === "Enter" || e.key === " ") && setPl(p.id)
+                (e.key === "Enter" || e.key === " ") && choose(p.id)
               }
             >
               <div className="playlist-card__top">
-                <span>▶ {p.id === pl ? "Selected" : "Playlist"}</span>
+                <span>▶ {p.id === pl ? "Selected" : p.id === lastWatched?.id ? "Last watched" : "Playlist"}</span>
                 {p.lesson_count ? <span>{p.lesson_count} lessons</span> : null}
               </div>
 
+              {p.thumbnail_url && <img src={p.thumbnail_url} alt="" style={{ width: "100%", borderRadius: 8 }} />}
               <b>{p.title || "Course Playlist"}</b>
+              {p.description && <small>{p.description.slice(0, 120)}</small>}
+              {p.unavailable && <small>No longer available on YouTube</small>}
 
               <small style={{ color: "var(--ink2)" }}>
                 by {p.creator || "Instructor"}
               </small>
 
-              {p.url && (
-                <a
-                  href={p.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  Open playlist ↗
-                </a>
-              )}
+{p.view_count ? <small>{views(p.view_count)}</small> : null}
             </div>
           ))}
         </div>
@@ -2538,6 +2680,8 @@ export function Course() {
         </>
       )}
 
+      {pl && (
+        <>
       <h2>Q&amp;A</h2>
 
       <Search v={q} set={setQ} ph="Search earlier questions…" />
@@ -2626,6 +2770,10 @@ export function Course() {
           {asking ? "Posting…" : "Post Question"}
         </button>
       </div>
+        </>
+      )}
+        </>
+      )}
     </div>
   );
 }

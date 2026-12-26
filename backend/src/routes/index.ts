@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { makeAuthMiddleware } from '../middleware/auth.js';
 import authRoutes from './auth.js';
 import meRoutes from './me.js';
+import discussionRoutes from './discussion.js';
 import courseRoutes from './courses.js';
 import qaRoutes from './qa.js';
 import aiRoutes from './ai.js';
@@ -31,6 +32,7 @@ export default function buildRouter(deps: AppDependencies) {
   api.use(storageRoutes(deps));
   api.use(meRoutes(deps));
   api.use(courseRoutes());
+  api.use(discussionRoutes());
   api.use(qaRoutes(deps));
   api.use(aiRoutes());
   api.use(resourceRoutes(deps));

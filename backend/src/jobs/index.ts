@@ -10,6 +10,10 @@ import type { StorageProvider } from '../storage/interfaces/StorageProvider.js';
 import { isStudyPathStorageObjectKey } from '../storage/validation.js';
 import { prepareStorageAccountCleanup } from '../services/storage-account-cleanup.js';
 
+import { purgeStaleYouTubeData } from '../services/youtube.js';
+
+import { checkPendingQuestions } from '../services/question-check.js';
+
 const storageWorkerId = `storage-worker:${hostname()}:${process.pid}:${randomUUID()}`;
 type StorageObjectDeleter = (provider: 'supabase' | 'b2' | 'r2', objectKey: string) => Promise<void>;
 type MultipartAbortSession = {
@@ -607,6 +611,8 @@ export function startJobs() {
   every(6 * 60 * 60 * 1000, 'file-cleanup', () => cleanupOrphanFiles());
   every(5 * 60 * 1000, 'ai-reconcile', () => reconcileStaleReservations());
   every(24 * 60 * 60 * 1000, 'ai-prune', pruneAiTables);
+  every(5 * 60 * 1000, 'question-check', checkPendingQuestions);
+  every(24 * 60 * 60 * 1000, 'youtube-purge', purgeStaleYouTubeData);
   every(60 * 1000, 'expired-storage-upload', cleanupExpiredMultipartUploads);
   every(60 * 1000, 'cancelled-storage-upload', abortCancelledMultipartUploads);
   every(60 * 1000, 'storage-deletion', processNormalDeletions);

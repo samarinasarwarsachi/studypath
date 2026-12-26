@@ -1,0 +1,133 @@
+// StudyPath's own comments and Q&A under a lecture. Nothing here is sent to YouTube.
+import { Router } from 'express';
+import { one, rows, query } from '../db.js';
+import { wrap, notFound, bad, HttpError } from '../middleware/errors.js';
+import { limit, byUser } from '../middleware/limits.js';
+import * as v from '../middleware/validate.js';
+import { checkQuestion, NOT_A_QUESTION } from '../services/question-check.js';
+
+const videoOf = (value: unknown) => v.str(value, { name: 'videoId', min: 1, max: 30 });
+
+export default function discussionRoutes() {
+  const r = Router();
+
+  // Newest comments first, each with its replies oldest first.
+  r.get('/videos/:videoId/comments', wrap(async (req, res) => {
+    const found = await rows(
+      `with top as (select id from video_comments where video_id = $1 and parent_id is null order by id desc limit 100)
+       select m.id, m.parent_id, m.body, m.created_at, m.edited_at, u.username,
+              m.user_id = $2 as mine, (m.user_id = $2 or $3) as can_delete
+         from video_comments m join users u on u.id = m.user_id
+        where m.id in (select id from top) or m.parent_id in (select id from top)
+        order by m.id`,
+      [videoOf(req.params.videoId), req.user.id, req.user.role === 'admin']);
+    res.json(found.filter(c => !c.parent_id).reverse()
+      .map(c => ({ ...c, replies: found.filter(x => x.parent_id === c.id) })));
+  }));
+
+  r.post('/videos/:videoId/comments', limit({ max: 60, key: byUser }), wrap(async (req, res) => {
+    const videoId = videoOf(req.params.videoId);
+    const body = v.str(req.body?.body, { name: 'Comment', min: 1, max: 1000 });
+    const parent = req.body?.parent_id ? v.id(req.body.parent_id) : null;
+    if (!(await one('select 1 from playlist_videos where video_id = $1 limit 1', [videoId]))) notFound('Lecture');
+    if (parent && !(await one('select 1 from video_comments where id = $1 and video_id = $2 and parent_id is null', [parent, videoId]))) notFound('Comment');
+    await query('insert into video_comments(video_id, user_id, body, parent_id) values ($1,$2,$3,$4)', [videoId, req.user.id, body, parent]);
+    res.status(201).json({ ok: true });
+  }));
+
+  r.patch('/video-comments/:id', wrap(async (req, res) => {
+    const body = v.str(req.body?.body, { name: 'Comment', min: 1, max: 1000 });
+    const done = await query('update video_comments set body = $3, edited_at = now() where id = $1 and user_id = $2',
+      [v.id(req.params.id), req.user.id, body]);
+    if (!done.rowCount) notFound('Comment');
+    res.json({ ok: true });
+  }));
+
+  r.delete('/video-comments/:id', wrap(async (req, res) => {
+    const done = await query('delete from video_comments where id = $1 and (user_id = $2 or $3)',
+      [v.id(req.params.id), req.user.id, req.user.role === 'admin']);
+    if (!done.rowCount) notFound('Comment');
+    res.json({ ok: true });
+  }));
+
+  // Without a search: questions of this lecture. With a search: matching questions from the whole course.
+  // Best-rated answers first, newer first when ratings are equal. Answering uses POST /questions/:id/answers.
+  r.get('/playlists/:id/videos/:videoId/questions', wrap(async (req, res) => {
+    const playlistId = v.id(req.params.id);
+    const videoId = videoOf(req.params.videoId);
+    const search = v.str(req.query.q ?? '', { name: 'Search', max: 200 }).trim();
+    const status = v.oneOf(req.query.status ?? 'all', ['all', 'answered', 'unanswered'], 'status');
+    const admin = req.user.role === 'admin';
+    const questions = await rows(
+      `select q.id, q.body, q.created_at, u.username, q.author_id = $4 as mine, (q.author_id = $4 or $5) as can_delete,
+              q.playlist_id = $1 and q.video_id is not distinct from $2 as this_lecture
+         from questions q
+         join users u on u.id = q.author_id
+        cross join lateral (select concat_ws(' ', q.title, q.body,
+                 (select string_agg(body, ' ') from answers where question_id = q.id and not is_removed)) as text) t
+        where not q.is_removed
+          and case when $3 = '' then q.playlist_id = $1 and (q.video_id = $2 or q.video_id is null)
+                   else q.playlist_id in (select id from playlists where course_id = (select course_id from playlists where id = $1))
+                    and (t.text ilike $6 or to_tsvector('english', t.text) @@ websearch_to_tsquery('english', $3)) end
+          and ($7 = 'all' or ($7 = 'answered') = exists (select 1 from answers where question_id = q.id and not is_removed))
+        order by this_lecture desc, q.id desc limit 50`,
+      [playlistId, videoId, search, req.user.id, admin, v.like(search), status]);
+    const answers = await rows(
+      `select a.id, a.question_id, a.body, a.created_at, u.username, a.author_id = $2 as mine,
+              (a.author_id = $2 or $3) as can_delete,
+              round(avg(x.rating), 1)::float as rating, count(x.rating)::int as ratings,
+              max(x.rating) filter (where x.user_id = $2) as my_rating
+         from answers a
+         join users u on u.id = a.author_id
+         left join answer_ratings x on x.answer_id = a.id
+        where a.question_id = any($1::bigint[]) and not a.is_removed
+        group by a.id, u.username
+        order by avg(x.rating) desc nulls last, a.created_at desc`,
+      [questions.map(q => q.id), req.user.id, admin]);
+    res.json(questions.map(q => ({ ...q, answers: answers.filter(a => a.question_id === q.id) })));
+  }));
+
+  r.post('/playlists/:id/videos/:videoId/questions', limit({ max: 30, key: byUser }), wrap(async (req, res) => {
+    const playlistId = v.id(req.params.id);
+    const videoId = videoOf(req.params.videoId);
+    const body = v.str(req.body?.body, { name: 'Question', min: 5, max: 2000 });
+    if (!(await one('select 1 from playlist_videos where playlist_id = $1 and video_id = $2', [playlistId, videoId]))) notFound('Lecture');
+    const verdict = await checkQuestion(body);
+    if (verdict === false) throw new HttpError(422, NOT_A_QUESTION, 'NOT_A_QUESTION');
+    const pending = verdict === null; // hidden until the background job can check it
+    await query(
+      `insert into questions(playlist_id, video_id, author_id, title, body, is_removed, awaiting_check)
+       values ($1,$2,$3,$4,$5,$6,$6)`,
+      [playlistId, videoId, req.user.id, body.slice(0, 200), body, pending]);
+    res.status(201).json({ pending });
+  }));
+
+  r.patch('/video-questions/:id', limit({ max: 30, key: byUser }), wrap(async (req, res) => {
+    const body = v.str(req.body?.body, { name: 'Question', min: 5, max: 2000 });
+    const verdict = await checkQuestion(body);
+    if (verdict !== true) {
+      throw new HttpError(422, verdict === false ? NOT_A_QUESTION : 'The question could not be checked. Try again later.', 'NOT_A_QUESTION');
+    }
+    const done = await query(
+      `update questions set title = $3, body = $4
+        where id = $1 and author_id = $2 and video_id is not null and not is_removed`,
+      [v.id(req.params.id), req.user.id, body.slice(0, 200), body]);
+    if (!done.rowCount) notFound('Question');
+    res.json({ ok: true });
+  }));
+
+  r.put('/answers/:id/rating', limit({ max: 200, key: byUser }), wrap(async (req, res) => {
+    const id = v.id(req.params.id);
+    const rating = req.body?.rating;
+    if (![1, 2, 3].includes(rating)) bad('Rating must be 1, 2 or 3');
+    const answer = await one('select author_id from answers where id = $1 and not is_removed', [id]);
+    if (!answer) notFound('Answer');
+    if (answer.author_id === req.user.id) bad('You cannot rate your own answer');
+    await query(
+      `insert into answer_ratings(answer_id, user_id, rating) values ($1,$2,$3)
+       on conflict (answer_id, user_id) do update set rating = excluded.rating`, [id, req.user.id, rating]);
+    res.json({ ok: true });
+  }));
+
+  return r;
+}

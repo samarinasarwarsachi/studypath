@@ -6,6 +6,7 @@ import { createFileDeliveryUrl } from '../services/storage-delivery.js';
 import { notify } from '../services/notify.js';
 import { limit, byUser } from '../middleware/limits.js';
 import * as v from '../middleware/validate.js';
+import { assertUsefulAnswer } from '../services/question-check.js';
 import type { AppDependencies } from '../types/app.js';
 
 export default function qaRoutes({ storage }: Pick<AppDependencies, 'storage'>) {
@@ -122,6 +123,7 @@ const q = await tx(async t => {
   r.post('/questions/:id/answers', limit({ max: 120, key: byUser }), wrap(async (req, res) => {
     const qid = v.id(req.params.id);
     const body = v.str(req.body.body, { name: 'Answer', min: 1, max: 5000 });
+    await assertUsefulAnswer(qid, body);
     const out = await tx(async t => {
       const q = await t.one('select author_id from questions where id = $1 and not is_removed', [qid]);
       if (!q) notFound('Question');
@@ -144,6 +146,10 @@ const q = await tx(async t => {
     if (req.body.body !== undefined) { params.push(v.str(req.body.body, { name: 'Text', min: 1, max: 5000 })); sets.push(`body = $${params.length}`); }
     if (table === 'questions' && req.body.title !== undefined) { params.push(v.str(req.body.title, { name: 'Title', min: 1, max: 200 })); sets.push(`title = $${params.length}`); }
     if (!sets.length) bad('Nothing to update');
+    if (table === 'answers') {
+      const own = await one('select question_id from answers where id = $1 and author_id = $2', [id, req.user.id]);
+      if (own) await assertUsefulAnswer(own.question_id, req.body.body);
+    }
     const row = await one(`update ${table} set ${sets.join(', ')} where id = $1 and ${col} = $2 and not is_removed returning id`, params);
     if (!row) throw new HttpError(404, 'Not found or not yours');
     res.json({ ok: true });

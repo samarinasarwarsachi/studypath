@@ -1,0 +1,130 @@
+import React, { useEffect, useRef, useState } from "react";
+import { api } from "./api";
+import Discussion from "./Discussion";
+import "./lectures.css";
+
+type Lecture = { video_id: string; title: string; completed: boolean; position_seconds: number };
+
+let youtubeApi: Promise<any> | undefined;
+const loadYouTube = () =>
+  (youtubeApi ??= new Promise((resolve, reject) => {
+    const w = window as any;
+    if (w.YT?.Player) return resolve(w.YT);
+    w.onYouTubeIframeAPIReady = () => resolve(w.YT);
+    const script = document.createElement("script");
+    script.src = "https://www.youtube.com/iframe_api";
+    script.onerror = () => { youtubeApi = undefined; script.remove(); reject(new Error("failed")); };
+    document.head.appendChild(script);
+  }));
+
+export default function Lectures({ playlistId }: { playlistId: number }) {
+  const [list, setList] = useState<Lecture[] | null>(null);
+  const [current, setCurrent] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const box = useRef<HTMLDivElement>(null);
+  const items = useRef<Lecture[]>([]);
+  items.current = list ?? [];
+
+  useEffect(() => {
+    let active = true;
+    setList(null); setCurrent(null); setError("");
+    api(`/playlists/${playlistId}/lectures`)
+      .then((r: any) => { if (active) { setList(r.lectures); setCurrent(r.resume); } })
+      .catch((e: any) => active && setError(e.message));
+    return () => { active = false; };
+  }, [playlistId]);
+
+  const save = (videoId: string, change: { completed?: boolean; position_seconds?: number }) => {
+    setList((old) => old && old.map((l) => (l.video_id === videoId ? { ...l, ...change } : l)));
+    api(`/playlists/${playlistId}/lectures/${encodeURIComponent(videoId)}/progress`, { method: "PUT", body: change })
+      .catch((e: any) => setError("Progress was not saved. " + e.message));
+  };
+
+  useEffect(() => {
+    if (!current || !box.current) return;
+    let player: any, timer: number | undefined, gone = false;
+    const host = box.current.appendChild(document.createElement("div"));
+    const position = () => Math.floor(player?.getCurrentTime?.() ?? 0);
+    const remember = () => { const s = position(); if (s > 5) save(current, { position_seconds: s }); };
+    loadYouTube()
+      .then((YT) => {
+        if (gone) return;
+        const lecture = items.current.find((l) => l.video_id === current);
+        player = new YT.Player(host, {
+          host: "https://www.youtube-nocookie.com",
+          videoId: current,
+          width: "100%",
+          height: "100%",
+          playerVars: { start: lecture && !lecture.completed ? lecture.position_seconds : 0, rel: 0, playsinline: 1 },
+          events: {
+            onStateChange: (e: any) => {
+              window.clearInterval(timer);
+              if (e.data === YT.PlayerState.PLAYING) {
+                save(current, {});
+                timer = window.setInterval(remember, 20000);
+              }
+              else if (e.data === YT.PlayerState.PAUSED) remember();
+              else if (e.data === YT.PlayerState.ENDED) save(current, { completed: true, position_seconds: 0 });
+            },
+          },
+        });
+      })
+      .catch(() => setError("The video player could not load. Check your connection and reload."));
+    return () => {
+      gone = true;
+      window.clearInterval(timer);
+      player?.destroy?.();
+      box.current?.replaceChildren();
+    };
+  }, [current, playlistId]);
+
+  if (error && !list) return <p className="err">{error}</p>;
+  if (!list) return <p role="status">Loading lectures…</p>;
+  if (!list.length) return <p>No playable lectures in this playlist. Choose another one.</p>;
+
+  const index = list.findIndex((l) => l.video_id === current);
+  const done = list.filter((l) => l.completed).length;
+  const lecture = list[index];
+
+  return (
+    <section className="lectures">
+      <div className="lectures__main">
+        <div className="lectures__player" ref={box} />
+        {lecture && <h3>{lecture.title}</h3>}
+        {error && <p className="err">{error}</p>}
+        <div className="lectures__actions">
+          {index > 0 && <button className="pill alt sm" onClick={() => setCurrent(list[index - 1].video_id)}>Previous</button>}
+          {lecture && (
+            <button className="pill sm" onClick={() => save(lecture.video_id, { completed: !lecture.completed })}>
+              {lecture.completed ? "Mark as not completed" : "Mark as completed"}
+            </button>
+          )}
+          {index >= 0 && index < list.length - 1 && <button className="pill alt sm" onClick={() => setCurrent(list[index + 1].video_id)}>Next</button>}
+        </div>
+      </div>
+      <div className="lectures__side">
+        <b>{done} of {list.length} completed ({Math.round((done / list.length) * 100)}%)</b>
+        <progress value={done} max={list.length} aria-label="Playlist progress" />
+        <ol>
+          {list.map((l) => (
+            <li key={l.video_id}>
+              <button aria-current={l.video_id === current} onClick={() => setCurrent(l.video_id)}>
+                <span aria-label={l.completed ? "Completed" : undefined}>{l.completed ? "✓" : ""}</span>
+                {l.title}
+              </button>
+            </li>
+          ))}
+        </ol>
+      </div>
+      {current && (
+        <div className="lectures__talk">
+          <Discussion key={current} playlistId={playlistId} videoId={current} />
+        </div>
+      )}
+      <small className="lectures__legal">
+        Videos and playlist details come from YouTube. <a href="https://www.youtube.com/t/terms" target="_blank" rel="noreferrer">YouTube Terms</a> and{" "}
+        <a href="https://policies.google.com/privacy" target="_blank" rel="noreferrer">Google Privacy Policy</a> apply.
+      </small>
+    </section>
+  );
+}
