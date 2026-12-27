@@ -299,27 +299,40 @@ export const useLoad = (path: string, deps: unknown[] = [], reportRefreshError =
   const shown = React.useRef(d !== null);
   shown.current = d !== null;
 
-  const load = () => api(path)
-    .then(r => {
-      cache.set(keyOf(path), r);
+  const seqRef = React.useRef(0);
+  const lastJsonRef = React.useRef<string>('');
 
-      if (current.current === path) {
-        setD(r);
+  const load = () => {
+    const seq = ++seqRef.current;
+    const reqPath = path;
+    return api(reqPath)
+      .then(r => {
+        if (current.current !== reqPath || seq !== seqRef.current) return;
+        cache.set(keyOf(reqPath), r);
+        const nextJson = JSON.stringify(r);
+        if (nextJson !== lastJsonRef.current) {
+          lastJsonRef.current = nextJson;
+          setD(r);
+        }
         setError('');
-      }
-    })
-    .catch(e => {
-      console.error('[useLoad]', path, e);
+      })
+      .catch(e => {
+        console.error('[useLoad]', reqPath, e);
 
-      if (current.current !== path) return;
+        if (current.current !== reqPath || seq !== seqRef.current) return;
 
-      if (!shown.current) setD([]);
-      if (!shown.current || reportRefreshError) setError(e?.message || 'Request failed');
-    });
+        if (!shown.current) setD([]);
+        if (!shown.current || reportRefreshError) setError(e?.message || 'Request failed');
+      });
+  };
 
   React.useEffect(() => {
+    lastJsonRef.current = '';
     const c = peek(path);
-    if (c !== undefined) setD(c);
+    if (c !== undefined) {
+      lastJsonRef.current = JSON.stringify(c);
+      setD(c);
+    }
     load();
   }, [path, ...deps]);
 

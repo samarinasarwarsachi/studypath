@@ -860,6 +860,7 @@ function Thread({
     messageMenuPortalRef = useRef<HTMLDivElement>(null),
     reactAnchorRef = useRef<HTMLButtonElement>(null),
     reactPortalRef = useRef<HTMLDivElement>(null),
+    stableKeysRef = useRef<Map<string, string>>(new Map()),
     stick = useRef(true);
   const shareRef = useDismiss(shareMenu, () => setShareMenu(false)),
     reactMenuRef = useDismiss(
@@ -1097,18 +1098,21 @@ function Thread({
 
   const jumpToMessage = (id: number | string) => {
     const key = String(id);
-    const container = boxRef.current;
-    if (!container) return;
-    const el = container.querySelector(`[data-msg-id="${CSS.escape(key)}"]`) as HTMLElement | null;
-    if (!el) {
-      flash("err", "This message is older than the currently loaded messages.");
-      return;
-    }
-    stick.current = false;
-    el.scrollIntoView({ behavior: "smooth", block: "center" });
-    setHighlightId(key);
-    clearTimeout(highlightTimer.current);
-    highlightTimer.current = setTimeout(() => setHighlightId(null), 1700);
+    if (window.innerWidth < 1180) onToggleInfo(false);
+    requestAnimationFrame(() => {
+      const container = boxRef.current;
+      if (!container) return;
+      const el = container.querySelector(`[data-msg-id="${CSS.escape(key)}"]`) as HTMLElement | null;
+      if (!el) {
+        flash("err", "This message is older than the currently loaded messages.");
+        return;
+      }
+      stick.current = false;
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      setHighlightId(key);
+      clearTimeout(highlightTimer.current);
+      highlightTimer.current = setTimeout(() => setHighlightId(null), 1700);
+    });
   };
 
   const refreshThread = async () => {
@@ -1148,6 +1152,7 @@ function Thread({
     setReactMoreOpen(false);
     setLocalReactions({});
     setActiveMessageActionsId(null);
+    stableKeysRef.current.clear();
     setForwardMessage(null);
     setShareMenu(false);
     setPicking(false);
@@ -1163,8 +1168,20 @@ function Thread({
     };
   }, [uid]);
 
-  const list: any[] = useMemo(() => [...L(msgs), ...pending], [msgs, pending]);
-  const lastId = list.length ? list[list.length - 1].id : null;
+  const list: any[] = useMemo(() => {
+    const server = L(msgs);
+    if (!pending.length) return server;
+    const serverIds = new Set(server.map((x) => String(x.id)));
+    const visiblePending = pending.filter(
+      (p) => !p.serverId || !serverIds.has(String(p.serverId)),
+    );
+    return visiblePending.length ? [...server, ...visiblePending] : server;
+  }, [msgs, pending]);
+  const lastId = list.length
+    ? (list[list.length - 1].client_key ||
+        stableKeysRef.current.get(String(list[list.length - 1].id)) ||
+        list[list.length - 1].id)
+    : null;
   const prevUidRef = useRef(uid);
   useLayoutEffect(() => {
     if (prevUidRef.current !== uid) {
@@ -1270,13 +1287,26 @@ function Thread({
     }
     setBusy(true);
     setErr("");
+    const tmpKey = "tmp-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6);
     const tmp = {
-      id: "tmp-" + Date.now(),
+      id: tmpKey,
+      client_key: tmpKey,
       sender_id: me?.id,
       body,
       created_at: new Date().toISOString(),
       attachment_name: f?.name,
       share_kind: k,
+      reply_to: reply
+        ? {
+            id: reply.id,
+            sender_id: reply.sender_id,
+            body: reply.body,
+            is_removed: reply.is_removed,
+            username: reply.sender_id === me?.id ? (settings.nickname_me || me?.username || "You") : displayName,
+            share_kind: reply.share_kind,
+            attachment_name: reply.attachment_name,
+          }
+        : null,
       sending: true,
     };
     setPending((p) => [...p, tmp]);
@@ -1287,6 +1317,7 @@ function Thread({
     setReplyTo(null);
     requestAnimationFrame(grow);
     try {
+      let created: any = null;
       if (f) {
         if (f.size > 20 * 1024 * 1024) {
           // big file: multipart upload straight to storage, then attach it to the message by file_id
@@ -1308,7 +1339,7 @@ function Thread({
                           : "lecture_notes";
           validateMultipartFile(f, category);
           const uploaded = await multipart.upload(f, category);
-          await api("/messages/" + uid, {
+          created = await api("/messages/" + uid, {
             method: "POST",
             body: {
               body,
@@ -1324,13 +1355,31 @@ function Thread({
           if (body) form.append("body", body);
           if (k) form.append("share_kind", k);
           if (reply) form.append("reply_to_id", String(reply.id));
-          await api("/messages/" + uid, { method: "POST", form });
+          created = await api("/messages/" + uid, { method: "POST", form });
         }
       } else
-        await api("/messages/" + uid, {
+        created = await api("/messages/" + uid, {
           method: "POST",
           body: { body, ...(k ? { share_kind: k } : {}), ...(reply ? { reply_to_id: reply.id } : {}) },
         });
+      if (created?.id != null) {
+        stableKeysRef.current.set(String(created.id), tmp.id);
+        setPending((p) =>
+          p.map((x) =>
+            x.id === tmp.id
+              ? {
+                  ...x,
+                  sending: false,
+                  serverId: created.id,
+                  delivery_state: "sent",
+                  created_at: created.created_at || x.created_at,
+                  attachment: created.attachment ?? x.attachment,
+                  attachment_name: created.attachment_name ?? x.attachment_name,
+                }
+              : x,
+          ),
+        );
+      }
       await refreshThread();
       setPending((p) => p.filter((x) => x.id !== tmp.id));
       if (isNew)
@@ -1367,22 +1416,56 @@ function Thread({
   // sends a ready-made text (a GIF or a thumbs-up) straight away
   const sendQuick = async (body: string) => {
     if (busy || !canWrite) return;
+    const reply = replyTo;
     setErr("");
     setBusy(true);
+    const tmpKey = "tmp-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6);
     const tmp = {
-      id: "tmp-" + Date.now(),
+      id: tmpKey,
+      client_key: tmpKey,
       sender_id: me?.id,
       body,
       created_at: new Date().toISOString(),
+      reply_to: reply
+        ? {
+            id: reply.id,
+            sender_id: reply.sender_id,
+            body: reply.body,
+            is_removed: reply.is_removed,
+            username: reply.sender_id === me?.id ? (settings.nickname_me || me?.username || "You") : displayName,
+            share_kind: reply.share_kind,
+            attachment_name: reply.attachment_name,
+          }
+        : null,
       sending: true,
     };
     setPending((p) => [...p, tmp]);
+    setReplyTo(null);
     stick.current = true;
     try {
-      await api("/messages/" + uid, { method: "POST", body: { body, ...(replyTo ? { reply_to_id: replyTo.id } : {}) } });
+      const created: any = await api("/messages/" + uid, {
+        method: "POST",
+        body: { body, ...(reply ? { reply_to_id: reply.id } : {}) },
+      });
+      if (created?.id != null) {
+        stableKeysRef.current.set(String(created.id), tmp.id);
+        setPending((p) =>
+          p.map((x) =>
+            x.id === tmp.id
+              ? {
+                  ...x,
+                  sending: false,
+                  serverId: created.id,
+                  delivery_state: "sent",
+                  created_at: created.created_at || x.created_at,
+                }
+              : x,
+          ),
+        );
+      }
       await refreshThread();
-      setReplyTo(null);
     } catch (e) {
+      setReplyTo(reply);
       setErr(msgOf(e));
     }
     setPending((p) => p.filter((x) => x.id !== tmp.id));
@@ -1411,9 +1494,12 @@ function Thread({
       return;
     }
     if (busy || !canWrite) return;
+    const reply = replyTo;
     setBusy(true);
+    const tmpKey = "tmp-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6);
     const tmp = {
-      id: "tmp-" + Date.now(),
+      id: tmpKey,
+      client_key: tmpKey,
       sender_id: me?.id,
       body: "",
       created_at: new Date().toISOString(),
@@ -1421,15 +1507,34 @@ function Thread({
       sending: true,
     };
     setPending((p) => [...p, tmp]);
+    setReplyTo(null);
     stick.current = true;
     try {
       const form = new FormData();
       form.append("file", rec.file);
-      if (replyTo) form.append("reply_to_id", String(replyTo.id));
-      await api("/messages/" + uid, { method: "POST", form });
+      if (reply) form.append("reply_to_id", String(reply.id));
+      const created: any = await api("/messages/" + uid, { method: "POST", form });
+      if (created?.id != null) {
+        stableKeysRef.current.set(String(created.id), tmp.id);
+        setPending((p) =>
+          p.map((x) =>
+            x.id === tmp.id
+              ? {
+                  ...x,
+                  sending: false,
+                  serverId: created.id,
+                  delivery_state: "sent",
+                  created_at: created.created_at || x.created_at,
+                  attachment: created.attachment ?? x.attachment,
+                  attachment_name: created.attachment_name ?? x.attachment_name,
+                }
+              : x,
+          ),
+        );
+      }
       await refreshThread();
-      setReplyTo(null);
     } catch (e) {
+      setReplyTo(reply);
       setErr(msgOf(e));
     }
     setPending((p) => p.filter((x) => x.id !== tmp.id));
@@ -1950,7 +2055,7 @@ function Thread({
             }, {}),
           );
           return (
-            <React.Fragment key={m.id}>
+            <React.Fragment key={m.client_key || stableKeysRef.current.get(String(m.id)) || m.id}>
               {farFromPrev && (
                 <div className="m-daysep">
                   <span>{newDay ? stamp(m.created_at) : clock(m.created_at)}</span>
