@@ -689,7 +689,7 @@ export default function App() {
         .then(([inbox, requests]: any[]) =>
           setDmCount(
             (Array.isArray(inbox)
-              ? inbox.filter((c: any) => c.partner_id !== openPartner && isUnread(me?.id, c)).length
+              ? inbox.filter((c: any) => c.partner_id !== openPartner && !c.is_restricted && !c.is_muted && isUnread(me?.id, c)).length
               : 0) + (Array.isArray(requests) ? requests.length : 0),
           ),
         )

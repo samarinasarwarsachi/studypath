@@ -378,15 +378,29 @@ ALTER TABLE rate_limit_hits ENABLE ROW LEVEL SECURITY;
 
 -- ---------- MESSAGING ----------
 CREATE TABLE conversations (            -- 1-to-1 only; low < high => unique pair
-  id               BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  user_low_id      UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  user_high_id     UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  last_message_at  TIMESTAMPTZ,
-  last_read_low_at  TIMESTAMPTZ,
-  last_read_high_at TIMESTAMPTZ,
+  id                     BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  user_low_id            UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  user_high_id           UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  last_message_at        TIMESTAMPTZ,
+  last_read_low_at       TIMESTAMPTZ,
+  last_read_high_at      TIMESTAMPTZ,
   last_delivered_low_at  TIMESTAMPTZ,
   last_delivered_high_at TIMESTAMPTZ,
-  created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  theme_id               TEXT NOT NULL DEFAULT 'default',
+  quick_emoji            TEXT,
+  nickname_low           TEXT,
+  nickname_high          TEXT,
+  muted_until_low        TIMESTAMPTZ,
+  muted_until_high       TIMESTAMPTZ,
+  allow_sharing          BOOLEAN NOT NULL DEFAULT TRUE,
+  disappearing_seconds   INTEGER,
+  read_receipts_low      BOOLEAN NOT NULL DEFAULT TRUE,
+  read_receipts_high     BOOLEAN NOT NULL DEFAULT TRUE,
+  restricted_low         BOOLEAN NOT NULL DEFAULT FALSE,
+  restricted_high        BOOLEAN NOT NULL DEFAULT FALSE,
+  e2ee_verified_low_at   TIMESTAMPTZ,
+  e2ee_verified_high_at  TIMESTAMPTZ,
+  created_at             TIMESTAMPTZ NOT NULL DEFAULT now(),
   CHECK (user_low_id < user_high_id),
   UNIQUE (user_low_id, user_high_id)
 );
@@ -402,10 +416,25 @@ CREATE TABLE messages (
   is_removed      BOOLEAN NOT NULL DEFAULT FALSE,
   share_kind      TEXT CHECK (share_kind IS NULL OR share_kind IN ('book','note','paper')),  -- shared PDF / text note (see migration 004)
   reply_to_id     BIGINT REFERENCES messages(id) ON DELETE SET NULL,
+  pinned_at       TIMESTAMPTZ,
+  pinned_by       UUID REFERENCES users(id) ON DELETE SET NULL,
+  edited_at       TIMESTAMPTZ,
+  expires_at      TIMESTAMPTZ,
   created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
   CHECK (body IS NOT NULL OR file_id IS NOT NULL)
 );
 CREATE INDEX ix_messages_conv ON messages(conversation_id, created_at DESC);
+CREATE INDEX ix_messages_pinned ON messages(conversation_id, pinned_at DESC) WHERE pinned_at IS NOT NULL AND NOT is_removed;
+CREATE INDEX ix_messages_expires ON messages(expires_at) WHERE expires_at IS NOT NULL;
+
+CREATE TABLE message_reactions (
+  message_id BIGINT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  user_id    UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  emoji      TEXT NOT NULL CHECK (char_length(emoji) BETWEEN 1 AND 32),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (message_id, user_id)
+);
+CREATE INDEX ix_message_reactions_msg ON message_reactions(message_id);
 
 -- ---------- BOOKS / PAPERS / REQUESTS ----------
 CREATE TABLE research_fields (

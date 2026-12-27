@@ -27,6 +27,7 @@ import {
 } from "./shared";
 import "./messages.css";
 import "./chat-extras.css";
+import "./messenger-dm.css";
 import { Icon, type IconName } from "./icons";
 import { EmojiPicker } from "./EmojiPicker";
 import { GifPicker, type Gif } from "./GifPicker";
@@ -34,6 +35,24 @@ import { VoiceBubble, VoiceRecorderBar, useVoiceRecorder } from "./Voice";
 import { MessagesWelcome } from "./MessagesWelcome";
 import { gifBody, gifUrlOf, isEmojiOnly, isVoiceName } from "./chatMedia";
 import { CHAT_READ_EVENT, isUnread, markChatRead } from "./chatRead";
+import { getChatTheme } from "./chatThemes";
+import {
+  ChatEmojiModal,
+  ChatInfoPanel,
+  DisappearingModal,
+  MuteModal,
+  NicknamesModal,
+  PinnedMessagesModal,
+  ProfileModal,
+  ReportModal,
+  RestrictModal,
+  ThemePickerModal,
+  VerifyE2eeModal,
+  type ActiveModal,
+  type ConversationSettings,
+  type InfoSubView,
+  type PinnedMessage,
+} from "./ChatInfoPanel";
 
 /* =====================================================================================
    Messages  (two panes: chats / requests on the left, the open chat on the right)
@@ -49,6 +68,7 @@ import { CHAT_READ_EVENT, isUnread, markChatRead } from "./chatRead";
    Backend (unchanged): backend/src/routes/messages.ts
    ===================================================================================== */
 
+const QUICK_REACTIONS = ["\u2764\uFE0F", "\u{1F602}", "\u{1F62E}", "\u{1F622}", "\u{1F620}", "\u{1F44D}"];
 const IMAGE_EXT = ["png", "jpg", "jpeg", "gif", "webp"];
 const REQUEST_MAX = 500; // characters in a message request (the server enforces the same limit)
 
@@ -782,6 +802,8 @@ function Thread({
   uid,
   name,
   contacts,
+  infoOpen,
+  onToggleInfo,
   onBack,
   onChanged,
   flash,
@@ -790,6 +812,8 @@ function Thread({
   uid: string;
   name: string;
   contacts: { id: string; username: string }[];
+  infoOpen: boolean;
+  onToggleInfo: (open: boolean) => void;
   onBack: () => void;
   onChanged: () => void;
   flash: (kind: "ok" | "err", text: string) => void;
@@ -805,17 +829,24 @@ function Thread({
     [replyTo, setReplyTo] = useState<any | null>(null),
     [messageMenuId, setMessageMenuId] = useState<string | null>(null),
     [messageMenuPosition, setMessageMenuPosition] = useState({ top: 0, left: 0 }),
+    [reactMenuId, setReactMenuId] = useState<string | null>(null),
+    [reactMoreOpen, setReactMoreOpen] = useState(false),
+    [reactMenuPos, setReactMenuPos] = useState({ top: 0, left: 0 }),
+    [localReactions, setLocalReactions] = useState<Record<string, Array<{ user_id: string; emoji: string }>>>({}),
     [activeMessageActionsId, setActiveMessageActionsId] = useState<string | null>(null),
     [forwardMessage, setForwardMessage] = useState<any | null>(null),
     [forwardQuery, setForwardQuery] = useState(""),
     [forwardBusy, setForwardBusy] = useState(false),
     [forwardErr, setForwardErr] = useState(""),
     [copyToast, setCopyToast] = useState(false),
-    [draggingFile, setDraggingFile] = useState(false);
+    [draggingFile, setDraggingFile] = useState(false),
+    [infoSubView, setInfoSubView] = useState<InfoSubView>("main"),
+    [activeModal, setActiveModal] = useState<ActiveModal>(null),
+    [highlightId, setHighlightId] = useState<string | null>(null),
+    [pinnedVersion, setPinnedVersion] = useState(0);
   const [editing, setEditing] = useState<null | { id: number }>(null);
   const multipart = useMultipartUpload();
-  const [menu, setMenu] = useState(false),
-    [kind, setKind] = useState<ShareKind | null>(null),
+  const [kind, setKind] = useState<ShareKind | null>(null),
     [shareMenu, setShareMenu] = useState(false),
     [picking, setPicking] = useState(false),
     [lib, setLib] = useState<null | "book" | "paper">(null); // "share a book / paper from my library" window
@@ -824,11 +855,22 @@ function Thread({
   const boxRef = useRef<HTMLDivElement>(null),
     taRef = useRef<HTMLTextAreaElement>(null),
     copyToastTimer = useRef<any>(null),
+    highlightTimer = useRef<any>(null),
     messageMenuAnchorRef = useRef<HTMLButtonElement>(null),
     messageMenuPortalRef = useRef<HTMLDivElement>(null),
+    reactAnchorRef = useRef<HTMLButtonElement>(null),
+    reactPortalRef = useRef<HTMLDivElement>(null),
     stick = useRef(true);
-  const menuRef = useDismiss(menu, () => setMenu(false)),
-    shareRef = useDismiss(shareMenu, () => setShareMenu(false)),
+  const shareRef = useDismiss(shareMenu, () => setShareMenu(false)),
+    reactMenuRef = useDismiss(
+      !!reactMenuId,
+      () => {
+        setReactMenuId(null);
+        setReactMoreOpen(false);
+        setActiveMessageActionsId(null);
+      },
+      reactPortalRef,
+    ),
     messageMenuRef = useDismiss(
       !!messageMenuId,
       () => {
@@ -898,6 +940,42 @@ function Thread({
     };
   }, [messageMenuId]);
 
+  useLayoutEffect(() => {
+    if (!reactMenuId) return;
+    const positionReact = () => {
+      const anchor = reactAnchorRef.current;
+      const pop = reactPortalRef.current;
+      if (!anchor || !pop) return;
+      const ar = anchor.getBoundingClientRect();
+      const vv = window.visualViewport;
+      const vh = vv?.height ?? window.innerHeight;
+      const vt = vv?.offsetTop ?? 0;
+      const vw = vv?.width ?? window.innerWidth;
+      const vl = vv?.offsetLeft ?? 0;
+      if (ar.bottom < vt + 8 || ar.top > vt + vh - 8) {
+        setReactMenuId(null);
+        setReactMoreOpen(false);
+        return;
+      }
+      const pr = pop.getBoundingClientRect();
+      const topAbove = ar.top - pr.height - 8;
+      const top = Math.max(
+        vt + 8,
+        topAbove >= vt + 8 ? topAbove : Math.min(ar.bottom + 8, vt + vh - pr.height - 8),
+      );
+      const centered = ar.left + ar.width / 2 - pr.width / 2;
+      const left = Math.max(vl + 8, Math.min(centered, vl + vw - pr.width - 8));
+      setReactMenuPos((cur) => (cur.top === top && cur.left === left ? cur : { top, left }));
+    };
+    positionReact();
+    window.addEventListener("resize", positionReact);
+    window.addEventListener("scroll", positionReact, true);
+    return () => {
+      window.removeEventListener("resize", positionReact);
+      window.removeEventListener("scroll", positionReact, true);
+    };
+  }, [reactMenuId, reactMoreOpen]);
+
   // convRaw is null while loading and [] if the request failed (then the server still enforces the rules)
   const cs: ConvState | null =
     convRaw === null
@@ -912,6 +990,126 @@ function Thread({
   const iDeclined = cs?.status === "declined" && !cs.i_started;
   const canWrite = !!cs && (cs.status === "accepted" || cs.status === "none");
   const limit = isNew ? REQUEST_MAX : 4000;
+
+  const settings: ConversationSettings = useMemo(() => {
+    const raw = (!Array.isArray(convRaw) && convRaw?.settings) || {};
+    return {
+      theme_id: raw.theme_id || "default",
+      quick_emoji: raw.quick_emoji || null,
+      nickname_me: raw.nickname_me || null,
+      nickname_other: raw.nickname_other || null,
+      my_name: raw.my_name || me?.username || "You",
+      other_name: raw.other_name || name,
+      muted_until: raw.muted_until || null,
+      is_muted: !!raw.is_muted,
+      allow_sharing: raw.allow_sharing !== false,
+      disappearing_seconds: raw.disappearing_seconds || null,
+      read_receipts: raw.read_receipts !== false,
+      is_restricted: !!raw.is_restricted,
+      e2ee_verified_at: raw.e2ee_verified_at || null,
+      safety_numbers: Array.isArray(raw.safety_numbers) ? raw.safety_numbers : null,
+    };
+  }, [convRaw, me?.username, name]);
+  const displayName = settings.nickname_other || name;
+  const pinnedCount: number = !Array.isArray(convRaw) && convRaw?.pinned_count ? Number(convRaw.pinned_count) : 0;
+  const latestPinned: PinnedMessage | null = !Array.isArray(convRaw) && convRaw?.latest_pinned ? convRaw.latest_pinned : null;
+  const chatTheme = getChatTheme(settings.theme_id);
+  const isCustomTheme = chatTheme.id !== "default";
+  const isDarkWall = chatTheme.id === "glow_pup" || chatTheme.id === "odyssey";
+  const statusText = waiting
+    ? "Message request sent"
+    : askedMe
+      ? "Wants to connect with you"
+      : isNew
+        ? "New message request"
+        : settings.disappearing_seconds === 86400
+          ? "Disappearing messages: 24h"
+          : "Study partner";
+
+  const themeStyle = isCustomTheme
+    ? ({
+        "--ct-head": chatTheme.headerBg,
+        "--ct-head-ink": chatTheme.headerText,
+        "--ct-wall": chatTheme.wallpaper,
+        "--ct-wall-size": chatTheme.bgSize || "cover",
+        "--ct-wall-repeat": chatTheme.bgRepeat || "no-repeat",
+        "--ct-out": chatTheme.outgoing,
+        "--ct-out-ink": chatTheme.outgoingText,
+        "--ct-in": chatTheme.incoming,
+        "--ct-in-ink": chatTheme.incomingText,
+        "--ct-comp": chatTheme.composerBg,
+        "--ct-accent": chatTheme.accent,
+      } as React.CSSProperties)
+    : undefined;
+
+  const updateSettings = async (patch: Record<string, any>) => {
+    try {
+      await api(`/conversations/${uid}/settings`, { method: "PATCH", body: patch });
+      await reloadConv();
+      onChanged();
+    } catch (e) {
+      flash("err", msgOf(e));
+    }
+  };
+
+  const toggleReaction = async (message: any, emoji: string) => {
+    const key = String(message.id);
+    const current: Array<{ user_id: string; emoji: string }> =
+      localReactions[key] ?? (Array.isArray(message.reactions) ? message.reactions : []);
+    const mineReact = current.find((r) => r.user_id === me?.id);
+    const next = mineReact?.emoji === emoji
+      ? current.filter((r) => r.user_id !== me?.id)
+      : [...current.filter((r) => r.user_id !== me?.id), { user_id: me?.id, emoji }];
+    setLocalReactions((prev) => ({ ...prev, [key]: next }));
+    setReactMenuId(null);
+    setReactMoreOpen(false);
+    setActiveMessageActionsId(null);
+    try {
+      const res = await api<{ reactions?: Array<{ user_id: string; emoji: string }> }>(
+        `/messages/${message.id}/reaction`,
+        { method: "PUT", body: { emoji } },
+      );
+      if (Array.isArray(res?.reactions)) {
+        setLocalReactions((prev) => ({ ...prev, [key]: res.reactions! }));
+      }
+    } catch (e) {
+      setLocalReactions((prev) => {
+        const copy = { ...prev };
+        delete copy[key];
+        return copy;
+      });
+      flash("err", msgOf(e));
+    }
+  };
+
+  const togglePin = async (messageId: number | string, pin: boolean) => {
+    setMessageMenuId(null);
+    setActiveMessageActionsId(null);
+    try {
+      await api(`/messages/${messageId}/pin`, { method: "PATCH", body: { pinned: pin } });
+      setPinnedVersion((v) => v + 1);
+      await refreshThread();
+      flash("ok", pin ? "Message pinned" : "Message unpinned");
+    } catch (e) {
+      flash("err", msgOf(e));
+    }
+  };
+
+  const jumpToMessage = (id: number | string) => {
+    const key = String(id);
+    const container = boxRef.current;
+    if (!container) return;
+    const el = container.querySelector(`[data-msg-id="${CSS.escape(key)}"]`) as HTMLElement | null;
+    if (!el) {
+      flash("err", "This message is older than the currently loaded messages.");
+      return;
+    }
+    stick.current = false;
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    setHighlightId(key);
+    clearTimeout(highlightTimer.current);
+    highlightTimer.current = setTimeout(() => setHighlightId(null), 1700);
+  };
 
   const refreshThread = async () => {
     await Promise.all([reload(), reloadConv()]);
@@ -943,8 +1141,12 @@ function Thread({
     setEditing(null);
     setErr("");
     setPending([]);
-    setMenu(false);
+    setInfoSubView("main");
+    setActiveModal(null);
     setMessageMenuId(null);
+    setReactMenuId(null);
+    setReactMoreOpen(false);
+    setLocalReactions({});
     setActiveMessageActionsId(null);
     setForwardMessage(null);
     setShareMenu(false);
@@ -957,6 +1159,7 @@ function Thread({
     return () => {
       active = false;
       clearTimeout(copyToastTimer.current);
+      clearTimeout(highlightTimer.current);
     };
   }, [uid]);
 
@@ -1454,16 +1657,15 @@ function Thread({
   };
 
   const block = async () => {
-    setMenu(false);
     if (
       !window.confirm(
-        `Block ${name}? You will no longer be able to message each other.`,
+        `Block ${displayName}? You will no longer be able to message each other.`,
       )
     )
       return;
     try {
       await api("/blocks/" + uid, { method: "POST" });
-      flash("ok", `${name} is blocked. You can unblock them in Settings.`);
+      flash("ok", `${displayName} is blocked. You can unblock them in Settings.`);
       onChanged();
       nav("/messages");
     } catch (e) {
@@ -1562,8 +1764,12 @@ function Thread({
 
   let lastDay = "";
   return (
+    <>
+    <main className="m-main">
     <div
-      className="m-thread"
+      className={"m-thread" + (isCustomTheme ? " m-thread--themed" : "")}
+      style={themeStyle}
+      data-dark-wall={isDarkWall ? "true" : undefined}
       onDragEnter={canWrite ? handleFileDragEnter : undefined}
       onDragOver={canWrite ? handleFileDragOver : undefined}
       onDragLeave={canWrite ? handleFileDragLeave : undefined}
@@ -1578,48 +1784,48 @@ function Thread({
         >
           <Ic n="back" />
         </button>
-        <Avatar n={name} size={42} />
+        <Avatar n={displayName} size={42} />
         <div className="m-thread__who">
-          <b>{name}</b>
-          <small>
-            {waiting
-              ? "Message request sent"
-              : askedMe
-                ? "Wants to connect with you"
-                : isNew
-                  ? "New message request"
-                  : "Study partner"}
-          </small>
+          <b>{displayName}</b>
+          <small>{statusText}</small>
         </div>
-        <div className="m-pop" ref={menuRef}>
+        <div className="m-head-info">
           <button
-            className="m-iconbtn"
-            aria-label="More options"
-            aria-haspopup="menu"
-            aria-expanded={menu}
-            onClick={() => setMenu((m) => !m)}
+            type="button"
+            className={"m-iconbtn" + (infoOpen ? " is-active" : "")}
+            aria-label="Conversation information"
+            aria-pressed={infoOpen}
+            title="Chat info"
+            onClick={() => onToggleInfo(!infoOpen)}
           >
-            <Ic n="more" />
+            <Icon n="info" s={22} />
           </button>
-          {menu && (
-            <div className="m-menu m-menu--down" role="menu">
-              <button
-                className="m-menu__item m-menu__item--danger"
-                role="menuitem"
-                onClick={block}
-              >
-                <span className="m-menu__ic">
-                  <Icon n="block" s={18} />
-                </span>
-                <span className="m-menu__tx">
-                  <b>Block {name}</b>
-                  <small>You will not be able to message each other</small>
-                </span>
-              </button>
-            </div>
-          )}
         </div>
       </header>
+
+      {latestPinned && (
+        <button
+          type="button"
+          className="m-pinbar"
+          onClick={() => setActiveModal("pinned")}
+          aria-label="View pinned messages"
+        >
+          <span className="m-pinbar__ic">
+            <Icon n="pin" s={16} />
+          </span>
+          <span className="m-pinbar__tx">
+            <b>{latestPinned.sender_id === me?.id ? "You" : latestPinned.sender_name}</b>
+            <span>
+              {latestPinned.body ||
+                latestPinned.attachment_name ||
+                (latestPinned.share_kind ? `Shared ${latestPinned.share_kind}` : "Pinned message")}
+            </span>
+          </span>
+          <span className="m-pinbar__chev">
+            <Icon n="down" s={18} />
+          </span>
+        </button>
+      )}
 
       {isNew && (
         <Notice
@@ -1731,6 +1937,18 @@ function Thread({
           const gif = gifUrlOf(m.body);
           const emojiOnly =
             !gif && !m.share_kind && !m.attachment_name && isEmojiOnly(m.body);
+          const reactions: Array<{ user_id: string; emoji: string }> =
+            !m.is_removed
+              ? (localReactions[String(m.id)] ?? (Array.isArray(m.reactions) ? m.reactions : []))
+              : [];
+          const myReaction = reactions.find((r) => r.user_id === me?.id)?.emoji || null;
+          const reactionGroups = Object.entries(
+            reactions.reduce<Record<string, { count: number; mine: boolean }>>((acc, r) => {
+              const cur = acc[r.emoji] || { count: 0, mine: false };
+              acc[r.emoji] = { count: cur.count + 1, mine: cur.mine || r.user_id === me?.id };
+              return acc;
+            }, {}),
+          );
           return (
             <React.Fragment key={m.id}>
               {farFromPrev && (
@@ -1739,6 +1957,7 @@ function Thread({
                 </div>
               )}
               <div
+                data-msg-id={String(m.id)}
                 className={
                   "m-bub" +
                   (mine ? " me" : "") +
@@ -1748,7 +1967,9 @@ function Thread({
                   (m.share_kind || m.attachment || m.attachment_name || gif ? " rich" : "") +
                   (gif ? " m-bub--gif" : "") +
                   (emojiOnly ? " m-bub--emoji" : "") +
-                  (activeMessageActionsId === String(m.id) || messageMenuId === String(m.id)
+                  (reactionGroups.length > 0 ? " m-bub--has-reacts" : "") +
+                  (highlightId === String(m.id) ? " m-bub--highlight" : "") +
+                  (activeMessageActionsId === String(m.id) || messageMenuId === String(m.id) || reactMenuId === String(m.id)
                     ? " m-bub--actions-active"
                     : "")
                 }
@@ -1784,6 +2005,16 @@ function Thread({
                 {m.body && !textNote && !gif && (
                   <div className="m-bub__text">{m.body}</div>
                 )}
+                {(m.pinned_at || m.edited_at) && !m.is_removed && (
+                  <div className="m-bub__meta-tags">
+                    {m.pinned_at && (
+                      <span className="m-bub__pin-tag">
+                        <Icon n="pin" s={11} /> Pinned
+                      </span>
+                    )}
+                    {m.edited_at && <span>Edited</span>}
+                  </div>
+                )}
                 {!mine && !m.is_removed && (
                   <>
                     {!m.share_kind && (
@@ -1801,10 +2032,35 @@ function Thread({
                 )}
                 </>
                 )}
+                {reactionGroups.length > 0 && (
+                  <div className="m-bub__reacts" role="group" aria-label="Message reactions">
+                    {reactionGroups.map(([emoji, meta]) => (
+                      <button
+                        key={emoji}
+                        type="button"
+                        className={"m-react-pill" + (meta.mine ? " is-mine" : "")}
+                        title={meta.mine ? "Click to remove your reaction" : `React with ${emoji}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void toggleReaction(m, emoji);
+                        }}
+                      >
+                        <span>{emoji}</span>
+                        {meta.count > 1 && <b>{meta.count}</b>}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 {!m.is_removed && !m.sending && (
                   <div
                     className="m-bub__actions"
-                    ref={messageMenuId === String(m.id) ? messageMenuRef : undefined}
+                    ref={
+                      messageMenuId === String(m.id)
+                        ? messageMenuRef
+                        : reactMenuId === String(m.id)
+                          ? reactMenuRef
+                          : undefined
+                    }
                   >
                     <button
                       type="button"
@@ -1814,6 +2070,8 @@ function Thread({
                       aria-expanded={messageMenuId === String(m.id)}
                       onClick={(event) => {
                         event.stopPropagation();
+                        setReactMenuId(null);
+                        setReactMoreOpen(false);
                         if (messageMenuId === String(m.id)) {
                           setMessageMenuId(null);
                           return;
@@ -1832,6 +2090,8 @@ function Thread({
                       title="Reply"
                       onClick={() => {
                         setMessageMenuId(null);
+                        setReactMenuId(null);
+                        setReactMoreOpen(false);
                         setActiveMessageActionsId(null);
                         if (editing) cancelEdit();
                         setReplyTo(m);
@@ -1840,6 +2100,66 @@ function Thread({
                     >
                       <Ic n="reply" s={17} />
                     </button>
+                    <button
+                      type="button"
+                      className="m-bub__more"
+                      aria-label="React to message"
+                      aria-haspopup="dialog"
+                      aria-expanded={reactMenuId === String(m.id)}
+                      title="React"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setMessageMenuId(null);
+                        if (reactMenuId === String(m.id)) {
+                          setReactMenuId(null);
+                          setReactMoreOpen(false);
+                          return;
+                        }
+                        reactAnchorRef.current = event.currentTarget;
+                        setReactMoreOpen(false);
+                        setActiveMessageActionsId(String(m.id));
+                        setReactMenuId(String(m.id));
+                      }}
+                    >
+                      <Icon n="smile" s={18} />
+                    </button>
+                    {reactMenuId === String(m.id) &&
+                      createPortal(
+                        <div
+                          ref={reactPortalRef}
+                          className="m-react-pop"
+                          role="dialog"
+                          aria-label="Choose a reaction"
+                          style={{ top: reactMenuPos.top, left: reactMenuPos.left }}
+                        >
+                          {reactMoreOpen ? (
+                            <EmojiPicker onPick={(emoji) => void toggleReaction(m, emoji)} />
+                          ) : (
+                            <div className="m-react-bar">
+                              {QUICK_REACTIONS.map((emoji) => (
+                                <button
+                                  key={emoji}
+                                  type="button"
+                                  className={"m-react-opt" + (myReaction === emoji ? " on" : "")}
+                                  aria-label={`React with ${emoji}`}
+                                  onClick={() => void toggleReaction(m, emoji)}
+                                >
+                                  {emoji}
+                                </button>
+                              ))}
+                              <button
+                                type="button"
+                                className="m-react-opt m-react-opt--plus"
+                                aria-label="More emojis"
+                                onClick={() => setReactMoreOpen(true)}
+                              >
+                                <Ic n="plus" s={18} />
+                              </button>
+                            </div>
+                          )}
+                        </div>,
+                        document.body,
+                      )}
                     {messageMenuId === String(m.id) &&
                       createPortal(
                       <div
@@ -1853,6 +2173,7 @@ function Thread({
                         }}
                       >
                         <button type="button" role="menuitem" onClick={() => void copyMessage(m)}>
+                          <Icon n="copy" s={16} />
                           Copy
                         </button>
                         <button
@@ -1861,18 +2182,32 @@ function Thread({
                           onClick={() => {
                             setMessageMenuId(null);
                             setActiveMessageActionsId(null);
+                            if (!settings.allow_sharing) {
+                              flash("err", "Message sharing is turned off for this conversation.");
+                              return;
+                            }
                             setForwardMessage(m);
                             setForwardQuery("");
                             setForwardErr("");
                           }}
                         >
+                          <Icon n="forward" s={16} />
                           Forward
                         </button>
                         {mine && canWrite && !gif && !isVoiceName(m.attachment_name) && (
                           <button type="button" role="menuitem" onClick={() => startEdit(m)}>
+                            <Icon n="pen" s={16} />
                             Edit
                           </button>
                         )}
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => void togglePin(m.id, !m.pinned_at)}
+                        >
+                          <Icon n="pin" s={16} />
+                          {m.pinned_at ? "Unpin" : "Pin"}
+                        </button>
                         {mine && (
                           <button
                             type="button"
@@ -1884,6 +2219,7 @@ function Thread({
                               void unsend(m);
                             }}
                           >
+                            <Icon n="trash" s={16} />
                             Unsend
                           </button>
                         )}
@@ -2110,13 +2446,17 @@ function Thread({
             {!isNew && !editing && !text.trim() && !file ? (
               <button
                 className="m-send m-send--like"
-                aria-label="Send a thumbs up"
-                title="Send a thumbs up"
+                aria-label={`Send ${settings.quick_emoji || "a thumbs up"}`}
+                title={`Send ${settings.quick_emoji || "a thumbs up"}`}
                 disabled={busy}
                 onMouseDown={(e) => e.preventDefault()}
-                onClick={() => sendQuick("\u{1F44D}")}
+                onClick={() => sendQuick(settings.quick_emoji || "\u{1F44D}")}
               >
-                <Icon n="thumb" s={22} />
+                {settings.quick_emoji ? (
+                  <span className="m-send__emoji">{settings.quick_emoji}</span>
+                ) : (
+                  <Icon n="thumb" s={22} />
+                )}
               </button>
             ) : (
               <button
@@ -2212,7 +2552,93 @@ function Thread({
           </div>
         </Modal>
       )}
+      <PinnedMessagesModal
+        open={activeModal === "pinned"}
+        uid={uid}
+        meId={me?.id}
+        pinnedVersion={pinnedVersion}
+        onClose={() => setActiveModal(null)}
+        onJump={jumpToMessage}
+        onUnpin={(id) => togglePin(id, false)}
+      />
+      <ThemePickerModal
+        open={activeModal === "theme"}
+        currentThemeId={settings.theme_id}
+        onClose={() => setActiveModal(null)}
+        onSelect={(theme_id) => updateSettings({ theme_id })}
+      />
+      <ChatEmojiModal
+        open={activeModal === "emoji"}
+        currentEmoji={settings.quick_emoji}
+        onClose={() => setActiveModal(null)}
+        onSelect={(quick_emoji) => updateSettings({ quick_emoji })}
+      />
+      <NicknamesModal
+        open={activeModal === "nicknames"}
+        settings={settings}
+        onClose={() => setActiveModal(null)}
+        onSave={(patch) => updateSettings(patch)}
+      />
+      <MuteModal
+        open={activeModal === "mute"}
+        isMuted={settings.is_muted}
+        onClose={() => setActiveModal(null)}
+        onSave={(muted_until) => updateSettings({ muted_until })}
+      />
+      <DisappearingModal
+        open={activeModal === "disappearing"}
+        currentSeconds={settings.disappearing_seconds}
+        onClose={() => setActiveModal(null)}
+        onSave={(disappearing_seconds) => updateSettings({ disappearing_seconds })}
+      />
+      <VerifyE2eeModal
+        open={activeModal === "verify"}
+        verifiedAt={settings.e2ee_verified_at}
+        safetyNumbers={settings.safety_numbers}
+        onClose={() => setActiveModal(null)}
+        onVerify={() => updateSettings({ verify_e2ee: true })}
+      />
+      <RestrictModal
+        open={activeModal === "restrict"}
+        displayName={displayName}
+        isRestricted={settings.is_restricted}
+        onClose={() => setActiveModal(null)}
+        onToggle={(is_restricted) => updateSettings({ is_restricted })}
+      />
+      <ReportModal
+        open={activeModal === "report"}
+        uid={uid}
+        displayName={displayName}
+        onClose={() => setActiveModal(null)}
+        flash={flash}
+      />
+      <ProfileModal
+        open={activeModal === "profile"}
+        displayName={displayName}
+        username={name}
+        statusText={statusText}
+        onClose={() => setActiveModal(null)}
+      />
     </div>
+    </main>
+    {infoOpen && (
+      <ChatInfoPanel
+        uid={uid}
+        displayName={displayName}
+        statusText={statusText}
+        settings={settings}
+        pinnedCount={pinnedCount}
+        subView={infoSubView}
+        onChangeSubView={setInfoSubView}
+        onClose={() => onToggleInfo(false)}
+        onOpenModal={setActiveModal}
+        onUpdateSettings={updateSettings}
+        onBlock={block}
+        onJumpToMessage={jumpToMessage}
+        flash={flash}
+      />
+    )}
+    </>
   );
 }
 
@@ -2288,7 +2714,11 @@ export function Messages({ me }: { me: any }) {
   const [conns] = useLoad("/connections");
   const reqs = useRequestStatus();
   const [q, setQ] = useState(""),
-    [kindF, setKindF] = useState<"all" | "book" | "paper">("all");
+    [kindF, setKindF] = useState<"all" | "book" | "paper">("all"),
+    [infoOpen, setInfoOpen] = useState<boolean>(() =>
+      typeof window !== "undefined" ? window.innerWidth >= 1180 : true,
+    ),
+    [showRestricted, setShowRestricted] = useState(false);
   const [holders, setHolders] = useState<Holder[]>([]),
     [searching, setSearching] = useState(false);
   const [note, setNote] = useState<{ k: "ok" | "err"; t: string } | null>(null),
@@ -2394,7 +2824,9 @@ export function Messages({ me }: { me: any }) {
   const activeName = uid ? names.current[uid] || "Conversation" : "";
 
   const chatOnly = contacts.filter((c) => !c.chat); // connected, but no message yet
-  const unreadCount = chats.filter((c) => c.unread).length;
+  const activeChats = chats.filter((c) => !c.is_restricted);
+  const restrictedChats = chats.filter((c) => !!c.is_restricted);
+  const unreadCount = activeChats.filter((c) => c.unread && !c.is_muted).length;
 
   // group the book / paper matches by the member who holds them
   const owners = useMemo(() => {
@@ -2743,28 +3175,36 @@ export function Messages({ me }: { me: any }) {
     );
   };
 
-  const contactRow = (c: { id: string; username: string; chat?: any }) => (
+  const contactRow = (c: { id: string; username: string; chat?: any }) => {
+    const label = c.chat?.nickname_other || c.username;
+    return (
     <button
       key={c.id}
       className={
-        "m-crow" + (c.id === uid ? " on" : "") + (c.chat?.unread ? " unread" : "")
+        "m-crow" + (c.id === uid ? " on" : "") + (c.chat?.unread && !c.chat?.is_muted ? " unread" : "")
       }
       aria-current={c.id === uid ? "true" : undefined}
       onClick={() => openChat(c.id, c.username)}
     >
-      <Avatar n={c.username} />
+      <Avatar n={label} />
       <div className="m-crow__m">
         <div className="m-crow__l">
-          <b>{c.username}</b>
+          <b>{label}</b>
           {c.chat && <small>{ago(c.chat.created_at)}</small>}
         </div>
         <div className="m-crow__p">
           {c.chat ? previewOf(c.chat) : "Connected · tap to message"}
         </div>
       </div>
-      {c.chat?.unread && <i className="dot" aria-label="Unread" />}
+      {c.chat?.is_muted && (
+        <span className="m-crow__mute" aria-label="Muted" title="Muted">
+          <Icon n="bellOff" s={15} />
+        </span>
+      )}
+      {c.chat?.unread && !c.chat?.is_muted && <i className="dot" aria-label="Unread" />}
     </button>
-  );
+    );
+  };
 
   const itemMeta = (h: Holder) =>
     [h.author, h.field, h.publication_name, h.year].filter(Boolean).join(" · ");
@@ -2782,7 +3222,7 @@ export function Messages({ me }: { me: any }) {
         </div>
       )}
 
-      <section className={"m-grid" + (uid ? " has-thread" : "")}>
+      <section className={"m-grid" + (uid ? " has-thread" : "") + (uid && infoOpen ? " has-info" : "")}>
         {/* ---------------- left column ---------------- */}
         <aside className="m-side">
           <div className="m-side-title">
@@ -2938,7 +3378,7 @@ export function Messages({ me }: { me: any }) {
                         </button>
                       </div>
                     )}
-                    {chats.map((c) =>
+                    {activeChats.map((c) =>
                       contactRow({
                         id: c.partner_id,
                         username: c.username,
@@ -2949,6 +3389,26 @@ export function Messages({ me }: { me: any }) {
                       <>
                         <div className="m-label">Connected members</div>
                         {chatOnly.map(contactRow)}
+                      </>
+                    )}
+                    {restrictedChats.length > 0 && (
+                      <>
+                        <button
+                          type="button"
+                          className="m-restricted-fold"
+                          onClick={() => setShowRestricted((x) => !x)}
+                        >
+                          <span>Restricted ({restrictedChats.length})</span>
+                          <Icon n={showRestricted ? "down" : "right"} s={16} />
+                        </button>
+                        {showRestricted &&
+                          restrictedChats.map((c) =>
+                            contactRow({
+                              id: c.partner_id,
+                              username: c.username,
+                              chat: c,
+                            }),
+                          )}
                       </>
                     )}
                   </>
@@ -3003,19 +3463,21 @@ export function Messages({ me }: { me: any }) {
         </aside>
 
         {/* ---------------- right column ---------------- */}
-        <main className="m-main">
-          {uid ? (
-            <Thread
-              key={uid}
-              me={me}
-              uid={uid}
-              name={activeName}
-              contacts={contacts}
-              onBack={() => nav("/messages")}
-              onChanged={refreshAll}
-              flash={flash}
-            />
-          ) : (
+        {uid ? (
+          <Thread
+            key={uid}
+            me={me}
+            uid={uid}
+            name={activeName}
+            contacts={contacts}
+            infoOpen={infoOpen}
+            onToggleInfo={setInfoOpen}
+            onBack={() => nav("/messages")}
+            onChanged={refreshAll}
+            flash={flash}
+          />
+        ) : (
+          <main className="m-main">
             <MessagesWelcome
               received={needsMe}
               onReview={() => {
@@ -3023,8 +3485,8 @@ export function Messages({ me }: { me: any }) {
                 setTab("requests");
               }}
             />
-          )}
-        </main>
+          </main>
+        )}
       </section>
     </div>
   );

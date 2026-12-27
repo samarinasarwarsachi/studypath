@@ -685,20 +685,37 @@ export async function processStorageAccountCleanup(auth = authService): Promise<
   return processed;
 }
 
+let jobChain: Promise<void> = Promise.resolve();
+let jobIndex = 0;
+
 const every = (ms, name, fn) => {
-  const run = () => fn().then(n => n && console.log(JSON.stringify({ event: `job.${name}.processed`, count: n })))
-    .catch(error => {
-      const details: { error: string; errorType?: string; code?: string } = {
-        error: error instanceof Error ? error.message.slice(0, 500) : 'Unknown job error',
-      };
-      if (error instanceof Error) {
-        details.errorType = error.name;
-        if ('code' in error && typeof error.code === 'string') details.code = error.code;
+  let running = false;
+  const run = () => {
+    if (running) return;
+    running = true;
+    // Serialize background jobs so they never stampede Supabase's session-mode connection pool.
+    jobChain = jobChain.then(async () => {
+      try {
+        const n = await fn();
+        if (n) console.log(JSON.stringify({ event: `job.${name}.processed`, count: n }));
+      } catch (error) {
+        const details: { error: string; errorType?: string; code?: string } = {
+          error: error instanceof Error ? error.message.slice(0, 500) : 'Unknown job error',
+        };
+        if (error instanceof Error) {
+          details.errorType = error.name;
+          if ('code' in error && typeof error.code === 'string') details.code = error.code;
+        }
+        console.error(JSON.stringify({ event: `job.${name}.failed`, ...details }));
+      } finally {
+        running = false;
       }
-      console.error(JSON.stringify({ event: `job.${name}.failed`, ...details }));
     });
+  };
+  const initialDelayMs = 15_000 + jobIndex * 4_000;
+  jobIndex++;
   const t = setInterval(run, ms); t.unref(); timers.push(t);
-  setTimeout(run, 15_000).unref();
+  const startTimer = setTimeout(run, initialDelayMs); startTimer.unref(); timers.push(startTimer);
 };
 export async function pruneAiTables() {
   const a = await query(`DELETE FROM rate_limit_hits WHERE window_start < now() - interval '2 days'`);
@@ -729,4 +746,4 @@ export function startJobs() {
   every(24 * 60 * 60 * 1000, 'storage-quota-reconcile', reconcileStorageQuotas);
   every(60 * 1000, 'storage-account-cleanup', processStorageAccountCleanup);
 }
-export function stopJobs() { timers.forEach(clearInterval); timers.length = 0; }
+export function stopJobs() { timers.forEach(t => { clearInterval(t); clearTimeout(t); }); timers.length = 0; jobIndex = 0; }
