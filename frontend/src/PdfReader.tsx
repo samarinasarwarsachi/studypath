@@ -114,9 +114,9 @@ function loadMarks(file: string): Mark[] {
   }
 }
 
-function PdfPage({ doc, pageNumber, marks, query, mode, color, zoom, pageBox, forceRender, activeNote, onSelectNote, onAdd, onEditText, onErase, onSearchResults }: {
+function PdfPage({ doc, pageNumber, marks, query, mode, color, zoom, pageBox, forceRender, editable, activeNote, onSelectNote, onAdd, onEditText, onErase, onSearchResults }: {
   doc: PdfDocument; pageNumber: number; marks: Mark[]; query: string; mode: Mode; color: string; zoom: number;
-  pageBox: Box | null; forceRender: boolean; activeNote: string | null; onSelectNote: (id: string | null) => void;
+  pageBox: Box | null; forceRender: boolean; editable: boolean; activeNote: string | null; onSelectNote: (id: string | null) => void;
   onAdd: (mark: Mark) => void; onEditText: (id: string, text: string) => void; onErase: (page: number, point: Point, box: Box) => void;
   onSearchResults: (page: number, matches: number) => void;
 }) {
@@ -127,6 +127,8 @@ function PdfPage({ doc, pageNumber, marks, query, mode, color, zoom, pageBox, fo
   const erasing = useRef(false);
   const frame = useRef(0);
   const draftFinished = useRef(false);
+  const renderedScaleRef = useRef<number | null>(null);
+  const renderedDocRef = useRef<PdfDocument | null>(null);
   const [live, setLive] = useState<Point[]>([]);          // the stroke being drawn right now (shown while the mouse is still down)
   const [near, setNear] = useState(pageNumber === 1);    // page 1 starts immediately; others render only when near the screen
   const active = near || forceRender;
@@ -152,50 +154,91 @@ function PdfPage({ doc, pageNumber, marks, query, mode, color, zoom, pageBox, fo
   useEffect(() => {
     const container = pageEl.current?.parentElement;
     if (!container) return;
+    // Measure immediately so Page 1 starts rendering without waiting for ResizeObserver.
+    if (container.clientWidth > 0) {
+      setAvailableWidth(previous => previous === container.clientWidth ? previous : container.clientWidth);
+    }
+    let resizeTimer = 0;
     const observer = new ResizeObserver(entries => {
       const width = entries[0]?.contentRect.width ?? 0;
-      setAvailableWidth(previous => previous === width ? previous : width);
+      // Ignore transient 0px measurements (e.g. while minimizing) so visible pages are never wiped.
+      if (width <= 0) return;
+      window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(() => {
+        setAvailableWidth(previous => Math.abs(previous - width) < 2 ? previous : width);
+      }, 150);
     });
     observer.observe(container);
-    return () => observer.disconnect();
+    return () => {
+      window.clearTimeout(resizeTimer);
+      observer.disconnect();
+    };
   }, []);
 
   useEffect(() => {
     if (!active || availableWidth <= 0) return;
     let cancelled = false;
     let renderTask: ReturnType<Awaited<ReturnType<typeof doc.getPage>>['render']> | undefined;
-    setText([]);
     (async () => {
       const page = await doc.getPage(pageNumber);
+      if (cancelled) return;
+      const baseWidth = page.getViewport({ scale: PAGE_SCALE }).width;
       const fitScale = availableWidth > 0
-        ? Math.min(1, availableWidth / page.getViewport({ scale: PAGE_SCALE }).width)
+        ? Math.min(1, availableWidth / baseWidth)
         : 1;
-      const viewport = page.getViewport({ scale: PAGE_SCALE * zoom * fitScale });
+      const targetScale = PAGE_SCALE * zoom * fitScale;
+      // Skip re-rendering if the effective scale didn't change (e.g. maximizing/restoring on wide screens).
+      if (
+        renderedDocRef.current === doc &&
+        renderedScaleRef.current !== null &&
+        Math.abs(renderedScaleRef.current - targetScale) < 0.005
+      ) {
+        return;
+      }
+      const viewport = page.getViewport({ scale: targetScale });
       const outputScale = Math.min(window.devicePixelRatio || 1, 2); // sharper than 2x only costs time
       const currentCanvas = canvas.current;
       if (!currentCanvas || cancelled) return;
-      setViewportSize({ width: viewport.width, height: viewport.height, scale: viewport.scale });
-      currentCanvas.width = Math.floor(viewport.width * outputScale);
-      currentCanvas.height = Math.floor(viewport.height * outputScale);
-      currentCanvas.style.width = `${viewport.width}px`;
-      currentCanvas.style.height = `${viewport.height}px`;
-      const context = currentCanvas.getContext('2d');
-      if (!context) throw new Error('Canvas is not available for PDF rendering.');
+
+      // Render into an offscreen buffer first so resizing/maximizing never flashes the visible page blank white.
+      const buffer = document.createElement('canvas');
+      buffer.width = Math.floor(viewport.width * outputScale);
+      buffer.height = Math.floor(viewport.height * outputScale);
+      const bufferCtx = buffer.getContext('2d');
+      if (!bufferCtx) throw new Error('Canvas is not available for PDF rendering.');
+
       renderTask = page.render({
-        canvasContext: context,
+        canvasContext: bufferCtx,
         viewport,
         transform: outputScale === 1 ? undefined : [outputScale, 0, 0, outputScale, 0, 0],
       });
       await renderTask.promise;
-      if (!cancelled) setDrawn(true);
+      if (cancelled) return;
+
+      // Swap the completed frame onto the visible canvas in one paint.
+      currentCanvas.width = buffer.width;
+      currentCanvas.height = buffer.height;
+      currentCanvas.style.width = `${viewport.width}px`;
+      currentCanvas.style.height = `${viewport.height}px`;
+      const context = currentCanvas.getContext('2d');
+      if (context) context.drawImage(buffer, 0, 0);
+
+      renderedDocRef.current = doc;
+      renderedScaleRef.current = targetScale;
+      setViewportSize({ width: viewport.width, height: viewport.height, scale: viewport.scale });
+      setDrawn(true);
+
       const content = await page.getTextContent();
       if (cancelled) return;
       const textLayerElement = textLayerEl.current;
       if (!textLayerElement || cancelled) return;
-      textLayerElement.replaceChildren();
-      const textLayer = new pdfjs.TextLayer({ textContentSource: content, container: textLayerElement, viewport });
+      const fragment = document.createElement('div');
+      fragment.className = 'pdf-text-layer textLayer';
+      fragment.style.setProperty('--scale-factor', String(viewport.scale));
+      const textLayer = new pdfjs.TextLayer({ textContentSource: content, container: fragment, viewport });
       await textLayer.render();
       if (cancelled) return;
+      textLayerElement.replaceChildren(...Array.from(fragment.childNodes));
       setText(content.items.flatMap((item): TextItem[] => {
         if (!('str' in item)) return [];
         return [{ value: item.str, x: 0, y: 0, width: 0, height: 0 }];
@@ -206,7 +249,6 @@ function PdfPage({ doc, pageNumber, marks, query, mode, color, zoom, pageBox, fo
     return () => {
       cancelled = true;
       renderTask?.cancel();
-      textLayerEl.current?.replaceChildren();
     };
   }, [doc, pageNumber, zoom, availableWidth, active]);
 
@@ -261,7 +303,7 @@ function PdfPage({ doc, pageNumber, marks, query, mode, color, zoom, pageBox, fo
       setSelection(null);
       return;
     }
-    if (mode === 'highlight') {
+    if (editable && mode === 'highlight') {
       const pageRect = page.getBoundingClientRect();
       const rects = Array.from(range.getClientRects())
         .map(rect => ({
@@ -317,6 +359,7 @@ function PdfPage({ doc, pageNumber, marks, query, mode, color, zoom, pageBox, fo
   };
   const showLive = () => { frame.current = 0; setLive([...drawing.current]); };
   const down = (event: React.PointerEvent) => {
+    if (!editable) return;
     const position = point(event);
     if (!position) return;
     if (mode === 'pen') {
@@ -330,6 +373,7 @@ function PdfPage({ doc, pageNumber, marks, query, mode, color, zoom, pageBox, fo
     }
   };
   const move = (event: React.PointerEvent) => {
+    if (!editable) return;
     if (mode === 'pen' && drawing.current.length) {
       const position = point(event);
       if (!position) return;
@@ -341,7 +385,7 @@ function PdfPage({ doc, pageNumber, marks, query, mode, color, zoom, pageBox, fo
     }
   };
   const placeDraft = (event: React.MouseEvent<HTMLDivElement>) => {
-    if (mode !== 'text') return;
+    if (!editable || mode !== 'text') return;
     const position = point(event);
     if (!position) return;
     draftFinished.current = false;
@@ -349,7 +393,7 @@ function PdfPage({ doc, pageNumber, marks, query, mode, color, zoom, pageBox, fo
     setDraft({ ...position, kind: mode });
   };
   const up = () => {
-    if (mode === 'pen' && drawing.current.length > 1) {
+    if (editable && mode === 'pen' && drawing.current.length > 1) {
       onAdd({ id: markId(), kind: 'pen', page: pageNumber, color, points: drawing.current });
     }
     drawing.current = [];
@@ -380,7 +424,7 @@ function PdfPage({ doc, pageNumber, marks, query, mode, color, zoom, pageBox, fo
       {live.length > 1 && <polyline points={live.map(position => `${position.x},${position.y}`).join(' ')} fill="none" stroke={color} strokeWidth=".35" strokeLinecap="round" strokeLinejoin="round" />}
     </svg>
     <div
-      className={`pdf-interaction pdf-interaction--${mode}`}
+      className={`pdf-interaction pdf-interaction--${editable ? mode : 'select'}`}
       aria-hidden="true"
       onPointerDown={down}
       onClick={placeDraft}
@@ -390,11 +434,11 @@ function PdfPage({ doc, pageNumber, marks, query, mode, color, zoom, pageBox, fo
     />
     {marks.filter((mark): mark is Extract<Mark, { kind: 'text' }> => mark.kind === 'text' && mark.id !== draft?.id)
       .map(mark => {
-        const editable = mode === 'text' || mode === 'select';
-        return <div key={mark.id} className={`pdf-note pdf-note--text${editable ? ' pdf-note--editable' : ''}${mark.id === activeNote ? ' pdf-note--active' : ''}`} style={{ left: `${mark.x}%`, top: `${mark.y}%`, color: mark.color }} aria-label={mark.text} title={editable ? 'Click to edit' : undefined}
-          onClick={editable ? event => { event.stopPropagation(); openNote(mark); } : undefined}>{mark.text}</div>;
+        const noteEditable = editable && (mode === 'text' || mode === 'select');
+        return <div key={mark.id} className={`pdf-note pdf-note--text${noteEditable ? ' pdf-note--editable' : ''}${mark.id === activeNote ? ' pdf-note--active' : ''}`} style={{ left: `${mark.x}%`, top: `${mark.y}%`, color: mark.color }} aria-label={mark.text} title={noteEditable ? 'Click to edit' : undefined}
+          onClick={noteEditable ? event => { event.stopPropagation(); openNote(mark); } : undefined}>{mark.text}</div>;
       })}
-    {draft && <textarea
+    {editable && draft && <textarea
       key={draft.id ?? 'new'}
       className="pdf-draft"
       autoFocus
@@ -424,21 +468,24 @@ function PdfPage({ doc, pageNumber, marks, query, mode, color, zoom, pageBox, fo
   </section>;
 }
 
-export function PdfReader({ src, fileName }: { src: string; fileName: string }) {
+export function PdfReader({ src, fileName, canEdit = false }: { src: string; fileName: string; canEdit?: boolean }) {
   const [doc, setDoc] = useState<PdfDocument | null>(null);
   const [error, setError] = useState('');
   const [percent, setPercent] = useState(0);
   const [pageBox, setPageBox] = useState<Box | null>(null);
+  const [editingEnabled, setEditingEnabled] = useState(false);
+  const [askEdit, setAskEdit] = useState(false);
   const [mode, setMode] = useState<Mode>('select');
   const [colors, setColors] = useState<Record<ColorTarget, string>>(INITIAL_COLORS);
   const [query, setQuery] = useState('');
   const [zoom, setZoom] = useState(1);
   const [currentPage, setCurrentPage] = useState(1);
-  const [marks, setMarks] = useState<Mark[]>(() => loadMarks(fileName));
+  const [marks, setMarks] = useState<Mark[]>(() => (canEdit ? loadMarks(fileName) : []));
   const [searchCounts, setSearchCounts] = useState<Record<number, number>>({});
   const [searchCursor, setSearchCursor] = useState(-1);
   const [activeNote, setActiveNote] = useState<string | null>(null);   // the text box that was clicked: colour changes go to it
   const pagesEl = useRef<HTMLDivElement>(null);
+  const editWrapRef = useRef<HTMLDivElement>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const [pickerAt, setPickerAt] = useState<{ top?: number; bottom?: number; left: number } | null>(null);
   const [hsl, setHsl] = useState<[number, number, number]>([50, 100, 70]);
@@ -447,20 +494,30 @@ export function PdfReader({ src, fileName }: { src: string; fileName: string }) 
   const jumping = useRef(false);
   const jumpTimer = useRef(0);
   const searchTotal = Object.values(searchCounts).reduce((total, count) => total + count, 0);
+  const editable = canEdit && editingEnabled;
   // The colour palette belongs to the tool that is switched on. With no drawing tool on, there is nothing to colour.
-  const paletteTarget: ColorTarget | null = mode === 'highlight' || mode === 'pen' || mode === 'text' ? mode : activeNote ? 'text' : null;
+  const paletteTarget: ColorTarget | null = editable && (mode === 'highlight' || mode === 'pen' || mode === 'text') ? mode : editable && activeNote ? 'text' : null;
 
   useEffect(() => {
-    setMarks(loadMarks(fileName));
-  }, [fileName]);
+    setEditingEnabled(false);
+    setAskEdit(false);
+    setMode('select');
+    setActiveNote(null);
+    setPickerAt(null);
+    setConfirmClear(false);
+  }, [src, fileName, canEdit]);
   useEffect(() => {
+    setMarks(canEdit ? loadMarks(fileName) : []);
+  }, [fileName, canEdit]);
+  useEffect(() => {
+    if (!canEdit) return;
     try {
       localStorage.setItem(storageKey(fileName), JSON.stringify(marks));
     } catch (storageError) {
       console.error('Could not save PDF annotations.', storageError);
       setError('Annotations could not be saved in this browser.');
     }
-  }, [fileName, marks]);
+  }, [fileName, marks, canEdit]);
   useEffect(() => {
     let live = true;
     let loadingTask: ReturnType<typeof pdfjs.getDocument> | undefined;
@@ -582,16 +639,18 @@ export function PdfReader({ src, fileName }: { src: string; fileName: string }) 
   };
 
   useEffect(() => {
-    if (!pickerAt && !confirmClear) return;
+    if (!pickerAt && !confirmClear && !askEdit) return;
     const onDown = (event: MouseEvent | TouchEvent) => {
       const target = event.target as Node;
       if (pickerAt && pickerWrapRef.current && !pickerWrapRef.current.contains(target)) setPickerAt(null);
       if (confirmClear && clearWrapRef.current && !clearWrapRef.current.contains(target)) setConfirmClear(false);
+      if (askEdit && editWrapRef.current && !editWrapRef.current.contains(target)) setAskEdit(false);
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setPickerAt(null);
         setConfirmClear(false);
+        setAskEdit(false);
       }
     };
     const onResize = () => setPickerAt(null);
@@ -605,7 +664,7 @@ export function PdfReader({ src, fileName }: { src: string; fileName: string }) 
       document.removeEventListener('keydown', onKey);
       window.removeEventListener('resize', onResize);
     };
-  }, [pickerAt, confirmClear]);
+  }, [pickerAt, confirmClear, askEdit]);
   useEffect(() => {
     if (!marks.length && confirmClear) setConfirmClear(false);
   }, [marks.length, confirmClear]);
@@ -631,10 +690,21 @@ export function PdfReader({ src, fileName }: { src: string; fileName: string }) 
     return () => container.removeEventListener('scroll', updatePage);
   }, [doc]);
 
+  const exitEditing = () => {
+    setEditingEnabled(false);
+    setAskEdit(false);
+    setMode('select');
+    setActiveNote(null);
+    setPickerAt(null);
+    setConfirmClear(false);
+  };
+
   return <div className="pdf-reader">
     <div className="pdf-tools" role="toolbar" aria-label="PDF reader tools">
-      <button className={mode === 'select' ? 'on' : ''} aria-pressed={mode === 'select'} title="Select text" onClick={() => { setPickerAt(null); setActiveNote(null); setMode('select'); }}>↖<span>Select text</span></button>
-      {tools.map(([id, icon, label]) => <button key={id} className={mode === id ? 'on' : ''} aria-pressed={mode === id} title={mode === id ? `${label} (click again to switch off)` : label} onClick={() => pickTool(id)}>{icon}<span>{label}</span></button>)}
+      {editable && <>
+        <button className={mode === 'select' ? 'on' : ''} aria-pressed={mode === 'select'} title="Select text" onClick={() => { setPickerAt(null); setActiveNote(null); setMode('select'); }}>↖<span>Select text</span></button>
+        {tools.map(([id, icon, label]) => <button key={id} className={mode === id ? 'on' : ''} aria-pressed={mode === id} title={mode === id ? `${label} (click again to switch off)` : label} onClick={() => pickTool(id)}>{icon}<span>{label}</span></button>)}
+      </>}
       {paletteTarget && <span ref={pickerWrapRef} className="pdf-color-controls" role="group" aria-label="Annotation colors">
         <span className="pdf-colors" aria-label={`Preset colors for ${paletteTarget}`}>
           {COLORS.map(value => <button key={value} className={colors[paletteTarget] === value ? 'on' : ''} style={{ backgroundColor: value }} aria-label={`Set ${paletteTarget} color to ${value}`} aria-pressed={colors[paletteTarget] === value} onMouseDown={event => event.preventDefault()} onClick={() => setColor(paletteTarget, value)} />)}
@@ -681,7 +751,7 @@ export function PdfReader({ src, fileName }: { src: string; fileName: string }) 
       <div className="pdf-zoom" aria-label="Zoom controls">
         <button title="Zoom out" aria-label="Zoom out" disabled={zoom <= 0.6} onClick={() => setZoom(value => Math.max(0.6, Math.round((value - 0.2) * 10) / 10))}>−</button>
         <span>{Math.round(zoom * 100)}%</span>
-        <button title="Zoom in" aria-label="Zoom in" disabled={zoom >= 2} onClick={() => setZoom(value => Math.min(2, Math.round((value + 0.2) * 10) / 10))}>+</button>
+        <button title="Zoom in" aria-label="Zoom in" disabled={zoom >= 2.5} onClick={() => setZoom(value => Math.min(2.5, Math.round((value + 0.2) * 10) / 10))}>+</button>
       </div>
       <label className="pdf-search">⌕ <input value={query} onChange={event => {
         setQuery(event.target.value);
@@ -690,18 +760,21 @@ export function PdfReader({ src, fileName }: { src: string; fileName: string }) 
       }} placeholder="Search in PDF" aria-label="Search in PDF" />
         {query && <><button type="button" title="Clear search" aria-label="Clear search" onClick={() => { setQuery(''); setSearchCounts({}); setSearchCursor(-1); }}>✕</button><small>{searchTotal} matches</small><button title="Previous match" aria-label="Previous match" disabled={!searchTotal} onClick={() => goToSearchMatch(-1)}>‹</button><button title="Next match" aria-label="Next match" disabled={!searchTotal} onClick={() => goToSearchMatch(1)}>›</button></>}
       </label>
-      <span ref={clearWrapRef} className="pdf-clear">
-        <button type="button" disabled={!marks.length} onClick={() => {
-          if (marks.length) setConfirmClear(open => !open);
-        }}>Clear marks</button>
-        {confirmClear && <div className="pdf-confirm" role="alertdialog" aria-label="Clear marks">
-          <p>Remove all annotations from this PDF?</p>
-          <div className="pdf-confirm__acts">
-            <button type="button" className="pdf-confirm__danger" onClick={() => { setMarks([]); setConfirmClear(false); }}>Remove</button>
-            <button type="button" onClick={() => setConfirmClear(false)}>Cancel</button>
-          </div>
-        </div>}
-      </span>
+      {editable && <>
+        <span ref={clearWrapRef} className="pdf-clear">
+          <button type="button" disabled={!marks.length} onClick={() => {
+            if (marks.length) setConfirmClear(open => !open);
+          }}>Clear marks</button>
+          {confirmClear && <div className="pdf-confirm" role="alertdialog" aria-label="Clear marks">
+            <p>Remove all annotations from this PDF?</p>
+            <div className="pdf-confirm__acts">
+              <button type="button" className="pdf-confirm__danger" onClick={() => { setMarks([]); setConfirmClear(false); }}>Remove</button>
+              <button type="button" onClick={() => setConfirmClear(false)}>Cancel</button>
+            </div>
+          </div>}
+        </span>
+        <button type="button" className="pdf-done-edit" onClick={exitEditing} title="Switch back to read-only mode">Done</button>
+      </>}
     </div>
     {error && <p className="err" role="alert">{error}</p>}
     <div className="pdf-pages" ref={pagesEl} onMouseDown={event => { if (!(event.target as HTMLElement).closest('.pdf-note, .pdf-draft')) setActiveNote(null); }}>
@@ -712,12 +785,13 @@ export function PdfReader({ src, fileName }: { src: string; fileName: string }) 
         pageNumber={index + 1}
         marks={pageMarks(index + 1)}
         query={query}
-        mode={mode}
+        mode={editable ? mode : 'select'}
         color={colors[paletteTarget ?? 'highlight']}
         zoom={zoom}
         pageBox={pageBox}
         forceRender={!!query.trim()}
-        activeNote={activeNote}
+        editable={editable}
+        activeNote={editable ? activeNote : null}
         onSelectNote={selectNote}
         onAdd={add}
         onEditText={editText}
@@ -725,6 +799,42 @@ export function PdfReader({ src, fileName }: { src: string; fileName: string }) 
         onSearchResults={reportSearch}
       />)}
     </div>
+    {canEdit && !editingEnabled && (
+      <div ref={editWrapRef} className="pdf-edit-fab-wrap">
+        {askEdit && (
+          <div className="pdf-edit-prompt" role="dialog" aria-modal="false" aria-label="Enable PDF editing">
+            <b>Edit this PDF?</b>
+            <p>Allow highlighting, drawing, text boxes, and erasing on this saved file.</p>
+            <div className="pdf-edit-prompt__acts">
+              <button type="button" onClick={() => setAskEdit(false)}>Cancel</button>
+              <button
+                type="button"
+                className="pdf-edit-prompt__ok"
+                onClick={() => {
+                  setAskEdit(false);
+                  setEditingEnabled(true);
+                }}
+              >
+                Enable editing
+              </button>
+            </div>
+          </div>
+        )}
+        <button
+          type="button"
+          className="pdf-edit-fab"
+          aria-label="Edit PDF"
+          aria-expanded={askEdit}
+          title="Enable editing"
+          onClick={() => setAskEdit(open => !open)}
+        >
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M12 20h9" />
+            <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4 12.5-12.5Z" />
+          </svg>
+        </button>
+      </div>
+    )}
   </div>;
 }
 
@@ -738,18 +848,48 @@ const hexParts = (hex: string): [number, number, number] => {
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 };
 
+export function hasPdfMarks(fileName: string): boolean {
+  return loadMarks(fileName).length > 0;
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => reject(new Error(message)), ms);
+    promise.then(
+      value => { window.clearTimeout(timer); resolve(value); },
+      error => { window.clearTimeout(timer); reject(error); },
+    );
+  });
+}
+
 async function fetchPdfBytes(src: string): Promise<Uint8Array> {
-  const res = await fetch(src);
-  if (!res.ok) throw new Error('The file could not be downloaded. Please try again.');
-  return new Uint8Array(await res.arrayBuffer());
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 30_000);
+  try {
+    const res = await fetch(src, { signal: controller.signal });
+    if (!res.ok) throw new Error('The file could not be downloaded. Please try again.');
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (!bytes.byteLength) throw new Error('The PDF file appears to be empty. Please try again.');
+    return bytes;
+  } catch (error) {
+    if (controller.signal.aborted) {
+      throw new Error('Downloading the PDF timed out. Please check your connection and try again.');
+    }
+    throw error;
+  } finally {
+    window.clearTimeout(timer);
+  }
 }
 
 /** The original PDF with my annotations drawn on top. If there are no annotations the original file is returned. */
-export async function buildPdfBlob(src: string, fileName: string): Promise<Blob> {
-  const marks = loadMarks(fileName);
+export async function buildPdfBlob(src: string, fileName: string, includeMarks = true): Promise<Blob> {
+  const marks = includeMarks ? loadMarks(fileName) : [];
   let bytes: Uint8Array | null = null;
-  if (activeDoc && activeDoc.src === src) { try { bytes = await activeDoc.doc.getData(); } catch { bytes = null; } }   // already in memory
-  if (!bytes) bytes = await fetchPdfBytes(src);
+  if (activeDoc && activeDoc.src === src) {
+    // Cap getData() so a stalled PDF.js range stream falls back to a direct fetch instead of hanging forever.
+    try { bytes = await withTimeout(activeDoc.doc.getData(), 5_000, 'PDF data read timed out'); } catch { bytes = null; }
+  }
+  if (!bytes || !bytes.byteLength) bytes = await fetchPdfBytes(src);
   if (!marks.length) return new Blob([bytes as BlobPart], { type: 'application/pdf' });
   const { PDFDocument, StandardFonts, rgb, degrees, LineCapStyle } = await import('pdf-lib');
   const pdf = await PDFDocument.load(bytes, { ignoreEncryption: true });

@@ -1,6 +1,6 @@
 // PATH: StudyPath/frontend/src/Folders.tsx
 import React, { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api, useLoad } from './api';
 import { Err, L, Modal, msgOf } from './shared';
 import './folders.css';
@@ -153,15 +153,28 @@ function useDropTarget(onDrop: (d: Dragged) => void) {
 
 export function useFolderBrowser(kind: Kind, rootLabel: string, items: Held[], reloadItems: () => void) {
   const [data, reloadFolders, loadError] = useLoad('/folders?kind=' + kind);
+  const [searchParams, setSearchParams] = useSearchParams();
   const folders: Folder[] = L(data);
   const map = useMemo(() => new Map(folders.map(f => [f.id, f] as [number, Folder])), [data]);
-  const [cur, setCur] = useState<number | null>(null);
+  const rawFolder = searchParams.get('folder');
+  const parsedFolder = rawFolder !== null && /^\d+$/.test(rawFolder) ? Number(rawFolder) : null;
+  const cur = parsedFolder !== null && Number.isSafeInteger(parsedFolder) ? parsedFolder : null;
   const [dialog, setDialog] = useState<{ folder?: Folder } | null>(null);
   const [msg, setMsg] = useState('');
 
   const curId = cur !== null && map.has(cur) ? cur : null;
   const trail = pathOf(map, curId);
   const inside = useMemo(() => (curId === null ? null : new Set([curId, ...descendantIds(folders, curId)])), [curId, data]);
+
+  const open = (id: number | null) => {
+    setSearchParams(prev => {
+      const next = new URLSearchParams(prev);
+      next.delete('unsorted');
+      if (id === null) next.delete('folder');
+      else next.set('folder', String(id));
+      return next;
+    });
+  };
 
   const counts = useMemo(() => {
     const m = new Map<number, { items: number; folders: number }>();
@@ -208,7 +221,7 @@ export function useFolderBrowser(kind: Kind, rootLabel: string, items: Held[], r
 
   return {
     kind, rootLabel, folders, map, loaded: data !== null, loadError, reloadFolders, refresh,
-    curId, trail, open: (id: number | null) => setCur(id), counts,
+    curId, trail, open, counts,
     msg, setMsg, dialog,
     openNew: () => setDialog({}),
     openEdit: (folder: Folder) => setDialog({ folder }),
@@ -493,9 +506,20 @@ export function FolderHero({ br, actions }: { br: Browser; actions?: React.React
   const c = br.counts.get(f.id) ?? { items: 0, folders: 0 };
   const noun = br.kind === 'book' ? 'book' : 'paper';
   const accent = folderAccent(f.name);
+  const parentId = br.trail.length > 1 ? br.trail[br.trail.length - 2].id : null;
+  const backLabel = parentId === null ? `Back to ${br.rootLabel}` : 'Back to parent folder';
   return (
     <div className="page-hero fd-hero">
       <div className="fd-hero__lead">
+        <button
+          type="button"
+          className="fd-hero__back"
+          aria-label={backLabel}
+          title={backLabel}
+          onClick={() => br.open(parentId)}
+        >
+          ← Back
+        </button>
         <span
           className="fd-icon fd-icon--lg"
           style={{ color: accent, background: `color-mix(in srgb, ${accent} 16%, transparent)` }}

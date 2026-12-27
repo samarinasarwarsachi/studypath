@@ -867,6 +867,7 @@ export default function NoteEditor() {
                   url: note.file_url!,
                   name: note.file_name || note.title || "Study Note.pdf",
                   mime: note.file_mime || "application/pdf",
+                  canEdit: true,
                 }),
               );
             }}

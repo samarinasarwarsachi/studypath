@@ -1,5 +1,6 @@
 // PATH: StudyPath/frontend/src/Books.tsx
 import React, { useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { api, useLoad, validateMultipartFile } from './api';
 import { ActionMenu, Dropdown, type DropdownOption } from './Dropdown';
 import { useMultipartUpload } from './MultipartUploadControl';
@@ -437,7 +438,20 @@ export function Books(_props: { me?: any }) {
   const br = useFolderBrowser('book', 'My Books', books, rl);
   const loading = mine === null;
 
-  const [unsortedOpen, setUnsortedOpen] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const unsortedOpen = searchParams.get('unsorted') === '1';
+  const setUnsortedOpen = (nextOpen: boolean) => {
+    setSearchParams(prev => {
+      const next = new URLSearchParams(prev);
+      if (nextOpen) {
+        next.set('unsorted', '1');
+        next.delete('folder');
+      } else {
+        next.delete('unsorted');
+      }
+      return next;
+    });
+  };
   const unfiled = books.filter(b => b.folder_id === null);
   const atRoot = br.curId === null;
   const inUnsorted = unsortedOpen && atRoot && unfiled.length > 0;
@@ -524,6 +538,15 @@ export function Books(_props: { me?: any }) {
       {inUnsorted && !searching ? (
         <div className="page-hero fd-hero">
           <div className="fd-hero__lead">
+            <button
+              type="button"
+              className="fd-hero__back"
+              aria-label="Back to folders"
+              title="Back to folders"
+              onClick={() => setUnsortedOpen(false)}
+            >
+              ← Back
+            </button>
             <span className="fd-icon fd-icon--lg fd-icon--muted" aria-hidden="true">
               <FolderGlyph size={24} />
             </span>
@@ -532,9 +555,7 @@ export function Books(_props: { me?: any }) {
               <p>{unfiled.length} book{unfiled.length === 1 ? '' : 's'} without a folder · Open Details to move into a folder.</p>
             </div>
           </div>
-          <div className="fd-hero__acts">
-            <button type="button" className="pill sm alt" onClick={() => setUnsortedOpen(false)}>Back to folders</button>
-          </div>
+          <div className="fd-hero__acts" />
         </div>
       ) : br.curId === null || searching ? (
         <div className="bk-head">

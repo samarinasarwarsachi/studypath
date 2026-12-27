@@ -89,15 +89,35 @@ const refreshOnce = async (): Promise<boolean> => {
 
     if (error) throw error;
 
-    if (data.session?.refresh_token === localStorage.refresh) {
-      const { data: refreshed, error: refreshError } = await client.auth.refreshSession();
+    if (data.session) {
+      const currentSub = userId().toLowerCase();
+      const sessionSub = data.session.user?.id?.toLowerCase() || '';
+      const isSameSupabaseSession =
+        data.session.refresh_token === localStorage.refresh ||
+        (Boolean(currentSub) && currentSub === sessionSub);
 
-      if (refreshError) throw refreshError;
-      if (!refreshed.session) throw new Error('Supabase did not return a refreshed session');
+      if (isSameSupabaseSession) {
+        // Supabase may have already rotated/refreshed the token while the tab was minimized.
+        const expiresAtMs = (data.session.expires_at ?? 0) * 1000;
+        if (
+          data.session.access_token &&
+          data.session.access_token !== localStorage.token &&
+          expiresAtMs > Date.now() + 15_000
+        ) {
+          localStorage.token = data.session.access_token;
+          localStorage.refresh = data.session.refresh_token;
+          return true;
+        }
 
-      localStorage.token = refreshed.session.access_token;
-      localStorage.refresh = refreshed.session.refresh_token;
-      return true;
+        const { data: refreshed, error: refreshError } = await client.auth.refreshSession();
+
+        if (refreshError) throw refreshError;
+        if (!refreshed.session) throw new Error('Supabase did not return a refreshed session');
+
+        localStorage.token = refreshed.session.access_token;
+        localStorage.refresh = refreshed.session.refresh_token;
+        return true;
+      }
     }
   }
 

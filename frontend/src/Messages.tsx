@@ -226,12 +226,12 @@ async function freshAttachmentLink(m: any): Promise<string> {
 }
 
 /** Open a chat file in the in-app viewer (PDF reader with highlights / pen / text boxes, image viewer ...). */
-async function openAttachment(m: any, flash?: (k: "ok" | "err", t: string) => void) {
+async function openAttachment(m: any, flash?: (k: "ok" | "err", t: string) => void, canEdit = false) {
   const name = m.attachment_name || "File";
   try {
     const url = await freshAttachmentLink(m);
     if (!url) throw new Error("The file is not available.");
-    viewFile({ url, name, mime: mimeFor(name, m.attachment_mime) });
+    viewFile({ url, name, mime: mimeFor(name, m.attachment_mime), canEdit });
   } catch (e) {
     flash?.("err", msgOf(e));
   }
@@ -401,10 +401,11 @@ function ShareBox({ m, mine, meId, onSaved }: { m: any; mine: boolean; meId: str
         : null;
   const toastTimer = useRef<number | null>(null);
   useEffect(() => () => { if (toastTimer.current) window.clearTimeout(toastTimer.current); }, []);
+  const canEdit = Boolean(m.saved_to_books || m.saved_to_papers || m.saved_to_notes);
   const read = async () => {
     setOpening(true);
     setErr("");
-    await openAttachment({ ...m, attachment_mime: "application/pdf" }, (_k, text) => setErr(text));
+    await openAttachment({ ...m, attachment_mime: "application/pdf" }, (_k, text) => setErr(text), canEdit);
     setOpening(false);
   };
   const save = async () => {
@@ -1503,8 +1504,9 @@ function Thread({
     if (IMAGE_EXT.includes(ext)) {
       return <ChatImage m={m} onOpen={() => openAttachment(m, flash)} />;
     }
+    const canEdit = Boolean(m.saved_to_books || m.saved_to_papers || m.saved_to_notes);
     return (
-      <button className="m-bub__file" onClick={() => openAttachment(m, flash)}>
+      <button className="m-bub__file" onClick={() => openAttachment(m, flash, canEdit)}>
         <Icon n={ext === "pdf" ? "book" : "clip"} s={18} />
         <span className="m-bub__fname">{nm}</span>
         <small>{ext === "pdf" ? "Read" : "View"}</small>

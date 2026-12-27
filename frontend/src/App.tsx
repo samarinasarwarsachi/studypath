@@ -322,6 +322,12 @@ export default function App() {
   const [recoveryError, setRecoveryError] = useState("");
   const recoveryCancelled = useRef(false);
   const recoveryEventUserId = useRef("");
+  const meIdRef = useRef("");
+  const authedRef = useRef(false);
+
+  // Sync synchronously during render so auth listeners never read a stale user/auth flag.
+  meIdRef.current = me?.id ? String(me.id) : "";
+  authedRef.current = authed;
 
   useEffect(() => {
     let savedTheme: string | null = null;
@@ -413,9 +419,43 @@ export default function App() {
     const {
       data: { subscription },
     } = getSupabaseClient().auth.onAuthStateChange((event, session) => {
+      if (event === "TOKEN_REFRESHED" && session && !recoveryCancelled.current) {
+        if (localStorage.token) {
+          localStorage.token = session.access_token;
+          localStorage.refresh = session.refresh_token;
+        }
+        return;
+      }
       if (event === "SIGNED_IN" && session && !recoveryCancelled.current) {
+        const sessionUserId = session.user.id.toLowerCase();
+        const sameLoadedUser =
+          Boolean(meIdRef.current) &&
+          meIdRef.current.toLowerCase() === sessionUserId;
+        let samePendingTokenUser = false;
+        if (!sameLoadedUser && authedRef.current && localStorage.token) {
+          try {
+            const payload = JSON.parse(
+              atob(
+                String(localStorage.token)
+                  .split(".")[1]
+                  .replace(/-/g, "+")
+                  .replace(/_/g, "/"),
+              ),
+            );
+            samePendingTokenUser =
+              typeof payload?.sub === "string" &&
+              payload.sub.toLowerCase() === sessionUserId;
+          } catch {
+            samePendingTokenUser = false;
+          }
+        }
         localStorage.token = session.access_token;
         localStorage.refresh = session.refresh_token;
+        // Supabase re-emits SIGNED_IN when a minimized/backgrounded tab becomes visible again.
+        // Keep the current screen and all open state mounted for the same user.
+        if (sameLoadedUser || samePendingTokenUser) {
+          return;
+        }
         setAuthError("");
         setProfileError("");
         setProfileLoading(true);

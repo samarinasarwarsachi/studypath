@@ -1,5 +1,6 @@
 // PATH: StudyPath/frontend/src/Research.tsx
 import React, { useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { api, useLoad, validateMultipartFile } from './api';
 import { apa, bibtex, bibtexAll, cleanDoi } from './citation';
 import { guessPaper } from './paperMeta';
@@ -470,7 +471,20 @@ export function Research(_props: { me?: any }) {
   const loading = mine === null;
   const fieldGroups = useMemo(() => mergeFieldGroups(L(fieldRows).map((x: { name: string }) => x.name)), [fieldRows]);
 
-  const [unsortedOpen, setUnsortedOpen] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const unsortedOpen = searchParams.get('unsorted') === '1';
+  const setUnsortedOpen = (nextOpen: boolean) => {
+    setSearchParams(prev => {
+      const next = new URLSearchParams(prev);
+      if (nextOpen) {
+        next.set('unsorted', '1');
+        next.delete('folder');
+      } else {
+        next.delete('unsorted');
+      }
+      return next;
+    });
+  };
   const unfiled = papers.filter(p => p.folder_id === null);
   const atRoot = br.curId === null;
   const inUnsorted = unsortedOpen && atRoot && unfiled.length > 0;
@@ -551,6 +565,15 @@ export function Research(_props: { me?: any }) {
       {inUnsorted && !searching ? (
         <div className="page-hero fd-hero">
           <div className="fd-hero__lead">
+            <button
+              type="button"
+              className="fd-hero__back"
+              aria-label="Back to folders"
+              title="Back to folders"
+              onClick={() => setUnsortedOpen(false)}
+            >
+              ← Back
+            </button>
             <span className="fd-icon fd-icon--lg fd-icon--muted" aria-hidden="true">
               <FolderGlyph size={24} />
             </span>
@@ -569,7 +592,6 @@ export function Research(_props: { me?: any }) {
             >
               ⬇ Export .bib
             </button>
-            <button type="button" className="pill sm alt" onClick={() => setUnsortedOpen(false)}>Back to folders</button>
           </div>
         </div>
       ) : br.curId === null || searching ? (
