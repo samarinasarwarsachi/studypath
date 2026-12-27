@@ -672,6 +672,114 @@ WHERE f.deleted_at IS NULL
 -- Views are also restricted; do not expose them directly through the browser API.
 REVOKE ALL ON TABLE public.v_sharers, public.v_connections, public.v_orphan_files FROM anon, authenticated;
 
+-- YouTube course discovery, lecture cache and progress. Safe to run more than once.
+ALTER TABLE public.playlists
+  ADD COLUMN IF NOT EXISTS youtube_playlist_id TEXT,
+  ADD COLUMN IF NOT EXISTS description         TEXT,
+  ADD COLUMN IF NOT EXISTS fetched_at          TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS videos_fetched_at   TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS unavailable         BOOLEAN NOT NULL DEFAULT FALSE;
+CREATE UNIQUE INDEX IF NOT EXISTS ux_playlists_youtube ON public.playlists(course_id, youtube_playlist_id);
+
+CREATE TABLE IF NOT EXISTS public.playlist_videos (
+  playlist_id BIGINT NOT NULL REFERENCES public.playlists(id) ON DELETE CASCADE,
+  video_id    TEXT NOT NULL,
+  title       TEXT NOT NULL,
+  position    INT NOT NULL,
+  fetched_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (playlist_id, video_id)
+);
+
+-- Deliberately no foreign key to playlist_videos: progress survives cache refreshes.
+CREATE TABLE IF NOT EXISTS public.video_progress (
+  user_id          UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  playlist_id      BIGINT NOT NULL REFERENCES public.playlists(id) ON DELETE CASCADE,
+  video_id         TEXT NOT NULL,
+  completed        BOOLEAN NOT NULL DEFAULT FALSE,
+  position_seconds INT NOT NULL DEFAULT 0 CHECK (position_seconds >= 0),
+  updated_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, playlist_id, video_id)
+);
+
+CREATE TABLE IF NOT EXISTS public.subject_searches (
+  subject   TEXT PRIMARY KEY,
+  course_id BIGINT NOT NULL REFERENCES public.courses(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS public.youtube_search_log (
+  id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  user_id    UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ix_youtube_search_log ON public.youtube_search_log(user_id, created_at);
+
+ALTER TABLE public.playlist_videos    ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.video_progress     ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.subject_searches   ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.youtube_search_log ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.playlist_videos, public.video_progress,
+  public.subject_searches, public.youtube_search_log FROM anon, authenticated;
+
+-- View counts, StudyPath video comments and book-to-subject cache. Safe to run more than once.
+ALTER TABLE public.playlists
+  ADD COLUMN IF NOT EXISTS view_count BIGINT,
+  ADD COLUMN IF NOT EXISTS views_at   TIMESTAMPTZ;
+
+CREATE TABLE IF NOT EXISTS public.video_comments (
+  id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  video_id   TEXT NOT NULL,
+  user_id    UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  body       TEXT NOT NULL CHECK (char_length(body) BETWEEN 1 AND 1000),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ix_video_comments ON public.video_comments(video_id, id DESC);
+
+CREATE TABLE IF NOT EXISTS public.book_subjects (
+  book_title TEXT PRIMARY KEY,
+  subject    TEXT NOT NULL          -- empty: not a study book
+);
+
+ALTER TABLE public.video_comments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.book_subjects  ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.video_comments, public.book_subjects FROM anon, authenticated;
+
+-- Q&A under each lecture, answer ratings and comment editing. Safe to run more than once.
+ALTER TABLE public.questions
+  ADD COLUMN IF NOT EXISTS video_id       TEXT,
+  ADD COLUMN IF NOT EXISTS awaiting_check BOOLEAN NOT NULL DEFAULT FALSE;
+CREATE INDEX IF NOT EXISTS ix_questions_video ON public.questions(playlist_id, video_id);
+
+ALTER TABLE public.video_comments ADD COLUMN IF NOT EXISTS edited_at TIMESTAMPTZ;
+
+CREATE TABLE IF NOT EXISTS public.answer_ratings (
+  answer_id BIGINT NOT NULL REFERENCES public.answers(id) ON DELETE CASCADE,
+  user_id   UUID   NOT NULL REFERENCES public.users(id)   ON DELETE CASCADE,
+  rating    SMALLINT NOT NULL CHECK (rating BETWEEN 1 AND 3),
+  PRIMARY KEY (answer_id, user_id)
+);
+ALTER TABLE public.answer_ratings ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.answer_ratings FROM anon, authenticated;
+
+-- Replies to StudyPath comments. Safe to run more than once.
+ALTER TABLE public.video_comments
+  ADD COLUMN IF NOT EXISTS parent_id BIGINT REFERENCES public.video_comments(id) ON DELETE CASCADE;
+CREATE INDEX IF NOT EXISTS ix_video_comments_parent ON public.video_comments(parent_id);
+
+-- How many playlists a course was last searched for. Safe to run more than once.
+ALTER TABLE public.courses ADD COLUMN IF NOT EXISTS playlist_depth SMALLINT NOT NULL DEFAULT 0;
+
+-- Topic searches live inside their main course. Safe to run more than once.
+ALTER TABLE public.playlists        ADD COLUMN IF NOT EXISTS is_main  BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE public.subject_searches ADD COLUMN IF NOT EXISTS is_topic BOOLEAN NOT NULL DEFAULT FALSE;
+
+CREATE TABLE IF NOT EXISTS public.topic_playlists (
+  topic       TEXT NOT NULL,
+  playlist_id BIGINT NOT NULL REFERENCES public.playlists(id) ON DELETE CASCADE,
+  PRIMARY KEY (topic, playlist_id)
+);
+ALTER TABLE public.topic_playlists ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.topic_playlists FROM anon, authenticated;
+
 -- ---------- ROW LEVEL SECURITY ----------
 -- This project uses the Express API for database access. Enable RLS and create no
 -- anon/authenticated table policies by default: browser clients cannot read/write

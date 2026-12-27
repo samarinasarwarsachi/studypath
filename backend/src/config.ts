@@ -105,6 +105,18 @@ export const config = Object.freeze({
     }),
   }),
 
+  // Moderation and subject checks for Courses. Separate from the AI chat so they never use its quota.
+  courseAi: Object.freeze({
+    url: env.COURSE_AI_API_URL || 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
+    key: env.COURSE_AI_API_KEY || '',
+    model: env.COURSE_AI_MODEL || 'gemini-3.5-flash-lite',
+  }),
+
+  youtube: Object.freeze({
+    apiKey: env.YOUTUBE_API_KEY || '',
+    userDailySearches: num(env.YOUTUBE_USER_DAILY_SEARCHES, 15),
+  }),
+
   chatEncryption: Object.freeze({
     provider: env.KEY_PROVIDER || 'env',
     keys: env.CHAT_ENCRYPTION_KEYS || '',
