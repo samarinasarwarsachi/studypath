@@ -126,9 +126,19 @@ export function createApp(deps: AppDependencies) {
                      or (b.blocked_id=$3 and b.blocker_id=case when c.user_low_id=$3 then c.user_high_id else c.user_low_id end)
                )
            )
-           or exists (
+                      or exists (
              select 1 from public.questions q
               where q.attachment_file_id=f.id and not q.is_removed
+           )
+           or exists (
+             select 1 from public.user_profiles up
+             join public.users u on u.id = up.user_id
+             where up.avatar_file_id=f.id and u.status='active'
+               and not exists (
+                 select 1 from public.blocks b
+                  where (b.blocker_id=$3 and b.blocked_id=up.user_id)
+                     or (b.blocked_id=$3 and b.blocker_id=up.user_id)
+               )
            )
          )
     `, [fileId, payload.key, payload.subject]);

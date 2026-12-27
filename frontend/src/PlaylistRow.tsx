@@ -24,8 +24,16 @@ export function PlaylistCards({ list }: { list: any[] }) {
   return <div className="book-row">{cards(list)}</div>;
 }
 
-/** As many cards as fit on one line, then an arrow to the full list. */
-export function OneRow({ list, more }: { list: any[]; more: string }) {
+/** As many cards as fit on one line, optionally with a trailing link. */
+export function OneRow({
+  list,
+  more,
+  hideMore = false,
+}: {
+  list: any[];
+  more: string;
+  hideMore?: boolean;
+}) {
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   useEffect(() => {
@@ -35,13 +43,17 @@ export function OneRow({ list, more }: { list: any[]; more: string }) {
     if (box.current) watcher.observe(box.current);
     return () => watcher.disconnect();
   }, []);
-  // 200px per card plus a 14px gap; keep room for the arrow when not everything fits.
+  // 200px per card plus a 14px gap; reserve room for trailing "See more" only when shown.
   const all = Math.floor((width + 14) / 214);
-  const fit = list.length <= all ? list.length : Math.max(1, Math.floor((width - 96) / 214));
+  const fit = hideMore
+    ? Math.max(1, all)
+    : list.length <= all
+      ? list.length
+      : Math.max(1, Math.floor((width - 96) / 214));
   return (
     <div className="one-row book-row" ref={box}>
       {cards(list.slice(0, fit))}
-      {list.length > fit && (
+      {!hideMore && list.length > fit && (
         <Link className="one-row__more" to={more} aria-label="See more">
           See more →
         </Link>
@@ -78,8 +90,19 @@ export function BookRow({ full = false }: { full?: boolean }) {
   if (!data.playlists?.length) return null;
   return (
     <>
-      <h2>Because you saved “{data.book}”</h2>
-      {full ? <PlaylistCards list={data.playlists} /> : <OneRow list={data.playlists} more="/courses?see=book" />}
+      <div className="courses-sec-head">
+        <h2>Because you saved “{data.book}”</h2>
+        {!full && (
+          <Link className="pill alt sm" to="/courses?see=book">
+            See all
+          </Link>
+        )}
+      </div>
+      {full ? (
+        <PlaylistCards list={data.playlists} />
+      ) : (
+        <OneRow list={data.playlists} more="/courses?see=book" hideMore />
+      )}
     </>
   );
 }

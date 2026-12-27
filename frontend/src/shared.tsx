@@ -179,6 +179,39 @@ const fileLinkOf = (itemId: number): Promise<FileLink> => {
   link.catch(() => fileLinks.delete(itemId));
   return link;
 };
+export type RecentReadEntry = { id: number; at: number };
+export const RECENT_READS_EVENT = 'sp:recent-reads';
+
+const recentReadsKey = () => {
+  try {
+    const sub = JSON.parse(atob(String(localStorage.token || '').split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).sub || '';
+    return `studypath:recent-reads:${sub}`;
+  } catch {
+    return 'studypath:recent-reads:anon';
+  }
+};
+
+export const getRecentReads = (): RecentReadEntry[] => {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(recentReadsKey()) || '[]');
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (x): x is RecentReadEntry =>
+        Boolean(x) && typeof (x as RecentReadEntry).id === 'number' && typeof (x as RecentReadEntry).at === 'number',
+    );
+  } catch {
+    return [];
+  }
+};
+
+const recordRecentRead = (itemId: number) => {
+  try {
+    const next: RecentReadEntry[] = [{ id: itemId, at: Date.now() }, ...getRecentReads().filter(x => x.id !== itemId)].slice(0, 20);
+    localStorage.setItem(recentReadsKey(), JSON.stringify(next));
+    window.dispatchEvent(new Event(RECENT_READS_EVENT));
+  } catch { /* ignore storage errors */ }
+};
+
 /** Get everything ready before the click: the PDF viewer code and the file link. Called when the pointer reaches "Open & read". */
 export const prefetchMyFile = (itemId: number) => {
   void import('./PdfReader').catch(() => { /* it will load again when the viewer opens */ });
@@ -191,6 +224,7 @@ export async function openMyFile(itemId: number) {
   const f = await fileLinkOf(itemId);
   if (!f?.url) { fileLinks.delete(itemId); throw new Error('The file is temporarily unavailable. Please try again.'); }
   saveActiveViewer({ type: 'item', id: itemId });
+  recordRecentRead(itemId);
   dispatchView({ url: f.url, name: f.name || 'File', mime: f.mime, canEdit: true });
 }
 

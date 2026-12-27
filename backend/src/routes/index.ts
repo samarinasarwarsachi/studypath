@@ -32,7 +32,7 @@ export default function buildRouter(deps: AppDependencies) {
   api.use(storageRoutes(deps));
   api.use(meRoutes(deps));
   api.use(courseRoutes());
-  api.use(discussionRoutes());
+    api.use(discussionRoutes(deps));
   api.use(qaRoutes(deps));
   api.use(aiRoutes());
   api.use(resourceRoutes(deps));

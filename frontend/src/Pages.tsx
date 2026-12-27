@@ -1,6 +1,6 @@
 import { THEMES, applyTheme, getSavedThemeId } from "./themes";
 import type { ThemeDefinition } from "./themes";
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useMemo } from "react";
 import {
   Link,
   useParams,
@@ -24,6 +24,22 @@ import Landing from "./Landing";
 import Lectures from "./Lectures";
 import { BookRow, OneRow, PlaylistCards, views } from "./PlaylistRow";
 import lampFinal from "./assets/lamp_final.png";
+import { Icon } from "./icons";
+import {
+  Okay,
+  RECENT_READS_EVENT,
+  REQ_LABEL,
+  Reliability,
+  TierBadge,
+  getRecentReads,
+  msgOf,
+  openMyFile,
+  openNoteFile,
+  prefetchMyFile,
+  prefetchNoteFile,
+  useRequestStatus,
+  type RecentReadEntry,
+} from "./shared";
 
 const L = (x: any): any[] => (Array.isArray(x) ? x : []);
 const TIME_ZONE_OPTIONS: string[] = (() => {
@@ -269,74 +285,277 @@ export const Auth = (
 ) => <Landing {...props} lamp={<Lamp />} />;
 
 /* ---------- Home ---------- */
-const FLOW_STEPS = [
-  {
-    to: "/courses",
-    label: "Find a course",
-    sub: "Browse playlists & Q&A",
-    paths: ["M22 10 12 5 2 10l10 5 10-5z", "M6 12v5c3 2 9 2 12 0v-5"],
-  },
-  {
-    to: "/notes",
-    label: "Organize notes",
-    sub: "Notebooks & daily to-dos",
-    paths: [
-      "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z",
-      "M14 3v5h5",
-      "M9 13h6",
-      "M9 17h6",
-    ],
-  },
-  {
-    to: "/assistant",
-    label: "Ask the AI",
-    sub: "Explain a topic fast",
-    center: true,
-    paths: [
-      "M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z",
-      "M19 16l.7 1.8 1.8.7-1.8.7L19 21l-.7-1.8-1.8-.7 1.8-.7z",
-    ],
-  },
-  {
-    to: "/books",
-    label: "Build your shelf",
-    sub: "Save books & papers",
-    paths: [
-      "M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z",
-      "M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z",
-    ],
-  },
-  {
-    to: "/messages",
-    label: "Study together",
-    sub: "Chat & request resources",
-    paths: [
-      "M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-3.6-.8L3 21l1.9-5.1A8.4 8.4 0 0 1 3.5 11.5 8.5 8.5 0 0 1 12 3a8.5 8.5 0 0 1 9 8.5Z",
-      "M8 10.5h8",
-      "M8 14h5",
-    ],
-  },
-];
+function homeLocalTodayIso() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function homeTodoTime(hhmm: string | null) {
+  if (!hhmm) return "";
+  const [hStr, mStr] = hhmm.split(":");
+  const h = Number(hStr);
+  const m = Number(mStr);
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return hhmm;
+  const suffix = h >= 12 ? "PM" : "AM";
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${h12}:${String(m).padStart(2, "0")} ${suffix}`;
+}
+
+function homeNoteDate(iso: string | null, todayIso: string) {
+  if (!iso) return "";
+  const dt = new Date(iso);
+  if (isNaN(dt.getTime())) return "";
+  const noteDay = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate());
+  const [ty, tm, td] = todayIso.split("-").map(Number);
+  const todayDay = new Date(ty, tm - 1, td);
+  const diffDays = Math.round((todayDay.getTime() - noteDay.getTime()) / 86400000);
+  if (diffDays === 0) return "Today";
+  if (diffDays === 1) return "Yesterday";
+  if (diffDays > 1 && diffDays < 7) {
+    return dt.toLocaleDateString(undefined, { weekday: "long" });
+  }
+  return dt.toLocaleDateString(undefined, { day: "numeric", month: "short" });
+}
 
 export function Home({ me }: { me: any }) {
   const n = useNavigate();
   const [q, setQ] = useState("");
-  const [pop] = useLoad("/courses");
-  const [mine] = useLoad("/my-courses");
+  const [kindF, setKindF] = useState<"all" | "book" | "paper" | "note" | "course">("all");
+  const [holders, setHolders] = useState<any[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [busyReqKey, setBusyReqKey] = useState<string | null>(null);
+  const [searchMsg, setSearchMsg] = useState("");
+  const [searchErr, setSearchErr] = useState("");
+  const [busyTodoId, setBusyTodoId] = useState<number | null>(null);
+  const [recentReads, setRecentReads] = useState<RecentReadEntry[]>(() => getRecentReads());
+
+  const [continueRaw] = useLoad("/continue-learning");
+  const [booksRaw] = useLoad("/items?kind=book");
+  const [papersRaw] = useLoad("/items?kind=paper");
+  const [todosRaw, rlTodos] = useLoad("/todos");
+  const [notesRaw] = useLoad("/notes");
+  const [inbox] = useLoad("/inbox");
+  const [conns] = useLoad("/connections");
+  const reqs = useRequestStatus();
 
   const displayName = me?.full_name || me?.username || "Student";
   const streak = Number(me?.streak || 0);
-  const myCourses = L(mine);
-  const featured = (myCourses.length ? myCourses : L(pop)).slice(0, 4);
-  const coursesTitle = "Course Progress";
+  const continueList = L(continueRaw);
+  const latestWatch = continueList[0] ?? null;
+  const allTodos = L(todosRaw);
 
-  const onSearch = (e: React.FormEvent) => {
+  useEffect(() => {
+    const sync = () => setRecentReads(getRecentReads());
+    sync();
+    window.addEventListener(RECENT_READS_EVENT, sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener(RECENT_READS_EVENT, sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, []);
+
+  const continueReadingItems = useMemo(() => {
+    const byId = new Map<number, any>();
+    [...L(booksRaw), ...L(papersRaw)].forEach((item: any) => {
+      if (item?.has_file) byId.set(Number(item.id), item);
+    });
+    const out: any[] = [];
+    for (const r of recentReads) {
+      const hit = byId.get(r.id);
+      if (hit) out.push(hit);
+      if (out.length >= 4) break;
+    }
+    return out;
+  }, [booksRaw, papersRaw, recentReads]);
+
+  const contactSet = useMemo(() => {
+    const s = new Set<string>();
+    L(inbox).forEach((c: any) => s.add(c.partner_id));
+    L(conns).forEach((c: any) => s.add(c.id));
+    return s;
+  }, [inbox, conns]);
+
+  const term = q.trim();
+  const isBackendSearchKind = kindF === "all" || kindF === "book" || kindF === "paper";
+
+  const searchItems = async (
+    searchTerm: string,
+    filterKind: "all" | "book" | "paper" | "note" | "course",
+  ) => {
+    if (filterKind === "note" || filterKind === "course") return [];
+    const look = (kind: "book" | "paper"): Promise<any[]> =>
+      api(
+        "/items/search?" +
+          new URLSearchParams({ kind, q: searchTerm }).toString(),
+      )
+        .then((r) => L(r).map((x: any) => ({ ...x, kind })))
+        .catch((): any[] => []);
+
+    const [b, p] = await Promise.all([
+      filterKind === "paper" ? Promise.resolve([]) : look("book"),
+      filterKind === "book" ? Promise.resolve([]) : look("paper"),
+    ]);
+    return [...b, ...p];
+  };
+
+  useEffect(() => {
+    if (term.length < 2 || !isBackendSearchKind) {
+      setHolders([]);
+      setSearching(false);
+      return;
+    }
+
+    let live = true;
+    setSearching(true);
+    const timer = setTimeout(async () => {
+      try {
+        const found = await searchItems(term, kindF);
+        if (live) setHolders(found);
+      } finally {
+        if (live) setSearching(false);
+      }
+    }, 300);
+
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [term, kindF, isBackendSearchKind]);
+
+  const onSearch = async (e: React.FormEvent) => {
     e.preventDefault();
-    n("/courses?q=" + encodeURIComponent(q));
+    if (term.length < 2 || !isBackendSearchKind) {
+      setHolders([]);
+      return;
+    }
+    setSearching(true);
+    try {
+      const found = await searchItems(term, kindF);
+      setHolders(found);
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  const owners = useMemo(() => {
+    const m = new Map<
+      string,
+      {
+        owner_id: string;
+        username: string;
+        tier: string;
+        rated: number;
+        pct: number | null;
+        items: any[];
+      }
+    >();
+
+    holders.forEach((h: any) => {
+      const entry = m.get(h.owner_id) ?? {
+        owner_id: h.owner_id,
+        username: h.username,
+        tier: h.tier,
+        rated: h.rated_count ?? 0,
+        pct: h.accuracy_pct ?? null,
+        items: [] as any[],
+      };
+      entry.items.push(h);
+      m.set(h.owner_id, entry);
+    });
+    return [...m.values()];
+  }, [holders]);
+
+  const requestItem = async (h: any) => {
+    const key = `h${h.kind}${h.resource_id}${h.owner_id}`;
+    if (busyReqKey === key) return;
+    setBusyReqKey(key);
+    setSearchErr("");
+    setSearchMsg("");
+    try {
+      await api("/requests", {
+        method: "POST",
+        body: { resource_id: h.resource_id, owner_id: h.owner_id },
+      });
+      reqs.mark(h.resource_id, h.owner_id);
+      setSearchMsg(
+        `File request sent to ${h.username}. Track it under Messages > Requests.`,
+      );
+    } catch (err) {
+      setSearchErr(msgOf(err));
+    } finally {
+      setBusyReqKey(null);
+    }
+  };
+
+  const todayIso = useMemo(
+    () => allTodos.find((t: any) => t.user_today)?.user_today || homeLocalTodayIso(),
+    [allTodos],
+  );
+
+  const todayTodos = useMemo(() => {
+    const isOverdue = (t: any) => {
+      if (t.done || !t.due_date) return false;
+      if (t.due_at) return new Date(t.due_at).getTime() < Date.now();
+      return t.due_date < todayIso;
+    };
+    const isToday = (t: any) =>
+      t.due_date === todayIso || (Boolean(t.daily_reset) && !t.due_date);
+
+    return allTodos
+      .filter((t: any) => isOverdue(t) || isToday(t))
+      .sort((a: any, b: any) => {
+        if (Boolean(a.done) !== Boolean(b.done)) return a.done ? 1 : -1;
+        if (a.due_date && b.due_date && a.due_date !== b.due_date) {
+          return String(a.due_date).localeCompare(String(b.due_date));
+        }
+        if (a.due_time && !b.due_time) return -1;
+        if (!a.due_time && b.due_time) return 1;
+        if (a.due_time && b.due_time && a.due_time !== b.due_time) {
+          return String(a.due_time).localeCompare(String(b.due_time));
+        }
+        return Number(b.id) - Number(a.id);
+      })
+      .slice(0, 4);
+  }, [allTodos, todayIso]);
+
+  const recentNotes = useMemo(() => {
+    return [...L(notesRaw)]
+      .sort(
+        (a: any, b: any) =>
+          new Date(b.updated_at || b.created_at || 0).getTime() -
+          new Date(a.updated_at || a.created_at || 0).getTime(),
+      )
+      .slice(0, 4);
+  }, [notesRaw]);
+
+  const toggleTodo = async (t: any) => {
+    if (busyTodoId === t.id) return;
+    setBusyTodoId(t.id);
+    try {
+      await api("/todos/" + t.id, {
+        method: "PATCH",
+        body: { done: !t.done },
+      });
+      rlTodos();
+    } catch {
+      /* ignore silent inline toggle errors */
+    } finally {
+      setBusyTodoId(null);
+    }
+  };
+
+  const openNoteFromHome = (note: any) => {
+    if (note.has_file) {
+      void openNoteFile(note.id).catch(() => n("/notes"));
+      return;
+    }
+    n("/notes/edit/" + note.id, { state: { from: "/" } });
   };
 
   return (
-    <div>
+    <div className="home-page">
+      {/* Banner (unchanged features & theme palette) */}
       <section className="home-hero">
         <div className="home-hero__body">
           <h1>Welcome {displayName}</h1>
@@ -360,93 +579,366 @@ export function Home({ me }: { me: any }) {
         </div>
       </section>
 
-      <section className="home-sec">
-        <div className="home-sec__head">
-          <h2 className="home-sec__title">How To Get Started</h2>
-        </div>
-        <div className="home-flow">
-          <div className="home-flow__track">
-            {FLOW_STEPS.map((s) => (
-              <Link
-                key={s.to}
-                to={s.to}
-                className={`home-flow__step${s.center ? " is-center" : ""}`}
-              >
-                <span className="home-flow__dot" aria-hidden="true">
-                  <svg
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  >
-                    {s.paths.map((d) => (
-                      <path key={d} d={d} />
-                    ))}
-                  </svg>
-                </span>
-                <span className="home-flow__label">{s.label}</span>
-                <span className="home-flow__sub">{s.sub}</span>
-              </Link>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      <section className="home-sec">
-        <div className="home-sec__head">
-          <h2 className="home-sec__title">{coursesTitle}</h2>
-          <Link
-            className="pill alt sm"
-            to={myCourses.length ? "/courses" : "/courses?all=1"}
+      {/* Messages search bar directly after welcome banner */}
+      <form
+        className="home-search-pill"
+        onSubmit={(e) => {
+          void onSearch(e);
+        }}
+      >
+        <Icon n="search" s={18} />
+        <input
+          value={q}
+          placeholder="Find members by book, paper or topic"
+          aria-label="Find members by the books and research papers they have"
+          onChange={(e) => {
+            setQ(e.target.value);
+            if (!e.target.value.trim()) {
+              setSearchMsg("");
+              setSearchErr("");
+            }
+          }}
+        />
+        {q && (
+          <button
+            type="button"
+            aria-label="Clear search"
+            onClick={() => {
+              setQ("");
+              setHolders([]);
+              setSearchMsg("");
+              setSearchErr("");
+            }}
           >
-            See all
-          </Link>
+            <Icon n="x" s={16} />
+          </button>
+        )}
+      </form>
+
+      {/* Always-visible Search Results Box */}
+      <section className="home-search-results" aria-label="Search results">
+        <div className="home-kinds" role="group" aria-label="What to search">
+          {(
+            [
+              ["all", "All"],
+              ["book", "Books"],
+              ["paper", "Papers"],
+              ["note", "Notes"],
+              ["course", "Course"],
+            ] as const
+          ).map(([k, label]) => (
+            <button
+              key={k}
+              type="button"
+              aria-pressed={kindF === k}
+              className={kindF === k ? "on" : ""}
+              onClick={() => setKindF(k)}
+            >
+              {label}
+            </button>
+          ))}
         </div>
-        {featured.length ? (
-          <div className="home-courses">
-            {featured.map((c: any) => (
-              <Link key={c.id} className="home-course" to={"/courses/" + c.id}>
-                <span className="home-course__tag">
-                  {c.category || "Course"}
-                </span>
-                <div>
-                  <div className="home-course__title">{c.title}</div>
-                  <div className="home-course__desc">
-                    {c.description || "Explore playlists, topics, and Q&A →"}
-                  </div>
-                </div>
-              </Link>
-            ))}
-          </div>
+
+        <Okay text={searchMsg} />
+        <Err e={searchErr} />
+
+        {!term ? (
+          <p className="home-search-empty">
+            Your search results will appear here. Search for a book, research paper, or topic above.
+          </p>
+        ) : term.length < 2 ? (
+          <div className="home-search-label">Keep typing…</div>
+        ) : kindF === "note" ? (
+          <p className="home-search-empty">
+            Notes search will be added soon.
+          </p>
+        ) : kindF === "course" ? (
+          <p className="home-search-empty">
+            Course search will be added soon.
+          </p>
         ) : (
-          <div className="card c">
-            <p style={{ margin: 0, color: "var(--ink2)" }}>
-              Courses will appear here once loaded.
-            </p>
-          </div>
+          <>
+            <div className="home-search-label">
+              {searching
+                ? "Searching books and papers…"
+                : `Members who have “${term}”`}
+            </div>
+            {!searching && owners.length === 0 ? (
+              <p className="home-search-empty">
+                No member with an open profile has a matching{" "}
+                {kindF === "book"
+                  ? "book"
+                  : kindF === "paper"
+                    ? "research paper"
+                    : "book or research paper"}
+                . Try another title, author, topic or keyword.
+              </p>
+            ) : (
+              <div className="home-hold-grid">
+                {owners.map((o) => (
+                  <div className="home-hold" key={o.owner_id}>
+                    <div className="home-hold__top">
+                      <Av n={o.username} />
+                      <div className="home-hold__who">
+                        <b>{o.username}</b>
+                        <span>
+                          <TierBadge name={o.tier} />
+                          <Reliability pct={o.pct} rated={o.rated} />
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className="pill sm"
+                        title={
+                          contactSet.has(o.owner_id)
+                            ? "Open chat"
+                            : "Send a message request"
+                        }
+                        onClick={() =>
+                          n("/messages/" + o.owner_id, {
+                            state: { name: o.username },
+                          })
+                        }
+                      >
+                        {contactSet.has(o.owner_id) ? "Chat" : "Message"}
+                      </button>
+                    </div>
+                    <div className="home-hold__items">
+                      {o.items.map((h: any) => {
+                        const st = reqs.statusOf(h.resource_id, h.owner_id);
+                        const key = `h${h.kind}${h.resource_id}${h.owner_id}`;
+                        const meta = [
+                          h.author,
+                          h.field,
+                          h.publication_name,
+                          h.year,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ");
+                        return (
+                          <div className="home-hold__item" key={key}>
+                            <div className="home-hold__what" title={h.title}>
+                              <span>{h.title}</span>
+                              {meta && <small>{meta}</small>}
+                            </div>
+                            <button
+                              type="button"
+                              className="pill alt sm"
+                              disabled={!!st || busyReqKey === key}
+                              onClick={() => {
+                                void requestItem(h);
+                              }}
+                            >
+                              {st ? REQ_LABEL[st] : "Request file"}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
         )}
       </section>
 
-      <section className="home-sec">
-        <div className="home-sec__head">
-          <h2 className="home-sec__title">Search</h2>
+      {/* 4-card compact dashboard row */}
+      <section className="home-cards" aria-label="Study overview">
+        {/* Card 1: Continue watching */}
+        <div className="home-card">
+          <div className="home-card__head">
+            <h2>Continue watching</h2>
+            <Link className="home-card__link" to="/courses">
+              Courses
+            </Link>
+          </div>
+          {latestWatch ? (
+            <Link
+              className="home-watch"
+              to={`/courses/${latestWatch.course_id}?playlist=${latestWatch.id}`}
+            >
+              <div className="home-watch__thumb">
+                {latestWatch.thumbnail_url && (
+                  <>
+                    <img src={latestWatch.thumbnail_url} alt="" />
+                    <span className="home-watch__scrim" aria-hidden="true" />
+                  </>
+                )}
+                <span className="home-watch__play" aria-hidden="true">
+                  <Icon n="play" s={20} />
+                </span>
+              </div>
+              <b className="home-watch__title">{latestWatch.title}</b>
+              <span className="home-watch__sub">
+                {latestWatch.creator || "Resume playlist"}
+              </span>
+            </Link>
+          ) : (
+            <Link className="home-watch" to="/courses">
+              <div className="home-watch__thumb">
+                <span className="home-watch__play" aria-hidden="true">
+                  <Icon n="play" s={20} />
+                </span>
+              </div>
+              <b className="home-watch__title">
+                {continueRaw === null ? "Loading playlist…" : "Start watching a course"}
+              </b>
+              <span className="home-watch__sub">
+                Browse playlists and video lectures
+              </span>
+            </Link>
+          )}
         </div>
-        <form className="home-search" onSubmit={onSearch}>
-          <span className="home-search__icon" aria-hidden="true">
-            🔍
-          </span>
-          <input
-            value={q}
-            placeholder="Search courses, playlists, or topics…"
-            aria-label="Search courses"
-            onChange={(e) => setQ(e.target.value)}
-          />
-          <button type="submit" className="pill sm">
-            Search
-          </button>
-        </form>
+
+        {/* Card 2: Continue reading */}
+        <div className="home-card">
+          <div className="home-card__head">
+            <h2>Continue reading</h2>
+            <span className="home-card__links">
+              <Link className="home-card__link" to="/books">
+                Books
+              </Link>
+              <span className="home-card__dot" aria-hidden="true">·</span>
+              <Link className="home-card__link" to="/research">
+                Papers
+              </Link>
+            </span>
+          </div>
+          {booksRaw === null && papersRaw === null ? (
+            <p className="home-card__empty">Loading library…</p>
+          ) : continueReadingItems.length === 0 ? (
+            <p className="home-card__empty">
+              Books &amp; papers opened in the PDF reader appear here.
+            </p>
+          ) : (
+            <div className="home-list">
+              {continueReadingItems.map((item: any) => (
+                <button
+                  key={`${item.kind}-${item.id}`}
+                  type="button"
+                  className="home-note-row"
+                  onMouseEnter={() => prefetchMyFile(item.id)}
+                  onClick={() => {
+                    void openMyFile(item.id).catch(() => {});
+                  }}
+                >
+                  <Icon
+                    n={item.kind === "paper" ? "flask" : "book"}
+                    s={15}
+                    className="home-note__icon"
+                  />
+                  <span className="home-note__title">{item.title}</span>
+                  <span className="home-list__meta">
+                    {item.kind === "paper" ? "Paper" : "Book"}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Card 3: Today's to-do */}
+        <div className="home-card">
+          <div className="home-card__head">
+            <h2>Today&apos;s to-do</h2>
+            <Link className="home-card__link" to="/todos">
+              Open list
+            </Link>
+          </div>
+          {todosRaw === null ? (
+            <p className="home-card__empty">Loading tasks…</p>
+          ) : todayTodos.length === 0 ? (
+            <p className="home-card__empty">Nothing scheduled for today.</p>
+          ) : (
+            <div className="home-list">
+              {todayTodos.map((t: any) => {
+                const overdue =
+                  !t.done &&
+                  Boolean(t.due_date) &&
+                  (t.due_at
+                    ? new Date(t.due_at).getTime() < Date.now()
+                    : t.due_date < todayIso);
+                const rightLabel = t.done
+                  ? "Done"
+                  : overdue
+                    ? "Overdue"
+                    : t.due_time
+                      ? homeTodoTime(t.due_time)
+                      : "Today";
+
+                return (
+                  <div
+                    key={t.id}
+                    className={`home-todo-row${t.done ? " is-done" : ""}`}
+                  >
+                    <button
+                      type="button"
+                      className={`home-todo__check${t.done ? " is-done" : ""}`}
+                      aria-label={
+                        t.done
+                          ? `Mark "${t.text}" pending`
+                          : `Mark "${t.text}" complete`
+                      }
+                      aria-pressed={Boolean(t.done)}
+                      disabled={busyTodoId === t.id}
+                      onClick={() => {
+                        void toggleTodo(t);
+                      }}
+                    >
+                      {t.done && <Icon n="check" s={12} />}
+                    </button>
+                    <Link className="home-todo__text" to="/todos">
+                      {t.text}
+                    </Link>
+                    <span
+                      className={`home-list__meta${overdue ? " is-overdue" : ""}`}
+                    >
+                      {rightLabel}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Card 4: Recent notes */}
+        <div className="home-card">
+          <div className="home-card__head">
+            <h2>Recent notes</h2>
+            <Link className="home-card__link" to="/notes">
+              All notes
+            </Link>
+          </div>
+          {notesRaw === null ? (
+            <p className="home-card__empty">Loading notes…</p>
+          ) : recentNotes.length === 0 ? (
+            <p className="home-card__empty">No notes created yet.</p>
+          ) : (
+            <div className="home-list">
+              {recentNotes.map((note: any) => (
+                <button
+                  key={note.id}
+                  type="button"
+                  className="home-note-row"
+                  onMouseEnter={() => {
+                    if (note.has_file) prefetchNoteFile(note.id);
+                  }}
+                  onClick={() => openNoteFromHome(note)}
+                >
+                  <Icon n="note" s={15} className="home-note__icon" />
+                  <span className="home-note__title">
+                    {note.title || "Untitled note"}
+                  </span>
+                  <span className="home-list__meta">
+                    {homeNoteDate(note.updated_at || note.created_at, todayIso)}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
       </section>
     </div>
   );
@@ -2124,36 +2616,132 @@ export function Items({ kind }: { kind: "book" | "paper" }) {
   );
 }
 
-/* ---------- Courses & Q&A ---------- */
 export function Courses() {
-  const [sp] = useSearchParams(),
-    [q, setQ] = useState(sp.get("q") || ""),
-    showAll = q || sp.get("all");
-  const [res] = useLoad("/courses?all=1&q=" + encodeURIComponent(q), [q]),
-    [mine] = useLoad("/my-playlists"),
-    [started] = useLoad("/continue-learning"),
-    [popular] = useLoad("/popular-playlists");
-  const navigate = useNavigate();
-  const [finding, setFinding] = useState(false),
-    [findError, setFindError] = useState("");
-  const discover = async () => {
-    if (!q.trim() || finding) return;
-    setFinding(true);
+  const [sp] = useSearchParams();
+  const initialQ = sp.get("q") || "";
+  const [q, setQ] = useState(initialQ);
+  const [suggestOpen, setSuggestOpen] = useState(false);
+  const [activeIdx, setActiveIdx] = useState(-1);
+
+  const [searchedTerm, setSearchedTerm] = useState("");
+  const [searchBusy, setSearchBusy] = useState(false);
+  const [searchPlaylists, setSearchPlaylists] = useState<any[]>([]);
+  const [searchTarget, setSearchTarget] = useState("");
+  const [findError, setFindError] = useState("");
+
+  const searchWrapRef = useRef<HTMLDivElement>(null);
+  const searchSeqRef = useRef(0);
+
+  const [allCourses] = useLoad("/courses?all=1");
+  const [mine] = useLoad("/my-playlists");
+  const [started] = useLoad("/continue-learning");
+  const [popular] = useLoad("/popular-playlists");
+
+  // Google-style text suggestions built purely from cached courses & playlists
+  const suggestions = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    if (!needle) return [] as string[];
+
+    const seen = new Set<string>();
+    const pool: string[] = [];
+    const pushTitle = (raw: unknown) => {
+      const clean = String(raw || "").trim();
+      if (!clean) return;
+      const key = clean.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      pool.push(clean);
+    };
+
+    L(allCourses).forEach((c: any) => pushTitle(c.title));
+    L(started).forEach((p: any) => pushTitle(p.title));
+    L(mine).forEach((p: any) => {
+      pushTitle(p.course_title);
+      pushTitle(p.title);
+    });
+    L(popular).forEach((p: any) => pushTitle(p.title));
+
+    return pool
+      .filter((t) => t.toLowerCase().includes(needle))
+      .sort((a, b) => {
+        const aStarts = a.toLowerCase().startsWith(needle) ? 0 : 1;
+        const bStarts = b.toLowerCase().startsWith(needle) ? 0 : 1;
+        if (aStarts !== bStarts) return aStarts - bStarts;
+        return a.length - b.length;
+      })
+      .slice(0, 7);
+  }, [q, allCourses, started, mine, popular]);
+
+  useEffect(() => {
+    const onDown = (e: MouseEvent) => {
+      if (searchWrapRef.current && !searchWrapRef.current.contains(e.target as Node)) {
+        setSuggestOpen(false);
+        setActiveIdx(-1);
+      }
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, []);
+
+  const runCourseSearch = async (raw: string) => {
+    const term = raw.trim();
+    if (!term) return;
+    const seq = ++searchSeqRef.current;
+
+    setSuggestOpen(false);
+    setActiveIdx(-1);
+    setSearchedTerm(term);
+    setSearchBusy(true);
     setFindError("");
+    setSearchPlaylists([]);
+    setSearchTarget("");
+
     try {
-      const r = await api("/courses/discover", { method: "POST", body: { q: q.trim() } });
-      navigate(`/courses/${r.courseId}${r.topic ? "?topic=" + encodeURIComponent(r.topic) : ""}`);
+      const r = await api<{ courseId: number; topic?: string | null }>("/courses/discover", {
+        method: "POST",
+        body: { q: term },
+      });
+      if (seq !== searchSeqRef.current) return;
+
+      const targetUrl = `/courses/${r.courseId}${r.topic ? "?topic=" + encodeURIComponent(r.topic) : ""}`;
+      setSearchTarget(targetUrl);
+
+      const details = await api<{ playlists?: any[] }>("/courses/" + r.courseId);
+      if (seq !== searchSeqRef.current) return;
+
+      const list = L(details?.playlists)
+        .filter(
+          (p: any) =>
+            !p.unavailable &&
+            p.youtube_playlist_id &&
+            (r.topic ? p.topics?.includes(r.topic) : p.is_main !== false),
+        )
+        .map((p: any) => ({ ...p, course_id: r.courseId }));
+      setSearchPlaylists(list);
     } catch (x: any) {
-      setFindError(x.message);
+      if (seq === searchSeqRef.current) {
+        setFindError(x?.message || "Search failed");
+      }
     } finally {
-      setFinding(false);
+      if (seq === searchSeqRef.current) {
+        setSearchBusy(false);
+      }
     }
   };
+
+  useEffect(() => {
+    if (initialQ.trim()) {
+      void runCourseSearch(initialQ);
+    }
+  }, [initialQ]);
+
   const see = sp.get("see");
   if (see === "saved" || see === "book")
     return (
-      <div>
-        <Link className="pill alt sm" to="/courses">← Back to Courses</Link>
+      <div className="courses-page">
+        <Link className="pill alt sm" to="/courses">
+          ← Back to Courses
+        </Link>
         {see === "book" ? (
           <BookRow full />
         ) : (
@@ -2164,8 +2752,9 @@ export function Courses() {
         )}
       </div>
     );
+
   return (
-    <div>
+    <div className="courses-page">
       <div className="page-head">
         <h1>Courses</h1>
         <p>
@@ -2173,53 +2762,170 @@ export function Courses() {
           collection.
         </p>
       </div>
-      <Search v={q} set={setQ} ph="Type any subject, for example compiler design" onEnter={discover} />
-      {q.trim() && (
-        <button className="pill sm" disabled={finding} onClick={discover}>
-          {finding ? "Finding playlists…" : `Find “${q.trim()}” courses on YouTube`}
-        </button>
-      )}
-      <Err e={findError} />
-      {!q && (
-        <>
-          <h2>My Personal Collection</h2>
-          {L(mine).length ? (
-            <OneRow list={L(mine)} more="/courses?see=saved" />
-          ) : (
-            <div className="card c">
-              <p style={{ margin: 0, color: "var(--ink2)" }}>
-                You haven’t saved any courses yet. Search above or open a course to
-                add it here.
-              </p>
-            </div>
+
+      {/* Google-style cached autocomplete search bar */}
+      <div className="courses-search-wrap" ref={searchWrapRef}>
+        <form
+          className="search courses-search-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void runCourseSearch(q);
+          }}
+        >
+          <input
+            value={q}
+            placeholder="Type any subject, for example compiler design"
+            aria-label="Search courses and subjects"
+            aria-expanded={suggestOpen && suggestions.length > 0}
+            aria-autocomplete="list"
+            onFocus={() => setSuggestOpen(true)}
+            onChange={(e) => {
+              const val = e.target.value;
+              setQ(val);
+              setActiveIdx(-1);
+              setSuggestOpen(true);
+              if (!val.trim()) {
+                setSearchedTerm("");
+                setSearchPlaylists([]);
+                setSearchTarget("");
+                setFindError("");
+              }
+            }}
+            onKeyDown={(e) => {
+              if (!suggestOpen || suggestions.length === 0) return;
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                setActiveIdx((i) => (i + 1) % suggestions.length);
+              } else if (e.key === "ArrowUp") {
+                e.preventDefault();
+                setActiveIdx((i) => (i <= 0 ? suggestions.length - 1 : i - 1));
+              } else if (e.key === "Escape") {
+                setSuggestOpen(false);
+                setActiveIdx(-1);
+              } else if (e.key === "Enter" && activeIdx >= 0) {
+                e.preventDefault();
+                const chosen = suggestions[activeIdx];
+                setQ(chosen);
+                void runCourseSearch(chosen);
+              }
+            }}
+          />
+          {q && (
+            <button
+              type="button"
+              className="search-clear"
+              aria-label="Clear search"
+              onClick={() => {
+                setQ("");
+                setActiveIdx(-1);
+                setSuggestOpen(false);
+                setSearchedTerm("");
+                setSearchPlaylists([]);
+                setSearchTarget("");
+                setFindError("");
+              }}
+            >
+              ×
+            </button>
           )}
-        </>
+          <span>🔍</span>
+        </form>
+
+        {suggestOpen && q.trim() && suggestions.length > 0 && (
+          <div className="courses-suggest" role="listbox" aria-label="Course suggestions">
+            {suggestions.map((text, idx) => (
+              <button
+                key={text}
+                type="button"
+                role="option"
+                aria-selected={idx === activeIdx}
+                className={`courses-suggest__item${idx === activeIdx ? " is-active" : ""}`}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  setQ(text);
+                  void runCourseSearch(text);
+                }}
+              >
+                <Icon n="search" s={15} />
+                <span>{text}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+                  {/* Always-visible search result box (populates after pressing Enter) */}
+      <section
+        className={`courses-search-res${!searchedTerm ? " is-empty" : ""}`}
+        aria-label="Search results"
+      >
+        {!searchedTerm ? (
+          <p className="courses-search-empty">
+            Your search results will appear here.
+          </p>
+        ) : (
+          <>
+            <div className="courses-sec-head">
+              <h2>Search results for “{searchedTerm}”</h2>
+              {searchTarget && (
+                <Link className="pill alt sm" to={searchTarget}>
+                  See more
+                </Link>
+              )}
+            </div>
+            <Err e={findError} />
+            {searchBusy ? (
+              <p className="courses-search-status" role="status">
+                Finding playlists for “{searchedTerm}”…
+              </p>
+            ) : searchPlaylists.length > 0 ? (
+              <OneRow
+                list={searchPlaylists}
+                more={searchTarget || "/courses"}
+                hideMore
+              />
+            ) : !findError ? (
+              <p className="courses-search-empty">
+                No playlists found for “{searchedTerm}”.
+              </p>
+            ) : null}
+          </>
+        )}
+      </section>
+
+      {/* 1. Continue watching */}
+      <h2>Continue watching</h2>
+      {L(started).length > 0 ? (
+        <PlaylistCards list={L(started)} />
+      ) : (
+        <div className="card c">
+          <p style={{ margin: 0, color: "var(--ink2)" }}>
+            Playlists you start watching will appear here.
+          </p>
+        </div>
       )}
-      {!q && <BookRow />}
-      {!showAll && L(popular).length > 0 && (
+
+      {/* 2. My Personal Collection */}
+      <h2>My Personal Collection</h2>
+      {L(mine).length ? (
+        <OneRow list={L(mine)} more="/courses?see=saved" />
+      ) : (
+        <div className="card c">
+          <p style={{ margin: 0, color: "var(--ink2)" }}>
+            You haven’t saved any courses yet. Search above or open a course to
+            add it here.
+          </p>
+        </div>
+      )}
+
+      {/* 3. Because you saved */}
+      <BookRow />
+
+      {/* 4. Popular playlists */}
+      {L(popular).length > 0 && (
         <>
           <h2>Popular playlists</h2>
           <PlaylistCards list={L(popular)} />
-        </>
-      )}
-      {showAll && (
-        <>
-          <h2>{q ? `Search Results for "${q}"` : "All Courses"}</h2>
-          {L(res).length ? (
-            <Tiles list={res} to={(c) => "/courses/" + c.id} />
-          ) : (
-            <div className="card c">
-              <p style={{ margin: 0, color: "var(--ink2)" }}>
-                Not in StudyPath yet. Use the button above to find it on YouTube.
-              </p>
-            </div>
-          )}
-        </>
-      )}
-      {L(started).length > 0 && (
-        <>
-          <h2>Continue learning</h2>
-          <PlaylistCards list={L(started)} />
         </>
       )}
     </div>
@@ -2228,9 +2934,11 @@ export function Courses() {
 
 export function Course() {
   const { id } = useParams(),
+    navigate = useNavigate(),
     [params, setParams] = useSearchParams(),
     [d, reload] = useLoad("/courses/" + id),
     [pl, setPl] = useState<any>(null),
+    [videoCount, setVideoCount] = useState<number | null>(null),
     [q, setQ] = useState("");
   const [savedCourses, reloadSaved] = useLoad("/my-courses");
   const saved = savedCourses ? L(savedCourses).some((c) => String(c.id) === id) : undefined;
@@ -2279,10 +2987,12 @@ export function Course() {
       .finally(() => setFinding(false));
   };
 
-  // Nothing opens by itself: only a playlist the student picked (kept in the address).
+   // Nothing opens by itself: only a playlist the student picked (kept in the address).
   useEffect(() => {
     const wanted = Number(params.get("playlist"));
-    setPl(playlists.some((x) => x.id === wanted) ? wanted : null);
+    const nextPl = playlists.some((x) => x.id === wanted) ? wanted : null;
+    setPl(nextPl);
+    if (!nextPl) setVideoCount(null);
   }, [d, id, params]);
   const lastWatched = playlists.reduce((a: any, x: any) => (x.watched_at && (!a || x.watched_at > a.watched_at) ? x : a), null);
 
@@ -2371,17 +3081,22 @@ export function Course() {
       .catch((x: any) => setEr(x.message));
   };
 
-  const related = L(d?.related);
+    const related = L(d?.related);
   const questions = L(qs).filter((x) => x.snippet !== undefined);
+  const totalVideos = videoCount ?? selected?.lesson_count ?? null;
 
   return (
-    <div>
+    <div className="courses-page">
       <div className="page-hero">
         <div className="page-hero__info">
           <h1>{d?.course?.title || "Course"}</h1>
           <p>
-            {d?.course?.description ||
-              "Select a playlist to explore Q&A and related study topics."}
+            {open
+              ? totalVideos !== null
+                ? `${totalVideos} ${totalVideos === 1 ? "video" : "videos"}`
+                : "Playlist videos"
+              : d?.course?.description ||
+                "Select a playlist to explore Q&A and related study topics."}
           </p>
         </div>
 
@@ -2396,7 +3111,6 @@ export function Course() {
               Remove
             </button>
           )}
-          <Back />
         </div>
       </div>
 
@@ -2409,9 +3123,28 @@ export function Course() {
       <div ref={player} style={{ scrollMarginTop: 90 }}>
         {open && (
           <>
-            <button className="pill alt sm" onClick={() => show({ topic })}>← Choose another playlist</button>
-            <h2>{selected.title}</h2>
-            <Lectures key={selected.id} playlistId={selected.id} />
+            <div className="playlist-nav-acts">
+              <button
+                type="button"
+                className="pill alt sm"
+                onClick={() => navigate(-1)}
+              >
+                Back
+              </button>
+              <button
+                type="button"
+                className="pill alt sm"
+                onClick={() => show({ topic })}
+              >
+                Choose another playlist
+              </button>
+            </div>
+            <h2 className="playlist-title">{selected.title}</h2>
+            <Lectures
+              key={selected.id}
+              playlistId={selected.id}
+              onCount={setVideoCount}
+            />
           </>
         )}
       </div>

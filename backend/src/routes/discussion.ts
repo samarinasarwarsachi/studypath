@@ -5,24 +5,96 @@ import { wrap, notFound, bad, HttpError } from '../middleware/errors.js';
 import { limit, byUser } from '../middleware/limits.js';
 import * as v from '../middleware/validate.js';
 import { checkQuestion, NOT_A_QUESTION } from '../services/question-check.js';
+import { createFileDeliveryUrl } from '../services/storage-delivery.js';
+import type { AppDependencies } from '../types/app.js';
 
 const videoOf = (value: unknown) => v.str(value, { name: 'videoId', min: 1, max: 30 });
 
-export default function discussionRoutes() {
-  const r = Router();
+async function attachAvatars<T extends Record<string, any>>(
+  list: T[],
+  viewerId: string,
+  storage?: AppDependencies['storage'],
+) {
+  const cache = new Map<string, Promise<string | null>>();
+  const resolveUrl = (row: T): Promise<string | null> => {
+    if (!storage || !row.avatar_storage_key || !row.avatar_file_id) {
+      return Promise.resolve(null);
+    }
+    const key = String(row.avatar_file_id);
+    let p = cache.get(key);
+    if (!p) {
+      p = createFileDeliveryUrl(
+        {
+          id: row.avatar_file_id,
+          storage_key: row.avatar_storage_key,
+          storage_provider: row.avatar_storage_provider,
+          original_name: row.avatar_original_name,
+          mime_type: row.avatar_mime_type,
+        },
+        viewerId,
+        storage,
+      ).catch(() => null);
+      cache.set(key, p);
+    }
+    return p;
+  };
 
-  // Newest comments first, each with its replies oldest first.
+  return Promise.all(
+    list.map(async (row) => {
+      const avatar_url = await resolveUrl(row);
+      const {
+        avatar_file_id: _id,
+        avatar_storage_key: _key,
+        avatar_storage_provider: _prov,
+        avatar_original_name: _name,
+        avatar_mime_type: _mime,
+        ...rest
+      } = row;
+      return { ...rest, avatar_url };
+    }),
+  );
+}
+
+export default function discussionRoutes(deps?: Partial<Pick<AppDependencies, 'storage'>>) {
+  const r = Router();
+  const storage = deps?.storage;
+
+    // Newest comments first, with full nested reply trees oldest first at each level.
   r.get('/videos/:videoId/comments', wrap(async (req, res) => {
-    const found = await rows(
-      `with top as (select id from video_comments where video_id = $1 and parent_id is null order by id desc limit 100)
+    const raw = await rows(
+      `with recursive top as (
+         select id from video_comments where video_id = $1 and parent_id is null order by id desc limit 100
+       ),
+       tree as (
+         select id from top
+         union all
+         select c.id from video_comments c join tree t on c.parent_id = t.id
+       )
        select m.id, m.parent_id, m.body, m.created_at, m.edited_at, u.username,
-              m.user_id = $2 as mine, (m.user_id = $2 or $3) as can_delete
-         from video_comments m join users u on u.id = m.user_id
-        where m.id in (select id from top) or m.parent_id in (select id from top)
+              m.user_id = $2 as mine, (m.user_id = $2 or $3) as can_delete,
+              f.id as avatar_file_id, f.storage_key as avatar_storage_key,
+              f.storage_provider as avatar_storage_provider, f.original_name as avatar_original_name,
+              f.mime_type as avatar_mime_type
+         from video_comments m
+         join users u on u.id = m.user_id
+         left join user_profiles up on up.user_id = u.id
+         left join files f on f.id = up.avatar_file_id and f.deleted_at is null and f.status = 'ready'
+        where m.id in (select id from tree)
         order by m.id`,
       [videoOf(req.params.videoId), req.user.id, req.user.role === 'admin']);
-    res.json(found.filter(c => !c.parent_id).reverse()
-      .map(c => ({ ...c, replies: found.filter(x => x.parent_id === c.id) })));
+    const found = await attachAvatars(raw, req.user.id, storage);
+    const byId = new Map<number, any>();
+    for (const c of found) byId.set(c.id, { ...c, replies: [] });
+    const roots: any[] = [];
+    for (const c of found) {
+      const node = byId.get(c.id)!;
+      if (c.parent_id && byId.has(c.parent_id)) {
+        byId.get(c.parent_id)!.replies.push(node);
+      } else if (!c.parent_id) {
+        roots.push(node);
+      }
+    }
+    res.json(roots.reverse());
   }));
 
   r.post('/videos/:videoId/comments', limit({ max: 60, key: byUser }), wrap(async (req, res) => {
@@ -30,7 +102,7 @@ export default function discussionRoutes() {
     const body = v.str(req.body?.body, { name: 'Comment', min: 1, max: 1000 });
     const parent = req.body?.parent_id ? v.id(req.body.parent_id) : null;
     if (!(await one('select 1 from playlist_videos where video_id = $1 limit 1', [videoId]))) notFound('Lecture');
-    if (parent && !(await one('select 1 from video_comments where id = $1 and video_id = $2 and parent_id is null', [parent, videoId]))) notFound('Comment');
+    if (parent && !(await one('select 1 from video_comments where id = $1 and video_id = $2', [parent, videoId]))) notFound('Comment');
     await query('insert into video_comments(video_id, user_id, body, parent_id) values ($1,$2,$3,$4)', [videoId, req.user.id, body, parent]);
     res.status(201).json({ ok: true });
   }));
@@ -58,11 +130,16 @@ export default function discussionRoutes() {
     const search = v.str(req.query.q ?? '', { name: 'Search', max: 200 }).trim();
     const status = v.oneOf(req.query.status ?? 'all', ['all', 'answered', 'unanswered'], 'status');
     const admin = req.user.role === 'admin';
-    const questions = await rows(
+    const rawQuestions = await rows(
       `select q.id, q.body, q.created_at, u.username, q.author_id = $4 as mine, (q.author_id = $4 or $5) as can_delete,
-              q.playlist_id = $1 and q.video_id is not distinct from $2 as this_lecture
+              q.playlist_id = $1 and q.video_id is not distinct from $2 as this_lecture,
+              f.id as avatar_file_id, f.storage_key as avatar_storage_key,
+              f.storage_provider as avatar_storage_provider, f.original_name as avatar_original_name,
+              f.mime_type as avatar_mime_type
          from questions q
          join users u on u.id = q.author_id
+         left join user_profiles up on up.user_id = u.id
+         left join files f on f.id = up.avatar_file_id and f.deleted_at is null and f.status = 'ready'
         cross join lateral (select concat_ws(' ', q.title, q.body,
                  (select string_agg(body, ' ') from answers where question_id = q.id and not is_removed)) as text) t
         where not q.is_removed
@@ -72,18 +149,27 @@ export default function discussionRoutes() {
           and ($7 = 'all' or ($7 = 'answered') = exists (select 1 from answers where question_id = q.id and not is_removed))
         order by this_lecture desc, q.id desc limit 50`,
       [playlistId, videoId, search, req.user.id, admin, v.like(search), status]);
-    const answers = await rows(
+    const rawAnswers = await rows(
       `select a.id, a.question_id, a.body, a.created_at, u.username, a.author_id = $2 as mine,
               (a.author_id = $2 or $3) as can_delete,
               round(avg(x.rating), 1)::float as rating, count(x.rating)::int as ratings,
-              max(x.rating) filter (where x.user_id = $2) as my_rating
+              max(x.rating) filter (where x.user_id = $2) as my_rating,
+              f.id as avatar_file_id, f.storage_key as avatar_storage_key,
+              f.storage_provider as avatar_storage_provider, f.original_name as avatar_original_name,
+              f.mime_type as avatar_mime_type
          from answers a
          join users u on u.id = a.author_id
+         left join user_profiles up on up.user_id = u.id
+         left join files f on f.id = up.avatar_file_id and f.deleted_at is null and f.status = 'ready'
          left join answer_ratings x on x.answer_id = a.id
         where a.question_id = any($1::bigint[]) and not a.is_removed
-        group by a.id, u.username
+        group by a.id, u.username, f.id, f.storage_key, f.storage_provider, f.original_name, f.mime_type
         order by avg(x.rating) desc nulls last, a.created_at desc`,
-      [questions.map(q => q.id), req.user.id, admin]);
+      [rawQuestions.map(q => q.id), req.user.id, admin]);
+    const [questions, answers] = await Promise.all([
+      attachAvatars(rawQuestions, req.user.id, storage),
+      attachAvatars(rawAnswers, req.user.id, storage),
+    ]);
     res.json(questions.map(q => ({ ...q, answers: answers.filter(a => a.question_id === q.id) })));
   }));
 

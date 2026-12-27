@@ -17,7 +17,13 @@ const loadYouTube = () =>
     document.head.appendChild(script);
   }));
 
-export default function Lectures({ playlistId }: { playlistId: number }) {
+export default function Lectures({
+  playlistId,
+  onCount,
+}: {
+  playlistId: number;
+  onCount?: (count: number) => void;
+}) {
   const [list, setList] = useState<Lecture[] | null>(null);
   const [current, setCurrent] = useState<string | null>(null);
   const [error, setError] = useState("");
@@ -29,10 +35,15 @@ export default function Lectures({ playlistId }: { playlistId: number }) {
     let active = true;
     setList(null); setCurrent(null); setError("");
     api(`/playlists/${playlistId}/lectures`)
-      .then((r: any) => { if (active) { setList(r.lectures); setCurrent(r.resume); } })
+      .then((r: any) => {
+        if (!active) return;
+        setList(r.lectures);
+        setCurrent(r.resume);
+        onCount?.(Array.isArray(r.lectures) ? r.lectures.length : 0);
+      })
       .catch((e: any) => active && setError(e.message));
     return () => { active = false; };
-  }, [playlistId]);
+  }, [playlistId, onCount]);
 
   const save = (videoId: string, change: { completed?: boolean; position_seconds?: number }) => {
     setList((old) => old && old.map((l) => (l.video_id === videoId ? { ...l, ...change } : l)));
@@ -88,6 +99,36 @@ export default function Lectures({ playlistId }: { playlistId: number }) {
 
   return (
     <section className="lectures">
+            {/* Left column: transparent box aligned to video + title + buttons on the right */}
+      <div className="lectures__side">
+        <div className="lectures__side-box">
+          <div className="lectures__side-head">
+            <b>{done} of {list.length} completed ({Math.round((done / list.length) * 100)}%)</b>
+            <progress value={done} max={list.length} aria-label="Playlist progress" />
+          </div>
+          <ol>
+            {list.map((l, idx) => (
+              <li key={l.video_id}>
+                <button aria-current={l.video_id === current} onClick={() => setCurrent(l.video_id)}>
+                  <span className="lectures__check" aria-label={l.completed ? "Completed" : undefined}>
+                    {l.completed ? "✓" : ""}
+                  </span>
+                  <img
+                    className="lectures__thumb"
+                    src={`https://i.ytimg.com/vi/${encodeURIComponent(l.video_id)}/mqdefault.jpg`}
+                    alt=""
+                    loading="lazy"
+                    onError={(e) => { e.currentTarget.style.display = "none"; }}
+                  />
+                  <span className="lectures__name">{idx + 1}. {l.title}</span>
+                </button>
+              </li>
+            ))}
+          </ol>
+        </div>
+      </div>
+
+      {/* Right column: smaller YouTube player + lecture controls */}
       <div className="lectures__main">
         <div className="lectures__player" ref={box} />
         {lecture && <h3>{lecture.title}</h3>}
@@ -102,20 +143,7 @@ export default function Lectures({ playlistId }: { playlistId: number }) {
           {index >= 0 && index < list.length - 1 && <button className="pill alt sm" onClick={() => setCurrent(list[index + 1].video_id)}>Next</button>}
         </div>
       </div>
-      <div className="lectures__side">
-        <b>{done} of {list.length} completed ({Math.round((done / list.length) * 100)}%)</b>
-        <progress value={done} max={list.length} aria-label="Playlist progress" />
-        <ol>
-          {list.map((l) => (
-            <li key={l.video_id}>
-              <button aria-current={l.video_id === current} onClick={() => setCurrent(l.video_id)}>
-                <span aria-label={l.completed ? "Completed" : undefined}>{l.completed ? "✓" : ""}</span>
-                {l.title}
-              </button>
-            </li>
-          ))}
-        </ol>
-      </div>
+
       {current && (
         <div className="lectures__talk">
           <Discussion key={current} playlistId={playlistId} videoId={current} />
