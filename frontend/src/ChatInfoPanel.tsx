@@ -1389,6 +1389,13 @@ export function ChatInfoPanel({
   /* ---- Main Info Panel ---- */
   return (
     <aside className="m-info" aria-label="Chat info">
+      <div className="m-info__topbar">
+        <button type="button" className="m-iconbtn" aria-label="Back to chat" onClick={onClose}>
+          <Icon n="back" s={22} />
+        </button>
+        <b>Chat info</b>
+        <span className="m-info__topbar-spacer" />
+      </div>
       <div className="m-info__scroll">
         <div className="m-info__hero">
           <BigAvatar n={displayName} size={74} />
