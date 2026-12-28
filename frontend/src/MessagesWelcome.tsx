@@ -3,12 +3,7 @@ import React from 'react';
 import { Icon } from './icons';
 
 /** What the right-hand side of Messages shows when no chat is open: your study network at a glance. */
-export function MessagesWelcome({
-  received, onReview,
-}: {
-  received: number;
-  onReview: () => void;
-}) {
+export function MessagesWelcome() {
   const moveScene = (event: React.PointerEvent<HTMLDivElement>) => {
     if (
       event.pointerType === 'touch' ||
@@ -64,13 +59,6 @@ export function MessagesWelcome({
         <h2 id="messages-welcome-title">Study together</h2>
         <p>Find your people, share what you know, and make progress together.</p>
       </section>
-
-      {received > 0 && (
-        <button className="m-welcome__alert" onClick={onReview}>
-          <b>{received} request{received === 1 ? '' : 's'} need{received === 1 ? 's' : ''} your answer</b>
-          <span>Review</span>
-        </button>
-      )}
     </div>
   );
 }

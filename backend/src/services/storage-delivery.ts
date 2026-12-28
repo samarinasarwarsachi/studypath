@@ -21,7 +21,9 @@ export async function createFileDeliveryUrl(
     if (!config.cloudflare.fileDomain || !config.cloudflare.fileSigningSecret) {
       throw new HttpError(503, 'Private file delivery is not configured');
     }
-    const expires = Math.floor(Date.now() / 1000) + config.limits.signedUrlSeconds;
+    const now = Math.floor(Date.now() / 1000);
+    const bucket = 300;
+    const expires = Math.ceil((now + config.limits.signedUrlSeconds) / bucket) * bucket;
     const payload = Buffer.from(JSON.stringify({
       fileId: Number(file.id),
       subject,

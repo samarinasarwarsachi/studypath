@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "./api";
+import { useCachedAvatar } from "./avatarCache";
 import { CHAT_THEMES, getChatTheme } from "./chatThemes";
+import { EmojiPicker } from "./EmojiPicker";
 import { Icon } from "./icons";
 import { Err, L, Modal, extOfName, mimeFor, msgOf, viewFile } from "./shared";
 
@@ -34,48 +36,17 @@ export type PinnedMessage = {
   pinned_by_name?: string | null;
 };
 
-export type InfoSubView = "main" | "media" | "files" | "search" | "permissions" | "receipts";
+export type InfoSubView = "main" | "media" | "files" | "search";
 
 export type ActiveModal =
   | null
   | "pinned"
-  | "theme"
   | "emoji"
   | "nicknames"
   | "mute"
-  | "disappearing"
-  | "verify"
-  | "restrict"
-  | "report"
   | "profile";
 
 const DEFAULT_EMOJI = "\u{1F44D}";
-
-const EMOJI_BANK: Array<{ label: string; list: string[] }> = [
-  {
-    label: "Recently used",
-    list: ["\u{1F602}", "\u{1F923}", "\u{1F604}", "\u{2764}\u{FE0F}", "\u{1F44D}", "\u{1F525}", "\u{1F389}", "\u{1F64F}"],
-  },
-  {
-    label: "Smileys & people",
-    list: [
-      "\u{1F600}", "\u{1F603}", "\u{1F604}", "\u{1F601}", "\u{1F606}", "\u{1F605}", "\u{1F923}", "\u{1F602}",
-      "\u{1F642}", "\u{1F60A}", "\u{1F607}", "\u{1F970}", "\u{1F60D}", "\u{1F929}", "\u{1F618}", "\u{1F617}",
-      "\u{1F60B}", "\u{1F61C}", "\u{1F914}", "\u{1F917}", "\u{1F92D}", "\u{1F60E}", "\u{1F913}", "\u{1F973}",
-      "\u{1F62D}", "\u{1F622}", "\u{1F631}", "\u{1F624}", "\u{1F621}", "\u{1F44D}", "\u{1F44E}", "\u{1F44F}",
-      "\u{1F64C}", "\u{1FAF6}", "\u{1F4AA}", "\u{270C}\u{FE0F}", "\u{1F91E}", "\u{1F44B}", "\u{1F91D}", "\u{1F64F}",
-    ],
-  },
-  {
-    label: "Symbols & study",
-    list: [
-      "\u{2764}\u{FE0F}", "\u{1F9E1}", "\u{1F49B}", "\u{1F49A}", "\u{1F499}", "\u{1F49C}", "\u{1F5A4}", "\u{1F90D}",
-      "\u{1F4AF}", "\u{2728}", "\u{2B50}", "\u{1F31F}", "\u{1F4AB}", "\u{26A1}", "\u{1F4A1}", "\u{1F4DA}",
-      "\u{1F4DD}", "\u{1F393}", "\u{1F9E0}", "\u{1F3AF}", "\u{2705}", "\u{1F338}", "\u{1F33B}", "\u{1F43F}\u{FE0F}",
-      "\u{1F431}", "\u{1F436}", "\u{1F98B}", "\u{2615}", "\u{1F355}", "\u{1F381}", "\u{1F388}", "\u{1F680}",
-    ],
-  },
-];
 
 const REPORT_REASONS = [
   "Harassment",
@@ -87,25 +58,6 @@ const REPORT_REASONS = [
   "Scam or fraud",
   "Other",
 ];
-
-const RECENT_CHAT_EMOJI_KEY = "sp-recent-chat-emoji";
-const readRecentEmoji = (): string[] => {
-  try {
-    const raw = JSON.parse(localStorage.getItem(RECENT_CHAT_EMOJI_KEY) || "[]");
-    return Array.isArray(raw) ? raw.slice(0, 8) : [];
-  } catch {
-    return [];
-  }
-};
-
-const saveRecentEmoji = (emoji: string) => {
-  const next = [emoji, ...readRecentEmoji().filter((x) => x !== emoji)].slice(0, 8);
-  try {
-    localStorage.setItem(RECENT_CHAT_EMOJI_KEY, JSON.stringify(next));
-  } catch {
-    /* ignore */
-  }
-};
 
 const formatBytes = (bytes?: number) => {
   const b = Number(bytes || 0);
@@ -130,15 +82,44 @@ const formatVerifiedAt = (iso?: string | null) => {
 const formatShortDate = (iso: string) =>
   new Date(iso).toLocaleDateString([], { day: "numeric", month: "short" });
 
-const BigAvatar = ({ n, size = 72 }: { n?: string; size?: number }) => (
-  <div
-    className="av"
-    style={{ width: size, height: size, fontSize: Math.round(size * 0.38), flex: "none" }}
-    aria-hidden="true"
-  >
-    {(n || "?").slice(0, 2).replace(/^./, (c) => c.toUpperCase())}
-  </div>
-);
+const BigAvatar = ({ n, src, size = 72 }: { n?: string; src?: string | null; size?: number }) => {
+  const cachedSrc = useCachedAvatar(src);
+  const [broken, setBroken] = useState(false);
+  useEffect(() => { setBroken(false); }, [cachedSrc]);
+  const showImg = !!cachedSrc && !broken;
+  return (
+    <div
+      className={"av" + (showImg ? " av--img" : "")}
+      style={{
+        width: size,
+        height: size,
+        fontSize: Math.round(size * 0.38),
+        flex: "none",
+        overflow: "hidden",
+        padding: 0,
+        borderRadius: "50%",
+      }}
+      aria-hidden="true"
+    >
+      {showImg ? (
+        <img
+          src={cachedSrc}
+          alt=""
+          onError={() => setBroken(true)}
+          style={{
+            width: "100%",
+            height: "100%",
+            objectFit: "cover",
+            display: "block",
+            borderRadius: "50%",
+          }}
+        />
+      ) : (
+        (n || "?").slice(0, 2).replace(/^./, (c) => c.toUpperCase())
+      )}
+    </div>
+  );
+};
 
 const CloseBtn = ({ onClick, label = "Close" }: { onClick: () => void; label?: string }) => (
   <button type="button" className="m-modal-close" aria-label={label} onClick={onClick}>
@@ -383,18 +364,40 @@ export function ChatEmojiModal({
   onClose: () => void;
   onSelect: (emoji: string | null) => Promise<void>;
 }) {
-  const [q, setQ] = useState("");
+  const [custom, setCustom] = useState("");
+  const [customErr, setCustomErr] = useState("");
   const [busy, setBusy] = useState(false);
-  const recent = useMemo(() => (open ? readRecentEmoji() : []), [open]);
+
+  useEffect(() => {
+    if (open) {
+      setCustom("");
+      setCustomErr("");
+    }
+  }, [open]);
 
   if (!open) return null;
   const shown = currentEmoji || DEFAULT_EMOJI;
   const pick = async (emoji: string | null) => {
     setBusy(true);
-    if (emoji) saveRecentEmoji(emoji);
+    setCustomErr("");
     await onSelect(emoji);
     setBusy(false);
     onClose();
+  };
+
+  const submitCustom = (e: React.FormEvent) => {
+    e.preventDefault();
+    const raw = custom.trim();
+    if (!raw) return;
+    const Seg = (Intl as any).Segmenter;
+    const first = Seg
+      ? [...new Seg(undefined, { granularity: "grapheme" }).segment(raw)][0]?.segment
+      : Array.from(raw)[0];
+    if (!first || !/\p{Extended_Pictographic}/u.test(first)) {
+      setCustomErr("Please enter or paste a single emoji.");
+      return;
+    }
+    void pick(first);
   };
 
   return createPortal(
@@ -415,41 +418,26 @@ export function ChatEmojiModal({
           </button>
         )}
       </div>
-      <div className="m-emo-search">
-        <Icon n="search" s={16} />
+      <form className="m-emo-custom" onSubmit={submitCustom}>
         <input
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          placeholder="Search emoji"
-          aria-label="Search emoji"
+          value={custom}
+          onChange={(e) => {
+            setCustom(e.target.value);
+            if (customErr) setCustomErr("");
+          }}
+          placeholder="Or paste any emoji from your keyboard"
+          aria-label="Paste any emoji"
         />
-      </div>
-      <div className="m-emo-scroll" style={{ maxHeight: 290, overflowY: "auto" }}>
-        {!q.trim() && recent.length > 0 && (
-          <>
-            <div className="m-emoji__label">Recently used</div>
-            <div className="m-emo-grid">
-              {recent.map((e) => (
-                <button key={"rec" + e} type="button" disabled={busy} onClick={() => void pick(e)}>
-                  {e}
-                </button>
-              ))}
-            </div>
-          </>
-        )}
-        {EMOJI_BANK.filter((s) => !q.trim() || s.label.toLowerCase().includes(q.trim().toLowerCase())).map((section) => (
-          <React.Fragment key={section.label}>
-            <div className="m-emoji__label">{section.label}</div>
-            <div className="m-emo-grid">
-              {section.list.map((e, i) => (
-                <button key={section.label + i} type="button" disabled={busy} onClick={() => void pick(e)}>
-                  {e}
-                </button>
-              ))}
-            </div>
-          </React.Fragment>
-        ))}
-      </div>
+        <button type="submit" className="pill sm" disabled={busy || !custom.trim()}>
+          Set
+        </button>
+      </form>
+      <Err e={customErr} />
+      <EmojiPicker
+        className="m-emoji--modal"
+        disabled={busy}
+        onPick={(emoji) => void pick(emoji)}
+      />
     </Modal>,
     document.body,
   );
@@ -458,11 +446,15 @@ export function ChatEmojiModal({
 export function NicknamesModal({
   open,
   settings,
+  myAvatar,
+  otherAvatar,
   onClose,
   onSave,
 }: {
   open: boolean;
   settings: ConversationSettings;
+  myAvatar?: string | null;
+  otherAvatar?: string | null;
   onClose: () => void;
   onSave: (patch: { nickname_me?: string | null; nickname_other?: string | null }) => Promise<void>;
 }) {
@@ -492,9 +484,9 @@ export function NicknamesModal({
     setEditing(null);
   };
 
-  const row = (who: "me" | "other", realName: string, nick: string | null) => (
+  const row = (who: "me" | "other", realName: string, nick: string | null, avatar?: string | null) => (
     <div className="m-nick-row" key={who}>
-      <BigAvatar n={realName} size={42} />
+      <BigAvatar n={realName} src={avatar} size={42} />
       <div className="m-nick-tx">
         {editing === who ? (
           <input
@@ -542,8 +534,8 @@ export function NicknamesModal({
         <CloseBtn onClick={onClose} />
       </div>
       <div className="m-nick-list">
-        {row("me", settings.my_name, settings.nickname_me)}
-        {row("other", settings.other_name, settings.nickname_other)}
+        {row("me", settings.my_name, settings.nickname_me, myAvatar)}
+        {row("other", settings.other_name, settings.nickname_other, otherAvatar)}
       </div>
     </Modal>,
     document.body,
@@ -986,12 +978,14 @@ export function ProfileModal({
   open,
   displayName,
   username,
+  avatarUrl,
   statusText,
   onClose,
 }: {
   open: boolean;
   displayName: string;
   username: string;
+  avatarUrl?: string | null;
   statusText: string;
   onClose: () => void;
 }) {
@@ -1004,7 +998,7 @@ export function ProfileModal({
         <CloseBtn onClick={onClose} />
       </div>
       <div className="m-profile-card">
-        <BigAvatar n={displayName} size={78} />
+        <BigAvatar n={displayName} src={avatarUrl} size={78} />
         <h3>{displayName}</h3>
         {displayName !== username && <small style={{ opacity: 0.7 }}>@{username}</small>}
         <span className="chip s-accepted">{statusText}</span>
@@ -1019,6 +1013,7 @@ export function ProfileModal({
 export function ChatInfoPanel({
   uid,
   displayName,
+  avatarUrl,
   statusText,
   settings,
   pinnedCount,
@@ -1026,13 +1021,13 @@ export function ChatInfoPanel({
   onChangeSubView,
   onClose,
   onOpenModal,
-  onUpdateSettings,
   onBlock,
   onJumpToMessage,
   flash,
 }: {
   uid: string;
   displayName: string;
+  avatarUrl?: string | null;
   statusText: string;
   settings: ConversationSettings;
   pinnedCount: number;
@@ -1040,14 +1035,12 @@ export function ChatInfoPanel({
   onChangeSubView: (v: InfoSubView) => void;
   onClose: () => void;
   onOpenModal: (m: ActiveModal) => void;
-  onUpdateSettings: (patch: Record<string, any>) => Promise<void>;
   onBlock: () => void;
   onJumpToMessage: (id: number | string) => void;
   flash: (k: "ok" | "err", t: string) => void;
 }) {
   const [acc, setAcc] = useState({ info: true, custom: true, media: true, privacy: true });
   const toggle = (k: keyof typeof acc) => setAcc((p) => ({ ...p, [k]: !p[k] }));
-  const theme = getChatTheme(settings.theme_id);
 
   // Media & Files state
   const [mediaKind, setMediaKind] = useState<"photos" | "videos">("photos");
@@ -1318,74 +1311,6 @@ export function ChatInfoPanel({
     );
   }
 
-  /* ---- Sub-view: Message permissions ---- */
-  if (subView === "permissions") {
-    return (
-      <aside className="m-info" aria-label="Message permissions">
-        <div className="m-subview">
-          <div className="m-subview__head">
-            <button type="button" className="m-iconbtn" aria-label="Back" onClick={() => onChangeSubView("main")}>
-              <Icon n="back" s={20} />
-            </button>
-            <h3>Message permissions</h3>
-          </div>
-          <div className="m-subview__body">
-            <div className="m-toggle-row">
-              <div className="m-toggle-row__tx">
-                <b>Allow message sharing</b>
-                <small>
-                  Allow participants in this chat to forward messages and shared resources to other study partners.
-                </small>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={settings.allow_sharing}
-                className={"m-switch" + (settings.allow_sharing ? " on" : "")}
-                onClick={() => void onUpdateSettings({ allow_sharing: !settings.allow_sharing })}
-              >
-                <i />
-              </button>
-            </div>
-          </div>
-        </div>
-      </aside>
-    );
-  }
-
-  /* ---- Sub-view: Read receipts ---- */
-  if (subView === "receipts") {
-    return (
-      <aside className="m-info" aria-label="Read receipts">
-        <div className="m-subview">
-          <div className="m-subview__head">
-            <button type="button" className="m-iconbtn" aria-label="Back" onClick={() => onChangeSubView("main")}>
-              <Icon n="back" s={20} />
-            </button>
-            <h3>Read receipts</h3>
-          </div>
-          <div className="m-subview__body">
-            <div className="m-toggle-row">
-              <div className="m-toggle-row__tx">
-                <b>Show read receipts</b>
-                <small>{displayName} will be able to see when you've read their messages.</small>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={settings.read_receipts}
-                className={"m-switch" + (settings.read_receipts ? " on" : "")}
-                onClick={() => void onUpdateSettings({ read_receipts: !settings.read_receipts })}
-              >
-                <i />
-              </button>
-            </div>
-          </div>
-        </div>
-      </aside>
-    );
-  }
-
   /* ---- Main Info Panel ---- */
   return (
     <aside className="m-info" aria-label="Chat info">
@@ -1398,13 +1323,9 @@ export function ChatInfoPanel({
       </div>
       <div className="m-info__scroll">
         <div className="m-info__hero">
-          <BigAvatar n={displayName} size={74} />
+          <BigAvatar n={displayName} src={avatarUrl} size={74} />
           <h2>{displayName}</h2>
           <span className="m-info__sub">{statusText}</span>
-          <button type="button" className="m-info__e2ee" onClick={() => onOpenModal("verify")}>
-            <Icon n="lock" s={13} />
-            End-to-end encrypted
-          </button>
           <div className="m-info__quick">
             <button type="button" className="m-info__qbtn" onClick={() => onOpenModal("profile")}>
               <span>
@@ -1458,12 +1379,6 @@ export function ChatInfoPanel({
           </button>
           {acc.custom && (
             <div className="m-acc__body">
-              <button type="button" className="m-acc__item" onClick={() => onOpenModal("theme")}>
-                <span className="m-acc__ic">
-                  <span className="m-acc__swatch" style={{ background: theme.swatch }} />
-                </span>
-                <span className="m-acc__tx">Change theme</span>
-              </button>
               <button type="button" className="m-acc__item" onClick={() => onOpenModal("emoji")}>
                 <span className="m-acc__ic">{settings.quick_emoji || DEFAULT_EMOJI}</span>
                 <span className="m-acc__tx">Change emoji</span>
@@ -1508,70 +1423,11 @@ export function ChatInfoPanel({
           </button>
           {acc.privacy && (
             <div className="m-acc__body">
-              <button type="button" className="m-acc__item" onClick={() => onOpenModal("mute")}>
-                <span className="m-acc__ic">
-                  <Icon n={settings.is_muted ? "bellOff" : "bell"} s={17} />
-                </span>
-                <span className="m-acc__tx">
-                  Mute notifications
-                  {settings.is_muted && <small>Muted</small>}
-                </span>
-              </button>
-              <button type="button" className="m-acc__item" onClick={() => onChangeSubView("permissions")}>
-                <span className="m-acc__ic">
-                  <Icon n="shield" s={17} />
-                </span>
-                <span className="m-acc__tx">
-                  Message permissions
-                  {!settings.allow_sharing && <small>Sharing off</small>}
-                </span>
-              </button>
-              <button type="button" className="m-acc__item" onClick={() => onOpenModal("disappearing")}>
-                <span className="m-acc__ic">
-                  <Icon n="clock" s={17} />
-                </span>
-                <span className="m-acc__tx">
-                  Disappearing messages
-                  {settings.disappearing_seconds === 86400 && <small>24 hours</small>}
-                </span>
-              </button>
-              <button type="button" className="m-acc__item" onClick={() => onChangeSubView("receipts")}>
-                <span className="m-acc__ic">
-                  <Icon n={settings.read_receipts ? "eye" : "eyeOff"} s={17} />
-                </span>
-                <span className="m-acc__tx">
-                  Read receipts
-                  <small>{settings.read_receipts ? "On" : "Off"}</small>
-                </span>
-              </button>
-              <button type="button" className="m-acc__item" onClick={() => onOpenModal("verify")}>
-                <span className="m-acc__ic">
-                  <Icon n="lock" s={17} />
-                </span>
-                <span className="m-acc__tx">Verify end-to-end encryption</span>
-              </button>
-              <button type="button" className="m-acc__item" onClick={() => onOpenModal("restrict")}>
-                <span className="m-acc__ic">
-                  <Icon n="eyeOff" s={17} />
-                </span>
-                <span className="m-acc__tx">
-                  {settings.is_restricted ? "Unrestrict" : "Restrict"}
-                </span>
-              </button>
               <button type="button" className="m-acc__item m-acc__item--danger" onClick={onBlock}>
                 <span className="m-acc__ic">
                   <Icon n="block" s={17} />
                 </span>
                 <span className="m-acc__tx">Block</span>
-              </button>
-              <button type="button" className="m-acc__item" onClick={() => onOpenModal("report")}>
-                <span className="m-acc__ic">
-                  <Icon n="warning" s={17} />
-                </span>
-                <span className="m-acc__tx">
-                  Report
-                  <small>Give feedback and report the conversation</small>
-                </span>
               </button>
             </div>
           )}

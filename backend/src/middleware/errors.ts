@@ -58,7 +58,7 @@ export const errorHandler: ErrorRequestHandler = (err: NodeJS.ErrnoException & {
       ? err.where?.match(/PL\/pgSQL function ([A-Za-z0-9_".]+)(?:\([^)\r\n]*\))? line (\d+) at ([A-Z_ ]+)/)
       : null;
     const context = pgContext ? `; db_context=${pgContext[1]} line ${pgContext[2]} at ${pgContext[3].trim()}` : '';
-    console.error(`[error] request failed (${err.name || 'Error'}${err.code ? `; code=${err.code}` : ''}${context})`);
+    console.error(`[error] request failed (${err.name || 'Error'}${err.code ? `; code=${err.code}` : ''}${context}${!config.isProd && err.message ? `; msg=${err.message}` : ''})`);
   }
   res.status(status).json({
     error: message || (status >= 500 ? 'Server error' : 'Request failed'),

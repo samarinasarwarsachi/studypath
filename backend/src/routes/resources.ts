@@ -462,16 +462,50 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
   // ---- To Me / From Me tabs (FR-28)
   r.get('/requests', wrap(async (req, res) => {
     const to = req.query.dir === 'to';
-    res.json(await rows(
+    const list = await rows(
       `select rr.id, rr.status, rr.created_at, rr.responded_at, rr.sent_at, rr.rating, rr.resource_id,
               r.title, r.type as kind, u.id as peer_id, u.username,
+              af.id as avatar_file_id, af.storage_key as avatar_storage_key,
+              af.storage_provider as avatar_storage_provider, af.original_name as avatar_original_name,
+              af.mime_type as avatar_mime_type,
               exists (select 1 from user_resources ur join files f on f.id = ur.file_id and f.deleted_at is null
                        where ur.user_id = rr.owner_id and ur.resource_id = rr.resource_id) as has_stored_file
          from resource_requests rr
          join resources r on r.id = rr.resource_id
          join users u on u.id = ${to ? 'rr.requester_id' : 'rr.owner_id'}
+         left join user_profiles up on up.user_id = u.id
+         left join files af on af.id = up.avatar_file_id and af.deleted_at is null and af.status = 'ready'
         where ${to ? 'rr.owner_id' : 'rr.requester_id'} = $1
-        order by rr.created_at desc limit 100`, [req.user.id]));
+        order by rr.created_at desc limit 100`, [req.user.id]);
+    const cache = new Map<string, Promise<string | null>>();
+    const out = await Promise.all(list.map(async (row) => {
+      let avatar_url: string | null = null;
+      if (row.avatar_storage_key && row.avatar_file_id) {
+        const key = `${row.avatar_file_id}:${req.user.id}:${row.avatar_storage_key}`;
+        let p = cache.get(key);
+        if (!p) {
+          p = createFileDeliveryUrl({
+            id: row.avatar_file_id,
+            storage_key: row.avatar_storage_key,
+            storage_provider: row.avatar_storage_provider,
+            original_name: row.avatar_original_name,
+            mime_type: row.avatar_mime_type,
+          }, req.user.id, storage).catch(() => null);
+          cache.set(key, p);
+        }
+        avatar_url = await p;
+      }
+      const {
+        avatar_file_id: _id,
+        avatar_storage_key: _key,
+        avatar_storage_provider: _prov,
+        avatar_original_name: _name,
+        avatar_mime_type: _mime,
+        ...rest
+      } = row;
+      return { ...rest, avatar_url };
+    }));
+    res.json(out);
   }));
 
   // ---- What needs my attention? Small counters for the Books / Research pages (no personal data, only my own rows)

@@ -76,7 +76,7 @@
 .pdf-loading{align-self:center;margin:auto;font:600 14px Arial,sans-serif}
 .pdf-confirm{position:absolute;top:calc(100% + 6px);right:0;width:250px;box-sizing:border-box;z-index:20;background:#fff;border:1px solid #c6d3d7;border-radius:10px;padding:10px 12px;box-shadow:0 8px 24px rgba(0,0,0,.2);font:600 12px Arial,sans-serif}
 .pdf-confirm p{margin:0 0 10px}
-.pdf-confirm__acts{display:flex;justify-content:flex-end;gap:6px}
+.pdf-confirm__acts{display:flex;justify-content:center;gap:8px}
 .pdf-confirm button{padding:5px 10px;border:1px solid #c6d3d7;border-radius:7px;background:#fff;color:#18343e;font:600 12px Arial,sans-serif;cursor:pointer}
 .pdf-confirm button:hover{background:#f1f5f6}
 .pdf-confirm__danger{background:#c43c3c !important;border-color:#c43c3c !important;color:#fff !important}
@@ -90,7 +90,7 @@
 .pdf-edit-prompt{width:270px;box-sizing:border-box;padding:14px 16px;background:#fff;color:#18343e;border:1px solid #c6d3d7;border-radius:14px;box-shadow:0 12px 32px rgba(8,40,52,.22);font:13px/1.4 Arial,sans-serif}
 .pdf-edit-prompt b{display:block;font-size:14px;margin-bottom:4px}
 .pdf-edit-prompt p{margin:0 0 12px;color:#4a636c;font-size:12.5px}
-.pdf-edit-prompt__acts{display:flex;justify-content:flex-end;gap:8px}
+.pdf-edit-prompt__acts{display:flex;justify-content:center;gap:8px}
 .pdf-edit-prompt button{padding:6px 12px;border:1px solid #c6d3d7;border-radius:8px;background:#fff;color:#18343e;font:600 12px Arial,sans-serif;cursor:pointer}
 .pdf-edit-prompt button:hover{background:#f1f5f6}
 .pdf-edit-prompt__ok{background:#186c83 !important;border-color:#186c83 !important;color:#fff !important}

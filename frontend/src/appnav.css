@@ -464,8 +464,8 @@
 }
 .appnav-confirm__actions {
   display: flex;
-  justify-content: flex-end;
-  gap: 9px;
+  justify-content: center;
+  gap: 10px;
   margin-top: 22px;
 }
 .appnav-confirm__actions button {

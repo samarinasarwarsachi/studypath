@@ -146,7 +146,7 @@ export default function AppNav({
 
   const connect: Item[] = [
     { to: "/assistant", icon: "assistant", label: "AI Assistant" },
-    { to: "/messages", icon: "messages", label: "Messages", badge: dmCount },
+    { to: "/messages", icon: "messages", label: "Chats", badge: dmCount },
     { to: "/notifications", icon: "bell", label: "Notifications", badge: unread },
   ];
 

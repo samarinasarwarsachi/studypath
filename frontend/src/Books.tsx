@@ -6,7 +6,7 @@ import { ActionMenu, Dropdown, type DropdownOption } from './Dropdown';
 import { useMultipartUpload } from './MultipartUploadControl';
 import { RenameItem, deleteItem } from './ResourceCard';
 import { FolderPicker, emptyPick, pickReady, resolveFolder } from './FolderPicker';
-import { Err, L, LoadError, Modal, Okay, SHARE_CONFIRM, ShareConsent, msgOf, openMyFile, prefetchMyFile } from './shared';
+import { Err, L, LoadError, Modal, Okay, SHARE_CONFIRM, ShareConsent, askConfirm, msgOf, openMyFile, prefetchMyFile } from './shared';
 import { Crumbs, ExternalDropDestination, FolderGlyph, FolderHero, FolderTiles, dragProps, pathOf, useFolderBrowser, type Browser, type FolderView } from './Folders';
 import { Icon } from './icons';
 import './resources.css';
@@ -106,7 +106,11 @@ function BookModal({ b, onClose, onChanged }: { b: Book; onClose: () => void; on
 
   const attach = async (file?: File) => {
     if (!file) return;
-    if (!window.confirm(SHARE_CONFIRM)) return;
+    if (!(await askConfirm({
+      title: 'Share this file?',
+      message: SHARE_CONFIRM,
+      confirmLabel: 'I have the right',
+    }))) return;
     setBusy(true);
     try {
       if (file.size > 20 * 1024 * 1024) {
@@ -139,7 +143,12 @@ function BookModal({ b, onClose, onChanged }: { b: Book; onClose: () => void; on
 
   const deleteFile = async () => {
     if (!fileId) return;
-    if (hasFile && !window.confirm('Delete this file permanently? This cannot be undone.')) return;
+    if (hasFile && !(await askConfirm({
+      title: 'Delete file permanently?',
+      message: 'This stored file will be deleted permanently. This cannot be undone.',
+      confirmLabel: 'Delete file',
+      danger: true,
+    }))) return;
     setBusy(true);
     setMsg('');
     setStatus('');
@@ -436,7 +445,7 @@ export function Books(_props: { me?: any }) {
 
   const books: Book[] = useMemo(() => L(mine), [mine]);
   const br = useFolderBrowser('book', 'My Books', books, rl);
-  const loading = mine === null;
+  const loading = mine === null || !br.loaded;
 
   const [searchParams, setSearchParams] = useSearchParams();
   const unsortedOpen = searchParams.get('unsorted') === '1';
@@ -649,8 +658,10 @@ export function Books(_props: { me?: any }) {
       )}
 
       <LoadError e={loadErr || br.loadError} onRetry={() => { rl(); br.reloadFolders(); }} />
-      {loading && <p className="c" role="status">Loading your shelf…</p>}
-
+      {loading ? (
+        <p className="c" role="status">Loading your shelf…</p>
+      ) : (
+        <>
       {/* Section 1: Folders (Grid OR List) */}
       <FolderTiles
         br={br}
@@ -783,6 +794,8 @@ export function Books(_props: { me?: any }) {
             </div>
           )}
         </section>
+      )}
+        </>
       )}
 
       {dropPrompt && droppedFile && (

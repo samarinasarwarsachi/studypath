@@ -15,11 +15,11 @@ import {
   useParams,
 } from "react-router-dom";
 import { CHAT_READ_EVENT, isUnread } from "./chatRead";
-import { api, logout, SESSION_CLEARED_EVENT } from "./api";
+import { api, logout, prefetch, SESSION_CLEARED_EVENT } from "./api";
 import lampImg from "./assets/lamp_final.png";
 import { getSupabaseClient, isSupabaseConfigured } from "./authClient";
 import { applyTheme, getSavedThemeId } from "./themes";
-import { FileViewerHost } from "./shared";
+import { ConfirmModalHost, FileViewerHost } from "./shared";
 import AppNav from "./AppNav";
 import {
   cleanRecoveryUrl as stripRecoveryUrl,
@@ -291,6 +291,7 @@ function Shell({
       </main>
 
       <FileViewerHost />
+      <ConfirmModalHost />
     </div>
   );
 }
@@ -658,6 +659,14 @@ export default function App() {
 
         setMe(profile);
         syncUserTheme(profile.theme);
+        prefetch(
+          "/inbox",
+          "/connections",
+          "/items?kind=book",
+          "/folders?kind=book",
+          "/items?kind=paper",
+          "/folders?kind=paper",
+        );
       })
       .catch((error: any) => {
         if (active) {
@@ -677,13 +686,16 @@ export default function App() {
   useEffect(() => {
     if (!authed) return;
 
-    const poll = () =>
+    const poll = () => {
+      if (document.hidden) return;
       api("/notifications")
         .then((n: any[]) => setUnread(n.filter((x: any) => !x.read).length))
         .catch(() => {});
+    };
 
     // Unread chats + message requests waiting for my answer (the badge on the message icon).
     const pollDm = () => {
+      if (document.hidden) return;
       const openPartner = window.location.pathname.match(/^\/messages\/([^/]+)/)?.[1] || '';
       Promise.all([api("/inbox"), api("/message-requests?dir=to")])
         .then(([inbox, requests]: any[]) =>
@@ -703,7 +715,7 @@ export default function App() {
     const i = setInterval(() => {
       poll();
       pollDm();
-    }, 15000);
+    }, 25000);
     return () => {
       clearInterval(i);
       window.removeEventListener(CHAT_READ_EVENT, pollDm);
