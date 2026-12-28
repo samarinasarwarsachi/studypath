@@ -807,6 +807,7 @@ function Thread({
   onBack,
   onChanged,
   flash,
+  targetMessageId,
 }: {
   me: any;
   uid: string;
@@ -817,6 +818,7 @@ function Thread({
   onBack: () => void;
   onChanged: () => void;
   flash: (kind: "ok" | "err", text: string) => void;
+  targetMessageId: string | null;
 }) {
   const nav = useNavigate();
   const [msgs, reload, messagesLoadError] = useLoad("/messages/" + uid),
@@ -1177,6 +1179,13 @@ function Thread({
     );
     return visiblePending.length ? [...server, ...visiblePending] : server;
   }, [msgs, pending]);
+  const focusedTargetRef = useRef("");
+  useEffect(() => {
+    if (!targetMessageId || focusedTargetRef.current === targetMessageId) return;
+    if (!list.some((message) => String(message.id) === targetMessageId)) return;
+    focusedTargetRef.current = targetMessageId;
+    jumpToMessage(targetMessageId);
+  }, [list, targetMessageId]);
   const lastId = list.length
     ? (list[list.length - 1].client_key ||
         stableKeysRef.current.get(String(list[list.length - 1].id)) ||
@@ -2807,7 +2816,8 @@ type ReqRow = {
 export function Messages({ me }: { me: any }) {
   const { uid } = useParams(),
     nav = useNavigate(),
-    { state } = useLocation() as { state: any };
+    { state, search } = useLocation() as { state: any; search: string };
+  const targetMessageId = new URLSearchParams(search).get("message_id");
   const [tab, setTab] = useState<"chats" | "requests">("chats"),
     [dir, setDir] = useState<"to" | "from">("to");
   useKeyboardInset(!!uid); // the open chat follows the on-screen keyboard
@@ -3580,6 +3590,7 @@ export function Messages({ me }: { me: any }) {
             onBack={() => nav("/messages")}
             onChanged={refreshAll}
             flash={flash}
+            targetMessageId={targetMessageId}
           />
         ) : (
           <main className="m-main">

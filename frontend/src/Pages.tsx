@@ -1728,10 +1728,10 @@ export function Notifications() {
     if (x.question_id) return "/questions/" + x.question_id;
 
     if (x.actor_id && x.message_id) {
-      return `/notifications/chat/${x.actor_id}?message_id=${encodeURIComponent(x.message_id)}`;
+      return `/messages/${x.actor_id}?message_id=${encodeURIComponent(x.message_id)}`;
     }
 
-    if (x.actor_id && x.request_id) return "/notifications/chat/" + x.actor_id;
+    if (x.actor_id && x.request_id) return "/messages/" + x.actor_id;
 
     if (x.request_id || x.message_id) return "/messages";
 
@@ -3736,25 +3736,16 @@ export function Messages() {
 
 export function Chat({ me }: { me: any }) {
   const { uid } = useParams(),
-    { state, search } = useLocation(),
+    { state } = useLocation(),
     [ms, rl] = useLoad("/messages/" + uid),
     [t, setT] = useState(""),
     [er, setEr] = useState("");
   const [busy, setBusy] = useState(false);
-  const targetMessageId = new URLSearchParams(search).get("message_id");
-  const focusedMessageId = useRef("");
   const multipart = useMultipartUpload();
   useEffect(() => {
     const i = setInterval(rl, 4000);
     return () => clearInterval(i);
   }, [uid]);
-  useEffect(() => {
-    if (!targetMessageId || focusedMessageId.current === targetMessageId) return;
-    const target = document.getElementById(`chat-message-${targetMessageId}`);
-    if (!target) return;
-    focusedMessageId.current = targetMessageId;
-    target.scrollIntoView({ behavior: "smooth", block: "center" });
-  }, [ms, targetMessageId]);
   const send = async (file?: File) => {
     if (busy) return;
     setBusy(true);
@@ -3810,12 +3801,7 @@ export function Chat({ me }: { me: any }) {
       {L(ms).map((m) => (
         <div
           key={m.id}
-          id={`chat-message-${m.id}`}
-          className={
-            "msg" +
-            (m.sender_id === me?.id ? " me" : "") +
-            (String(m.id) === targetMessageId ? " msg-target" : "")
-          }
+          className={"msg" + (m.sender_id === me?.id ? " me" : "")}
         >
           {m.body}
           {m.attachment && (

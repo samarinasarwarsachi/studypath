@@ -692,7 +692,6 @@ a.card:hover {
 }
 .msg.me { margin-left: auto; background: var(--pill); color: #fff; border-radius: 18px 18px 4px 18px; border-color: transparent; }
 .msg.me a { color: #fff; }
-.msg-target { scroll-margin-block: 30vh; box-shadow: 0 0 0 3px var(--pill); }
 /* ---------- Settings Rows ---------- */
 .set {
   display: flex;
