@@ -29,6 +29,8 @@ export const validateUploadFileSize = (file: Pick<File, 'name' | 'size'>): void 
    useLoad() starts from the cached copy, so switching pages shows the previous data instantly and refreshes it quietly in
    the background (no empty-state flash). Entries are keyed by the signed-in user id, and the cache is wiped on logout / session end. */
 const cache = new Map<string, unknown>();
+const cacheTime = new Map<string, number>();
+const CACHE_FRESH_MS = 12_000;
 
 const userId = (): string => {
   try {
@@ -45,7 +47,10 @@ const keyOf = (path: string) => userId() + '|' + path;
 export const SESSION_CLEARED_EVENT = 'studypath:session-cleared';
 
 export const peek = (path: string): any => cache.get(keyOf(path));
-export const clearCache = () => cache.clear();
+export const clearCache = () => {
+  cache.clear();
+  cacheTime.clear();
+};
 
 const clearSession = async () => {
   clearCache();
@@ -279,9 +284,13 @@ export const logout = () => {
 
 /** Fill the cache in the background (called once after login) so the first visit to a page is instant too. */
 export const prefetch = (...paths: string[]) => paths.forEach(p => {
+  const k = keyOf(p);
+  const t = cacheTime.get(k);
+  if (t && Date.now() - t < CACHE_FRESH_MS) return;
   api(p)
     .then(d => {
-      cache.set(keyOf(p), d);
+      cache.set(k, d);
+      cacheTime.set(k, Date.now());
     })
     .catch(() => {
       // The page will retry when it opens.
@@ -300,7 +309,11 @@ export const useLoad = (path: string, deps: unknown[] = [], reportRefreshError =
   shown.current = d !== null;
 
   const seqRef = React.useRef(0);
-  const lastJsonRef = React.useRef<string>('');
+  const lastJsonRef = React.useRef<string>(null as unknown as string);
+  if (lastJsonRef.current === null) {
+    const initial = peek(path);
+    lastJsonRef.current = initial === undefined ? '' : JSON.stringify(initial);
+  }
 
   const load = () => {
     const seq = ++seqRef.current;
@@ -308,11 +321,14 @@ export const useLoad = (path: string, deps: unknown[] = [], reportRefreshError =
     return api(reqPath)
       .then(r => {
         if (current.current !== reqPath || seq !== seqRef.current) return;
-        cache.set(keyOf(reqPath), r);
+        const k = keyOf(reqPath);
+        cache.set(k, r);
+        cacheTime.set(k, Date.now());
         const nextJson = JSON.stringify(r);
         if (nextJson !== lastJsonRef.current) {
           lastJsonRef.current = nextJson;
           setD(r);
+          shown.current = true;
         }
         setError('');
       })
@@ -321,17 +337,28 @@ export const useLoad = (path: string, deps: unknown[] = [], reportRefreshError =
 
         if (current.current !== reqPath || seq !== seqRef.current) return;
 
-        if (!shown.current) setD([]);
+        if (!shown.current) {
+          setD([]);
+          shown.current = true;
+        }
         if (!shown.current || reportRefreshError) setError(e?.message || 'Request failed');
       });
   };
 
   React.useEffect(() => {
-    lastJsonRef.current = '';
+    const k = keyOf(path);
     const c = peek(path);
     if (c !== undefined) {
-      lastJsonRef.current = JSON.stringify(c);
-      setD(c);
+      const cachedJson = JSON.stringify(c);
+      if (cachedJson !== lastJsonRef.current) {
+        lastJsonRef.current = cachedJson;
+        setD(c);
+        shown.current = true;
+      }
+      const fetchedAt = cacheTime.get(k) || 0;
+      if (Date.now() - fetchedAt < CACHE_FRESH_MS) return;
+    } else {
+      lastJsonRef.current = '';
     }
     load();
   }, [path, ...deps]);

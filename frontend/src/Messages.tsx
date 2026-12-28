@@ -4,10 +4,12 @@ import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { FolderPicker, emptyPick, pickReady, resolveFolder } from "./FolderPicker";
 import {
   api,
+  prefetch,
   useLoad,
   validateMultipartFile,
   type MultipartCategory,
 } from "./api";
+import { useCachedAvatar } from "./avatarCache";
 import {
   MultipartUploadStatus,
   useMultipartUpload,
@@ -16,13 +18,10 @@ import {
   Err,
   L,
   Modal,
-  REQ_LABEL,
-  Reliability,
-  TierBadge,
+  askConfirm,
   extOfName,
   mimeFor,
   msgOf,
-  useRequestStatus,
   viewFile,
 } from "./shared";
 import "./messages.css";
@@ -35,19 +34,13 @@ import { VoiceBubble, VoiceRecorderBar, useVoiceRecorder } from "./Voice";
 import { MessagesWelcome } from "./MessagesWelcome";
 import { gifBody, gifUrlOf, isEmojiOnly, isVoiceName } from "./chatMedia";
 import { CHAT_READ_EVENT, isUnread, markChatRead } from "./chatRead";
-import { getChatTheme } from "./chatThemes";
 import {
   ChatEmojiModal,
   ChatInfoPanel,
-  DisappearingModal,
   MuteModal,
   NicknamesModal,
   PinnedMessagesModal,
   ProfileModal,
-  ReportModal,
-  RestrictModal,
-  ThemePickerModal,
-  VerifyE2eeModal,
   type ActiveModal,
   type ConversationSettings,
   type InfoSubView,
@@ -69,6 +62,20 @@ import {
    ===================================================================================== */
 
 const QUICK_REACTIONS = ["\u2764\uFE0F", "\u{1F602}", "\u{1F62E}", "\u{1F622}", "\u{1F620}", "\u{1F44D}"];
+const sameUser = (a?: string | null, b?: string | null) =>
+  !!a && !!b && String(a).toLowerCase() === String(b).toLowerCase();
+const normEmoji = (e?: string | null) => String(e || "").normalize("NFC");
+const dedupeReactions = (list: Array<{ user_id: string; emoji: string }>) => {
+  const byUser = new Map<string, { user_id: string; emoji: string }>();
+  for (const r of list) {
+    if (!r?.user_id || !r?.emoji) continue;
+    byUser.set(String(r.user_id).toLowerCase(), {
+      user_id: String(r.user_id),
+      emoji: normEmoji(r.emoji),
+    });
+  }
+  return [...byUser.values()];
+};
 const IMAGE_EXT = ["png", "jpg", "jpeg", "gif", "webp"];
 const REQUEST_MAX = 500; // characters in a message request (the server enforces the same limit)
 
@@ -156,15 +163,43 @@ const Ic = ({ n, s = 20 }: { n: string; s?: number }) => (
   </svg>
 );
 
-const Avatar = ({ n, size = 44 }: { n?: string; size?: number }) => (
-  <div
-    className="av"
-    style={{ width: size, height: size, fontSize: Math.round(size * 0.4) }}
-    aria-hidden="true"
-  >
-    {(n || "?").slice(0, 2).replace(/^./, (c) => c.toUpperCase())}
-  </div>
-);
+const Avatar = ({ n, src, size = 44 }: { n?: string; src?: string | null; size?: number }) => {
+  const cachedSrc = useCachedAvatar(src);
+  const [broken, setBroken] = useState(false);
+  useEffect(() => { setBroken(false); }, [cachedSrc]);
+  const showImg = !!cachedSrc && !broken;
+  return (
+    <div
+      className={"av" + (showImg ? " av--img" : "")}
+      style={{
+        width: size,
+        height: size,
+        fontSize: Math.round(size * 0.4),
+        overflow: "hidden",
+        padding: 0,
+        borderRadius: "50%",
+      }}
+      aria-hidden="true"
+    >
+      {showImg ? (
+        <img
+          src={cachedSrc}
+          alt=""
+          onError={() => setBroken(true)}
+          style={{
+            width: "100%",
+            height: "100%",
+            objectFit: "cover",
+            display: "block",
+            borderRadius: "50%",
+          }}
+        />
+      ) : (
+        (n || "?").slice(0, 2).replace(/^./, (c) => c.toUpperCase())
+      )}
+    </div>
+  );
+};
 
 /** Closes a popup menu when the user clicks outside it or presses Escape. */
 function useDismiss(
@@ -415,7 +450,7 @@ function ShareBox({ m, mine, meId, onSaved }: { m: any; mine: boolean; meId: str
     kind === "book" && m.saved_to_books
       ? "Books"
       : kind === "paper" && m.saved_to_papers
-        ? "Research Hub"
+        ? "Research"
         : kind === "note" && (m.saved_to_notes || (isText && localStorage.getItem(noteKey)))
           ? "Notes"
         : null;
@@ -484,7 +519,7 @@ function ShareBox({ m, mine, meId, onSaved }: { m: any; mine: boolean; meId: str
           >
             {savedTo
               ? `Saved to ${savedTo}`
-              : `Save to ${kind === "book" ? "Books" : kind === "paper" ? "Research Hub" : "Notes"}`}
+              : `Save to ${kind === "book" ? "Books" : kind === "paper" ? "Research" : "Notes"}`}
           </button>
         )}
       </div>
@@ -492,13 +527,13 @@ function ShareBox({ m, mine, meId, onSaved }: { m: any; mine: boolean; meId: str
       {toast && createPortal(<div className="m-share-save-toast" role="status">Saved to Books</div>, document.body)}
       {open && (kind === "book" || kind === "paper") &&
         createPortal(
-          <Modal onClose={() => setOpen(false)} label={kind === "book" ? "Save book to Books" : "Save paper to Research Hub"}>
-            <h3>{kind === "book" ? "Save to Books" : "Save to Research Hub"}</h3>
+          <Modal onClose={() => setOpen(false)} label={kind === "book" ? "Save book to Books" : "Save paper to Research"}>
+            <h3>{kind === "book" ? "Save to Books" : "Save to Research"}</h3>
             <FolderPicker value={pick} onChange={setPick} kind={kind} />
             <Err e={err} />
             <div className="m-share__acts">
               <button className="pill sm" disabled={busy || !pickReady(pick)} onClick={save}>
-                {busy ? "Saving…" : kind === "book" ? "Save to Books" : "Save to Research Hub"}
+                {busy ? "Saving…" : kind === "book" ? "Save to Books" : "Save to Research"}
               </button>
               <button className="pill alt sm" onClick={() => setOpen(false)}>Cancel</button>
             </div>
@@ -539,7 +574,8 @@ function RateBar({
   flash: (kind: "ok" | "err", text: string) => void;
 }) {
   const [busy, setBusy] = useState(false),
-    [done, setDone] = useState<null | "right" | "wrong">(null);
+    [done, setDone] = useState<null | "right" | "wrong">(null),
+    [pendingRight, setPendingRight] = useState<boolean | null>(null);
   if (!m.request_id) return null;
   const given: string | null = done || m.request_rating || null;
   if (given)
@@ -551,15 +587,9 @@ function RateBar({
       </small>
     );
   if (!m.can_rate) return null;
-  const rate = async (right: boolean) => {
-    if (
-      !window.confirm(
-        right
-          ? "Mark this file as the RIGHT resource? You cannot undo this."
-          : "Mark this file as the WRONG resource? You cannot undo this.",
-      )
-    )
-      return;
+  const confirmRate = async () => {
+    if (pendingRight === null || busy) return;
+    const right = pendingRight;
     setBusy(true);
     try {
       await api("/requests/" + m.request_id + "/rate", {
@@ -567,6 +597,7 @@ function RateBar({
         body: { right },
       });
       setDone(right ? "right" : "wrong");
+      setPendingRight(null);
       flash("ok", "Thanks, your rating was saved");
       onRated();
     } catch (e) {
@@ -578,17 +609,68 @@ function RateBar({
     <div className="m-rate">
       <small>Was this the resource you asked for?</small>
       <div className="m-share__acts">
-        <button className="pill sm" disabled={busy} onClick={() => rate(true)}>
+        <button className="pill sm" disabled={busy} onClick={() => setPendingRight(true)}>
           Right resource
         </button>
         <button
           className="pill alt sm"
           disabled={busy}
-          onClick={() => rate(false)}
+          onClick={() => setPendingRight(false)}
         >
           Wrong resource
         </button>
       </div>
+      {pendingRight !== null &&
+        createPortal(
+          <Modal
+            onClose={() => {
+              if (!busy) setPendingRight(null);
+            }}
+            label={pendingRight ? "Confirm right resource" : "Confirm wrong resource"}
+          >
+            <div className="m-modal-head">
+              <span className="m-modal-head__spacer" />
+              <h3>{pendingRight ? "Mark as right resource?" : "Mark as wrong resource?"}</h3>
+              <button
+                type="button"
+                className="m-modal-close"
+                aria-label="Close"
+                disabled={busy}
+                onClick={() => setPendingRight(null)}
+              >
+                <Icon n="x" s={18} />
+              </button>
+            </div>
+            <p className="m-modal-note" style={{ textAlign: "center", marginBottom: 14 }}>
+              {pendingRight
+                ? "Confirm that this file is the RIGHT resource you asked for. You cannot undo this action."
+                : "Confirm that this file is the WRONG resource you asked for. You cannot undo this action."}
+            </p>
+            <div className="m-modal-acts">
+              <button
+                type="button"
+                className="m-modal-btn"
+                disabled={busy}
+                onClick={() => setPendingRight(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="m-modal-btn m-modal-btn--primary"
+                disabled={busy}
+                onClick={() => void confirmRate()}
+              >
+                {busy
+                  ? "Saving…"
+                  : pendingRight
+                    ? "Yes, right resource"
+                    : "Yes, wrong resource"}
+              </button>
+            </div>
+          </Modal>,
+          document.body,
+        )}
     </div>
   );
 }
@@ -801,6 +883,7 @@ function Thread({
   me,
   uid,
   name,
+  initialAvatarUrl,
   contacts,
   infoOpen,
   onToggleInfo,
@@ -812,7 +895,8 @@ function Thread({
   me: any;
   uid: string;
   name: string;
-  contacts: { id: string; username: string }[];
+  initialAvatarUrl?: string | null;
+  contacts: { id: string; username: string; avatar_url?: string | null }[];
   infoOpen: boolean;
   onToggleInfo: (open: boolean) => void;
   onBack: () => void;
@@ -835,6 +919,8 @@ function Thread({
     [reactMoreOpen, setReactMoreOpen] = useState(false),
     [reactMenuPos, setReactMenuPos] = useState({ top: 0, left: 0 }),
     [localReactions, setLocalReactions] = useState<Record<string, Array<{ user_id: string; emoji: string }>>>({}),
+    [reactionsModalMsgId, setReactionsModalMsgId] = useState<string | null>(null),
+    [reactionsTab, setReactionsTab] = useState<string>("all"),
     [activeMessageActionsId, setActiveMessageActionsId] = useState<string | null>(null),
     [forwardMessage, setForwardMessage] = useState<any | null>(null),
     [forwardQuery, setForwardQuery] = useState(""),
@@ -863,6 +949,7 @@ function Thread({
     reactAnchorRef = useRef<HTMLButtonElement>(null),
     reactPortalRef = useRef<HTMLDivElement>(null),
     stableKeysRef = useRef<Map<string, string>>(new Map()),
+    reactionSeqRef = useRef<Record<string, number>>({}),
     stick = useRef(true);
   const shareRef = useDismiss(shareMenu, () => setShareMenu(false)),
     reactMenuRef = useDismiss(
@@ -997,7 +1084,7 @@ function Thread({
   const settings: ConversationSettings = useMemo(() => {
     const raw = (!Array.isArray(convRaw) && convRaw?.settings) || {};
     return {
-      theme_id: raw.theme_id || "default",
+      theme_id: "default",
       quick_emoji: raw.quick_emoji || null,
       nickname_me: raw.nickname_me || null,
       nickname_other: raw.nickname_other || null,
@@ -1013,37 +1100,20 @@ function Thread({
       safety_numbers: Array.isArray(raw.safety_numbers) ? raw.safety_numbers : null,
     };
   }, [convRaw, me?.username, name]);
-  const displayName = settings.nickname_other || name;
+  const displayName = settings.nickname_other || settings.other_name || name;
+  const otherAvatarUrl: string | null =
+    convRaw && !Array.isArray(convRaw) && "other_avatar_url" in convRaw
+      ? (convRaw.other_avatar_url || null)
+      : (initialAvatarUrl || null);
   const pinnedCount: number = !Array.isArray(convRaw) && convRaw?.pinned_count ? Number(convRaw.pinned_count) : 0;
   const latestPinned: PinnedMessage | null = !Array.isArray(convRaw) && convRaw?.latest_pinned ? convRaw.latest_pinned : null;
-  const chatTheme = getChatTheme(settings.theme_id);
-  const isCustomTheme = chatTheme.id !== "default";
-  const isDarkWall = chatTheme.id === "glow_pup" || chatTheme.id === "odyssey";
   const statusText = waiting
     ? "Message request sent"
     : askedMe
       ? "Wants to connect with you"
       : isNew
         ? "New message request"
-        : settings.disappearing_seconds === 86400
-          ? "Disappearing messages: 24h"
-          : "Study partner";
-
-  const themeStyle = isCustomTheme
-    ? ({
-        "--ct-head": chatTheme.headerBg,
-        "--ct-head-ink": chatTheme.headerText,
-        "--ct-wall": chatTheme.wallpaper,
-        "--ct-wall-size": chatTheme.bgSize || "cover",
-        "--ct-wall-repeat": chatTheme.bgRepeat || "no-repeat",
-        "--ct-out": chatTheme.outgoing,
-        "--ct-out-ink": chatTheme.outgoingText,
-        "--ct-in": chatTheme.incoming,
-        "--ct-in-ink": chatTheme.incomingText,
-        "--ct-comp": chatTheme.composerBg,
-        "--ct-accent": chatTheme.accent,
-      } as React.CSSProperties)
-    : undefined;
+        : "Study partner";
 
   const updateSettings = async (patch: Record<string, any>) => {
     try {
@@ -1056,13 +1126,19 @@ function Thread({
   };
 
   const toggleReaction = async (message: any, emoji: string) => {
+    const myId = me?.id;
+    if (!myId) return;
+    const cleanEmoji = normEmoji(emoji);
     const key = String(message.id);
-    const current: Array<{ user_id: string; emoji: string }> =
-      localReactions[key] ?? (Array.isArray(message.reactions) ? message.reactions : []);
-    const mineReact = current.find((r) => r.user_id === me?.id);
-    const next = mineReact?.emoji === emoji
-      ? current.filter((r) => r.user_id !== me?.id)
-      : [...current.filter((r) => r.user_id !== me?.id), { user_id: me?.id, emoji }];
+    const seq = (reactionSeqRef.current[key] || 0) + 1;
+    reactionSeqRef.current[key] = seq;
+    const current = dedupeReactions(
+      localReactions[key] ?? (Array.isArray(message.reactions) ? message.reactions : []),
+    );
+    const mineReact = current.find((r) => sameUser(r.user_id, myId));
+    const next = mineReact?.emoji === cleanEmoji
+      ? current.filter((r) => !sameUser(r.user_id, myId))
+      : [...current.filter((r) => !sameUser(r.user_id, myId)), { user_id: myId, emoji: cleanEmoji }];
     setLocalReactions((prev) => ({ ...prev, [key]: next }));
     setReactMenuId(null);
     setReactMoreOpen(false);
@@ -1070,12 +1146,23 @@ function Thread({
     try {
       const res = await api<{ reactions?: Array<{ user_id: string; emoji: string }> }>(
         `/messages/${message.id}/reaction`,
-        { method: "PUT", body: { emoji } },
+        { method: "PUT", body: { emoji: cleanEmoji } },
       );
+      if (reactionSeqRef.current[key] !== seq) return;
       if (Array.isArray(res?.reactions)) {
-        setLocalReactions((prev) => ({ ...prev, [key]: res.reactions! }));
+        const clean = dedupeReactions(res.reactions);
+        setLocalReactions((prev) => ({ ...prev, [key]: clean }));
+      }
+      await reload();
+      if (reactionSeqRef.current[key] === seq) {
+        setLocalReactions((prev) => {
+          const copy = { ...prev };
+          delete copy[key];
+          return copy;
+        });
       }
     } catch (e) {
+      if (reactionSeqRef.current[key] !== seq) return;
       setLocalReactions((prev) => {
         const copy = { ...prev };
         delete copy[key];
@@ -1122,20 +1209,20 @@ function Thread({
     onChanged();
   };
 
-  // Poll for new messages every 4 s while this tab is visible, and at once when I come back to it
-  // (fetching the chat is what tells the sender that I have seen it).
+  // Poll quietly for new messages every 8 s while this tab is visible.
   useEffect(() => {
+    let lastPoll = Date.now();
     const poll = () => {
       if (document.hidden) return;
+      if (Date.now() - lastPoll < 3000) return;
+      lastPoll = Date.now();
       reload();
       reloadConv();
     };
-    const i = setInterval(poll, 4000);
-    window.addEventListener("focus", poll);
+    const i = setInterval(poll, 8000);
     document.addEventListener("visibilitychange", poll);
     return () => {
       clearInterval(i);
-      window.removeEventListener("focus", poll);
       document.removeEventListener("visibilitychange", poll);
     };
   }, [uid]);
@@ -1153,6 +1240,9 @@ function Thread({
     setReactMenuId(null);
     setReactMoreOpen(false);
     setLocalReactions({});
+    setReactionsModalMsgId(null);
+    setReactionsTab("all");
+    reactionSeqRef.current = {};
     setActiveMessageActionsId(null);
     stableKeysRef.current.clear();
     setForwardMessage(null);
@@ -1160,11 +1250,7 @@ function Thread({
     setPicking(false);
     setLib(null);
     stick.current = true;
-    // Wait until the thread fetch marks the chat read on the server, then refresh inbox/badges.
-    let active = true;
-    void reload().finally(() => { if (active) onChanged(); });
     return () => {
-      active = false;
       clearTimeout(copyToastTimer.current);
       clearTimeout(highlightTimer.current);
     };
@@ -1192,29 +1278,52 @@ function Thread({
         list[list.length - 1].id)
     : null;
   const prevUidRef = useRef(uid);
+  const initialPinRef = useRef(true);
+  const pinToBottom = () => {
+    const b = boxRef.current;
+    if (!b) return;
+    b.scrollTop = b.scrollHeight;
+  };
   useLayoutEffect(() => {
     if (prevUidRef.current !== uid) {
       prevUidRef.current = uid;
       stick.current = true;
+      initialPinRef.current = true;
     }
-    const b = boxRef.current;
-    if (b && stick.current) b.scrollTop = b.scrollHeight;
+    if (stick.current || initialPinRef.current) {
+      pinToBottom();
+      let raf2 = 0;
+      const raf1 = requestAnimationFrame(() => {
+        if (stick.current || initialPinRef.current) pinToBottom();
+        raf2 = requestAnimationFrame(() => {
+          if (stick.current || initialPinRef.current) pinToBottom();
+        });
+      });
+      return () => {
+        cancelAnimationFrame(raf1);
+        cancelAnimationFrame(raf2);
+      };
+    }
   }, [lastId, list.length, uid]);
-  // Pictures, GIFs and cards get their height after they appear: stay on the newest message while they load.
+  // Pictures, GIFs and cards get their height after they appear: keep pinned to bottom while loading.
   useEffect(() => {
+    initialPinRef.current = true;
+    stick.current = true;
     const b = boxRef.current;
     if (!b) return;
     const pin = () => {
-      if (stick.current) b.scrollTop = b.scrollHeight;
+      if (stick.current || initialPinRef.current) b.scrollTop = b.scrollHeight;
     };
     const resize = new ResizeObserver(pin);
     resize.observe(b);
-    const changes = new MutationObserver(pin);
-    changes.observe(b, { childList: true, subtree: true });
     b.addEventListener("load", pin, true);
+    const releaseInitial = window.setTimeout(() => {
+      initialPinRef.current = false;
+    }, 650);
+    pin();
     return () => {
+      clearTimeout(releaseInitial);
       resize.disconnect();
-      changes.disconnect();
       b.removeEventListener("load", pin, true);
     };
   }, [uid]);
@@ -1232,7 +1341,11 @@ function Thread({
     lastSeenRef.current = latestKey;
   }, [lastReceived, lastServerId, uid, me?.id]);
 
+  const onUserScrollIntent = () => {
+    initialPinRef.current = false;
+  };
   const onScroll = () => {
+    if (initialPinRef.current) return;
     const b = boxRef.current;
     if (b) stick.current = b.scrollHeight - b.scrollTop - b.clientHeight < 90;
   };
@@ -1551,7 +1664,13 @@ function Thread({
   };
 
   const unsend = async (message: any) => {
-    if (!window.confirm("Unsend this message?")) return;
+    const ok = await askConfirm({
+      title: "Unsend message?",
+      message: "This message will be removed for both of you.",
+      confirmLabel: "Unsend",
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await api(`/messages/${message.id}`, { method: "DELETE" });
       if (String(replyTo?.id) === String(message.id)) setReplyTo(null);
@@ -1694,16 +1813,22 @@ function Thread({
   const answer = async (action: "accept" | "decline" | "cancel") => {
     if (
       action === "decline" &&
-      !window.confirm(
-        `Decline the message request from ${name}? They will not be able to message you again unless you write to them.`,
-      )
+      !(await askConfirm({
+        title: `Decline request from ${name}?`,
+        message: "They will not be able to message you again unless you write to them.",
+        confirmLabel: "Decline",
+        danger: true,
+      }))
     )
       return;
     if (
       action === "cancel" &&
-      !window.confirm(
-        "Cancel your message request? The message will be deleted.",
-      )
+      !(await askConfirm({
+        title: "Cancel message request?",
+        message: "Your message request will be deleted.",
+        confirmLabel: "Cancel request",
+        danger: true,
+      }))
     )
       return;
     try {
@@ -1772,9 +1897,12 @@ function Thread({
 
   const block = async () => {
     if (
-      !window.confirm(
-        `Block ${displayName}? You will no longer be able to message each other.`,
-      )
+      !(await askConfirm({
+        title: `Block ${displayName}?`,
+        message: "You will no longer be able to message each other. You can unblock them later in Settings.",
+        confirmLabel: "Block",
+        danger: true,
+      }))
     )
       return;
     try {
@@ -1876,14 +2004,13 @@ function Thread({
     },
   ];
 
+  const threadLoading = msgs === null || convRaw === null;
   let lastDay = "";
   return (
     <>
     <main className="m-main">
     <div
-      className={"m-thread" + (isCustomTheme ? " m-thread--themed" : "")}
-      style={themeStyle}
-      data-dark-wall={isDarkWall ? "true" : undefined}
+      className="m-thread"
       onDragEnter={canWrite ? handleFileDragEnter : undefined}
       onDragOver={canWrite ? handleFileDragOver : undefined}
       onDragLeave={canWrite ? handleFileDragLeave : undefined}
@@ -1898,7 +2025,7 @@ function Thread({
         >
           <Ic n="back" />
         </button>
-        <Avatar n={displayName} size={42} />
+        <Avatar n={displayName} src={otherAvatarUrl} size={42} />
         <div className="m-thread__who">
           <b>{displayName}</b>
           <small>{statusText}</small>
@@ -1917,7 +2044,7 @@ function Thread({
         </div>
       </header>
 
-      {latestPinned && (
+      {!threadLoading && latestPinned && (
         <button
           type="button"
           className="m-pinbar"
@@ -1996,14 +2123,17 @@ function Thread({
         className={"m-thread__body" + (draggingFile ? " m-thread__body--dragging" : "")}
         ref={boxRef}
         onScroll={onScroll}
+        onWheel={onUserScrollIntent}
+        onTouchMove={onUserScrollIntent}
+        onPointerDown={onUserScrollIntent}
         onClick={(e) => {
           if (e.target === e.currentTarget && activeMessageActionsId && !messageMenuId) {
             setActiveMessageActionsId(null);
           }
         }}
       >
-        {msgs === null && <p className="c m-thread__hint">Loading messages…</p>}
-        {msgs !== null && messagesLoadError && (
+        {threadLoading && <p className="c m-thread__hint">Loading messages…</p>}
+        {!threadLoading && messagesLoadError && (
           <div className="m-thread__empty">
             <b>Couldn't load this conversation.</b>
             <p>{messagesLoadError}</p>
@@ -2012,7 +2142,7 @@ function Thread({
             </button>
           </div>
         )}
-        {msgs !== null && !messagesLoadError && list.length === 0 && (
+        {!threadLoading && !messagesLoadError && list.length === 0 && (
           <div className="m-thread__empty">
             <div>
               <Icon n="chat" s={40} />
@@ -2027,7 +2157,7 @@ function Thread({
             </p>
           </div>
         )}
-        {list.map((m, i) => {
+        {!threadLoading && list.map((m, i) => {
           const mine = m.sender_id === me?.id,
             prev = list[i - 1],
             next = list[i + 1];
@@ -2051,15 +2181,14 @@ function Thread({
           const gif = gifUrlOf(m.body);
           const emojiOnly =
             !gif && !m.share_kind && !m.attachment_name && isEmojiOnly(m.body);
-          const reactions: Array<{ user_id: string; emoji: string }> =
-            !m.is_removed
-              ? (localReactions[String(m.id)] ?? (Array.isArray(m.reactions) ? m.reactions : []))
-              : [];
-          const myReaction = reactions.find((r) => r.user_id === me?.id)?.emoji || null;
+          const reactions = !m.is_removed
+            ? dedupeReactions(localReactions[String(m.id)] ?? (Array.isArray(m.reactions) ? m.reactions : []))
+            : [];
+          const myReaction = reactions.find((r) => sameUser(r.user_id, me?.id))?.emoji || null;
           const reactionGroups = Object.entries(
             reactions.reduce<Record<string, { count: number; mine: boolean }>>((acc, r) => {
               const cur = acc[r.emoji] || { count: 0, mine: false };
-              acc[r.emoji] = { count: cur.count + 1, mine: cur.mine || r.user_id === me?.id };
+              acc[r.emoji] = { count: cur.count + 1, mine: cur.mine || sameUser(r.user_id, me?.id) };
               return acc;
             }, {}),
           );
@@ -2153,10 +2282,17 @@ function Thread({
                         key={emoji}
                         type="button"
                         className={"m-react-pill" + (meta.mine ? " is-mine" : "")}
-                        title={meta.mine ? "Click to remove your reaction" : `React with ${emoji}`}
+                        title={
+                          meta.mine && meta.count > 1
+                            ? `You and ${displayName} reacted with ${emoji} — click to see reactions`
+                            : meta.mine
+                              ? `You reacted with ${emoji} — click to see reactions`
+                              : `${displayName} reacted with ${emoji} — click to see reactions`
+                        }
                         onClick={(e) => {
                           e.stopPropagation();
-                          void toggleReaction(m, emoji);
+                          setReactionsTab(reactionGroups.length > 1 ? emoji : "all");
+                          setReactionsModalMsgId(String(m.id));
                         }}
                       >
                         <span>{emoji}</span>
@@ -2654,7 +2790,7 @@ function Thread({
                 disabled={forwardBusy}
                 onClick={() => void forwardTo(contact)}
               >
-                <Avatar n={contact.username} size={36} />
+                <Avatar n={contact.username} src={contact.avatar_url} size={36} />
                 <span>{contact.username}</span>
                 <small>{forwardBusy ? "Sending…" : "Forward"}</small>
               </button>
@@ -2666,6 +2802,104 @@ function Thread({
           </div>
         </Modal>
       )}
+      {reactionsModalMsgId && (() => {
+        const modalMsg = list.find((x) => String(x.id) === reactionsModalMsgId);
+        const modalReactions = modalMsg && !modalMsg.is_removed
+          ? dedupeReactions(localReactions[reactionsModalMsgId] ?? (Array.isArray(modalMsg.reactions) ? modalMsg.reactions : []))
+          : [];
+        if (!modalMsg || modalReactions.length === 0) return null;
+        const grouped = Object.entries(
+          modalReactions.reduce<Record<string, number>>((acc, r) => {
+            acc[r.emoji] = (acc[r.emoji] || 0) + 1;
+            return acc;
+          }, {}),
+        );
+        const activeTab = reactionsTab === "all" || grouped.some(([em]) => em === reactionsTab)
+          ? reactionsTab
+          : "all";
+        const visibleReactions = activeTab === "all"
+          ? modalReactions
+          : modalReactions.filter((r) => r.emoji === activeTab);
+        return createPortal(
+          <Modal
+            onClose={() => setReactionsModalMsgId(null)}
+            label="Message reactions"
+          >
+            <div className="m-modal-head">
+              <span className="m-modal-head__spacer" />
+              <h3>Message reactions</h3>
+              <button
+                type="button"
+                className="m-modal-close"
+                aria-label="Close"
+                onClick={() => setReactionsModalMsgId(null)}
+              >
+                <Icon n="x" s={18} />
+              </button>
+            </div>
+            <div className="m-reacts-tabs" role="tablist" aria-label="Filter reactions">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "all"}
+                className={"m-reacts-tab" + (activeTab === "all" ? " on" : "")}
+                onClick={() => setReactionsTab("all")}
+              >
+                All {modalReactions.length}
+              </button>
+              {grouped.map(([em, count]) => (
+                <button
+                  key={em}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === em}
+                  className={"m-reacts-tab" + (activeTab === em ? " on" : "")}
+                  onClick={() => setReactionsTab(em)}
+                >
+                  <span>{em}</span>
+                  <span>{count}</span>
+                </button>
+              ))}
+            </div>
+            <div className="m-reacts-list">
+              {visibleReactions.map((r) => {
+                const isMine = sameUser(r.user_id, me?.id);
+                const who = isMine ? (me?.username || "You") : displayName;
+                if (isMine) {
+                  return (
+                    <button
+                      key={`${r.user_id}-${r.emoji}`}
+                      type="button"
+                      className="m-reacts-row is-mine"
+                      onClick={() => {
+                        void toggleReaction(modalMsg, r.emoji);
+                        if (modalReactions.length <= 1) setReactionsModalMsgId(null);
+                      }}
+                    >
+                      <Avatar n={who} src={me?.avatar_url} size={40} />
+                      <div className="m-reacts-row__who">
+                        <b>{who}</b>
+                        <small>Click to remove</small>
+                      </div>
+                      <span className="m-reacts-row__emoji">{r.emoji}</span>
+                    </button>
+                  );
+                }
+                return (
+                  <div key={`${r.user_id}-${r.emoji}`} className="m-reacts-row">
+                    <Avatar n={who} src={otherAvatarUrl} size={40} />
+                    <div className="m-reacts-row__who">
+                      <b>{who}</b>
+                    </div>
+                    <span className="m-reacts-row__emoji">{r.emoji}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </Modal>,
+          document.body,
+        );
+      })()}
       <PinnedMessagesModal
         open={activeModal === "pinned"}
         uid={uid}
@@ -2674,12 +2908,6 @@ function Thread({
         onClose={() => setActiveModal(null)}
         onJump={jumpToMessage}
         onUnpin={(id) => togglePin(id, false)}
-      />
-      <ThemePickerModal
-        open={activeModal === "theme"}
-        currentThemeId={settings.theme_id}
-        onClose={() => setActiveModal(null)}
-        onSelect={(theme_id) => updateSettings({ theme_id })}
       />
       <ChatEmojiModal
         open={activeModal === "emoji"}
@@ -2690,6 +2918,8 @@ function Thread({
       <NicknamesModal
         open={activeModal === "nicknames"}
         settings={settings}
+        myAvatar={me?.avatar_url}
+        otherAvatar={otherAvatarUrl}
         onClose={() => setActiveModal(null)}
         onSave={(patch) => updateSettings(patch)}
       />
@@ -2699,37 +2929,11 @@ function Thread({
         onClose={() => setActiveModal(null)}
         onSave={(muted_until) => updateSettings({ muted_until })}
       />
-      <DisappearingModal
-        open={activeModal === "disappearing"}
-        currentSeconds={settings.disappearing_seconds}
-        onClose={() => setActiveModal(null)}
-        onSave={(disappearing_seconds) => updateSettings({ disappearing_seconds })}
-      />
-      <VerifyE2eeModal
-        open={activeModal === "verify"}
-        verifiedAt={settings.e2ee_verified_at}
-        safetyNumbers={settings.safety_numbers}
-        onClose={() => setActiveModal(null)}
-        onVerify={() => updateSettings({ verify_e2ee: true })}
-      />
-      <RestrictModal
-        open={activeModal === "restrict"}
-        displayName={displayName}
-        isRestricted={settings.is_restricted}
-        onClose={() => setActiveModal(null)}
-        onToggle={(is_restricted) => updateSettings({ is_restricted })}
-      />
-      <ReportModal
-        open={activeModal === "report"}
-        uid={uid}
-        displayName={displayName}
-        onClose={() => setActiveModal(null)}
-        flash={flash}
-      />
       <ProfileModal
         open={activeModal === "profile"}
         displayName={displayName}
         username={name}
+        avatarUrl={otherAvatarUrl}
         statusText={statusText}
         onClose={() => setActiveModal(null)}
       />
@@ -2739,6 +2943,7 @@ function Thread({
       <ChatInfoPanel
         uid={uid}
         displayName={displayName}
+        avatarUrl={otherAvatarUrl}
         statusText={statusText}
         settings={settings}
         pinnedCount={pinnedCount}
@@ -2746,7 +2951,6 @@ function Thread({
         onChangeSubView={setInfoSubView}
         onClose={() => onToggleInfo(false)}
         onOpenModal={setActiveModal}
-        onUpdateSettings={updateSettings}
         onBlock={block}
         onJumpToMessage={jumpToMessage}
         flash={flash}
@@ -2757,19 +2961,15 @@ function Thread({
 }
 
 /* ------------------------------------------------------------------ main page */
-type Holder = {
-  resource_id: number;
-  owner_id: string;
-  title: string;
-  author: string;
+type ConnectedMember = {
+  id: string;
   username: string;
-  tier: string;
-  kind: "book" | "paper";
-  field?: string | null;
-  publication_name?: string | null;
-  year?: number | null;
-  rated_count?: number;
-  accuracy_pct?: number | null;
+  full_name?: string | null;
+  nickname_other?: string | null;
+  avatar_url?: string | null;
+  status?: string | null;
+  tier?: string | null;
+  has_chat?: boolean;
 };
 
 function RequestFileSave({
@@ -2827,14 +3027,12 @@ export function Messages({ me }: { me: any }) {
   const [dmTo, rdt] = useLoad("/message-requests?dir=to"),
     [dmFrom, rdf] = useLoad("/message-requests?dir=from");
   const [conns] = useLoad("/connections");
-  const reqs = useRequestStatus();
   const [q, setQ] = useState(""),
-    [kindF, setKindF] = useState<"all" | "book" | "paper">("all"),
     [infoOpen, setInfoOpen] = useState<boolean>(() =>
       typeof window !== "undefined" ? window.innerWidth >= 1180 : true,
     ),
     [showRestricted, setShowRestricted] = useState(false);
-  const [holders, setHolders] = useState<Holder[]>([]),
+  const [matchedMembers, setMatchedMembers] = useState<ConnectedMember[]>([]),
     [searching, setSearching] = useState(false);
   const [note, setNote] = useState<{ k: "ok" | "err"; t: string } | null>(null),
     [busyId, setBusyId] = useState<number | string | null>(null);
@@ -2856,52 +3054,21 @@ export function Messages({ me }: { me: any }) {
     window.dispatchEvent(new Event(CHAT_READ_EVENT));
   };
   useEffect(() => {
-    const refreshIfVisible = () => { if (!document.hidden) refreshAll(); };
-    const i = setInterval(refreshIfVisible, 8000);
-    window.addEventListener("focus", refreshIfVisible);
+    let lastPoll = Date.now();
+    const refreshIfVisible = () => {
+      if (document.hidden) return;
+      if (Date.now() - lastPoll < 5000) return;
+      lastPoll = Date.now();
+      refreshAll();
+    };
+    const i = setInterval(refreshIfVisible, 25000);
     document.addEventListener("visibilitychange", refreshIfVisible);
     return () => {
       clearInterval(i);
-      window.removeEventListener("focus", refreshIfVisible);
       document.removeEventListener("visibilitychange", refreshIfVisible);
       clearTimeout(noteTimer.current);
     };
   }, []);
-
-  // Search by CONTENT, not by username: finds members (profile open / sharing on) who hold a matching book or research paper
-  // (title, author, journal, DOI, field or keyword).
-  const term = q.trim();
-  useEffect(() => {
-    if (term.length < 2) {
-      setHolders([]);
-      setSearching(false);
-      return;
-    }
-    let live = true;
-    setSearching(true);
-    const t = setTimeout(async () => {
-      try {
-        const look = (kind: "book" | "paper"): Promise<any[]> =>
-          api(
-            "/items/search?" +
-              new URLSearchParams({ kind, q: term }).toString(),
-          )
-            .then((r) => L(r).map((x) => ({ ...x, kind })))
-            .catch((): any[] => []);
-        const [b, p] = await Promise.all([
-          kindF === "paper" ? Promise.resolve([]) : look("book"),
-          kindF === "book" ? Promise.resolve([]) : look("paper"),
-        ]);
-        if (live) setHolders([...b, ...p] as Holder[]);
-      } finally {
-        if (live) setSearching(false);
-      }
-    }, 300);
-    return () => {
-      live = false;
-      clearTimeout(t);
-    };
-  }, [term, kindF]);
 
   const chats = L(inbox).map((c) => ({
     ...c,
@@ -2910,25 +3077,37 @@ export function Messages({ me }: { me: any }) {
   // "Connected" = people I already chat with (accepted) + people I have an accepted / completed file request with.
   const contactMap = new Map<
     string,
-    { id: string; username: string; chat?: any }
+    { id: string; username: string; full_name?: string | null; nickname_other?: string | null; avatar_url?: string | null; chat?: any }
   >();
   chats.forEach((c) =>
     contactMap.set(c.partner_id, {
       id: c.partner_id,
       username: c.username,
+      nickname_other: c.nickname_other || null,
+      avatar_url: c.avatar_url || null,
       chat: c,
     }),
   );
   L(conns).forEach((c) => {
-    if (!contactMap.has(c.id))
-      contactMap.set(c.id, { id: c.id, username: c.username });
+    const existing = contactMap.get(c.id);
+    if (existing) {
+      existing.full_name = c.full_name || existing.full_name || null;
+      existing.avatar_url = existing.avatar_url || c.avatar_url || null;
+    } else {
+      contactMap.set(c.id, {
+        id: c.id,
+        username: c.username,
+        full_name: c.full_name || null,
+        avatar_url: c.avatar_url || null,
+      });
+    }
   });
   const contacts = [...contactMap.values()];
   contacts.forEach((c) => {
     names.current[c.id] = c.username;
   });
-  holders.forEach((h) => {
-    names.current[h.owner_id] = h.username;
+  matchedMembers.forEach((m) => {
+    names.current[m.id] = m.username;
   });
   L(dmTo)
     .concat(L(dmFrom))
@@ -2938,38 +3117,60 @@ export function Messages({ me }: { me: any }) {
   if (uid && state?.name) names.current[uid] = state.name;
   const activeName = uid ? names.current[uid] || "Conversation" : "";
 
+  // New DM-only search function: searches ONLY connected members by username, full name, or nickname.
+  // Leaves /items/search and /users/search intact for the Home page search bar.
+  const searchConnectedMembers = async (searchTerm: string): Promise<ConnectedMember[]> => {
+    try {
+      const res = await api<ConnectedMember[]>(
+        "/connections/search?" + new URLSearchParams({ q: searchTerm }).toString(),
+      );
+      return L(res) as ConnectedMember[];
+    } catch {
+      const needle = searchTerm.toLowerCase();
+      return contacts
+        .filter(
+          (c) =>
+            (c.username || "").toLowerCase().includes(needle) ||
+            (c.full_name || "").toLowerCase().includes(needle) ||
+            (c.nickname_other || "").toLowerCase().includes(needle),
+        )
+        .map((c) => ({
+          id: c.id,
+          username: c.username,
+          full_name: c.full_name || null,
+          nickname_other: c.nickname_other || null,
+          has_chat: !!c.chat,
+        }));
+    }
+  };
+
+  const term = q.trim();
+  useEffect(() => {
+    if (!term) {
+      setMatchedMembers([]);
+      setSearching(false);
+      return;
+    }
+    let live = true;
+    setSearching(true);
+    const t = setTimeout(async () => {
+      try {
+        const results = await searchConnectedMembers(term);
+        if (live) setMatchedMembers(results);
+      } finally {
+        if (live) setSearching(false);
+      }
+    }, 200);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [term, inbox, conns]);
+
   const chatOnly = contacts.filter((c) => !c.chat); // connected, but no message yet
   const activeChats = chats.filter((c) => !c.is_restricted);
   const restrictedChats = chats.filter((c) => !!c.is_restricted);
   const unreadCount = activeChats.filter((c) => c.unread && !c.is_muted).length;
-
-  // group the book / paper matches by the member who holds them
-  const owners = useMemo(() => {
-    const m = new Map<
-      string,
-      {
-        owner_id: string;
-        username: string;
-        tier: string;
-        rated: number;
-        pct: number | null;
-        items: Holder[];
-      }
-    >();
-    holders.forEach((h) => {
-      const e = m.get(h.owner_id) ?? {
-        owner_id: h.owner_id,
-        username: h.username,
-        tier: h.tier,
-        rated: h.rated_count ?? 0,
-        pct: h.accuracy_pct ?? null,
-        items: [],
-      };
-      e.items.push(h);
-      m.set(h.owner_id, e);
-    });
-    return [...m.values()];
-  }, [holders]);
 
   const toList = L(toMe),
     fromList = L(fromMe),
@@ -3098,18 +3299,6 @@ export function Messages({ me }: { me: any }) {
       () => api(`/requests/${id}/save`, { method: "POST" }),
       "Saved to your collection",
     );
-  const requestItem = (h: Holder) =>
-    run(
-      "h" + h.kind + h.resource_id + h.owner_id,
-      async () => {
-        await api("/requests", {
-          method: "POST",
-          body: { resource_id: h.resource_id, owner_id: h.owner_id },
-        });
-        reqs.mark(h.resource_id, h.owner_id);
-      },
-      `File request sent to ${h.username}. Track it under Requests.`,
-    );
 
   /* ---- one open message request ---- */
   const renderDm = (x: any) => {
@@ -3118,7 +3307,7 @@ export function Messages({ me }: { me: any }) {
     return (
       <article className="m-req" key={"dm" + x.peer_id}>
         <div className="m-req__top">
-          <Avatar n={x.username} size={38} />
+          <Avatar n={x.username} src={x.avatar_url} size={38} />
           <div className="m-req__main">
             <div className="m-req__line">
               <b>{x.username}</b>
@@ -3196,7 +3385,7 @@ export function Messages({ me }: { me: any }) {
     return (
       <article className="m-req" key={"f" + x.id}>
         <div className="m-req__top">
-          <Avatar n={x.username} size={38} />
+          <Avatar n={x.username} src={x.avatar_url} size={38} />
           <div className="m-req__main">
             <div className="m-req__line">
               <b>{x.username}</b>
@@ -3290,7 +3479,7 @@ export function Messages({ me }: { me: any }) {
     );
   };
 
-  const contactRow = (c: { id: string; username: string; chat?: any }) => {
+  const contactRow = (c: { id: string; username: string; avatar_url?: string | null; chat?: any }, subtitle?: string) => {
     const label = c.chat?.nickname_other || c.username;
     return (
     <button
@@ -3299,16 +3488,18 @@ export function Messages({ me }: { me: any }) {
         "m-crow" + (c.id === uid ? " on" : "") + (c.chat?.unread && !c.chat?.is_muted ? " unread" : "")
       }
       aria-current={c.id === uid ? "true" : undefined}
+      onMouseEnter={() => prefetch("/messages/" + c.id, "/conversations/" + c.id)}
+      onFocus={() => prefetch("/messages/" + c.id, "/conversations/" + c.id)}
       onClick={() => openChat(c.id, c.username)}
     >
-      <Avatar n={label} />
+      <Avatar n={label} src={c.avatar_url || c.chat?.avatar_url} />
       <div className="m-crow__m">
         <div className="m-crow__l">
           <b>{label}</b>
           {c.chat && <small>{ago(c.chat.created_at)}</small>}
         </div>
         <div className="m-crow__p">
-          {c.chat ? previewOf(c.chat) : "Connected · tap to message"}
+          {subtitle ?? (c.chat ? previewOf(c.chat) : "Connected · tap to message")}
         </div>
       </div>
       {c.chat?.is_muted && (
@@ -3319,14 +3510,6 @@ export function Messages({ me }: { me: any }) {
       {c.chat?.unread && !c.chat?.is_muted && <i className="dot" aria-label="Unread" />}
     </button>
     );
-  };
-
-  const itemMeta = (h: Holder) =>
-    [h.author, h.field, h.publication_name, h.year].filter(Boolean).join(" · ");
-
-  const focusSearch = () => {
-    setTab("chats");
-    searchRef.current?.focus();
   };
 
   return (
@@ -3349,12 +3532,12 @@ export function Messages({ me }: { me: any }) {
             <input
               ref={searchRef}
               value={q}
-              placeholder="Find members by book, paper or topic"
+              placeholder="Search connected members"
               onChange={(e) => {
                 setQ(e.target.value);
                 setTab("chats");
               }}
-              aria-label="Find members by the books and research papers they have"
+              aria-label="Search connected members by name or username"
             />
             {q && (
               <button aria-label="Clear search" onClick={() => setQ("")}>
@@ -3364,95 +3547,38 @@ export function Messages({ me }: { me: any }) {
           </div>
 
           {term ? (
-            /* ---- search mode: only the results are shown ---- */
-            <>
-              <div className="m-kinds" role="group" aria-label="What to search">
-                {(
-                  [
-                    ["all", "All"],
-                    ["book", "Books"],
-                    ["paper", "Papers"],
-                  ] as const
-                ).map(([k, l]) => (
-                  <button
-                    key={k}
-                    aria-pressed={kindF === k}
-                    className={kindF === k ? "on" : ""}
-                    onClick={() => setKindF(k)}
-                  >
-                    {l}
-                  </button>
-                ))}
+            /* ---- search mode: connected members only ---- */
+            <div className="m-scroll">
+              <div className="m-label">
+                {searching
+                  ? "Searching connected members…"
+                  : `Connected members matching “${term}”`}
               </div>
-              <div className="m-scroll">
-                <div className="m-label">
-                  {term.length < 2
-                    ? "Keep typing…"
-                    : searching
-                      ? "Searching books and papers…"
-                      : `Members who have “${term}”`}
-                </div>
-                {term.length >= 2 && !searching && owners.length === 0 && (
-                  <p className="m-note">
-                    No member with an open profile has a matching{" "}
-                    {kindF === "book"
-                      ? "book"
-                      : kindF === "paper"
-                        ? "research paper"
-                        : "book or research paper"}
-                    . Try another title, author, topic or keyword.
-                  </p>
-                )}
-                {owners.map((o) => (
-                  <div className="m-hold" key={o.owner_id}>
-                    <div className="m-hold__top">
-                      <Avatar n={o.username} size={38} />
-                      <div className="m-hold__who">
-                        <b>{o.username}</b>
-                        <span>
-                          <TierBadge name={o.tier} />
-                          <Reliability pct={o.pct} rated={o.rated} />
-                        </span>
-                      </div>
-                      <button
-                        className="pill sm"
-                        title={
-                          contactMap.has(o.owner_id)
-                            ? "Open chat"
-                            : "Send a message request"
-                        }
-                        onClick={() => openChat(o.owner_id, o.username)}
-                      >
-                        {contactMap.has(o.owner_id) ? "Chat" : "Message"}
-                      </button>
-                    </div>
-                    <div className="m-hold__items">
-                      {o.items.map((h) => {
-                        const st = reqs.statusOf(h.resource_id, h.owner_id),
-                          key = "h" + h.kind + h.resource_id + h.owner_id;
-                        return (
-                          <div className="m-hold__item" key={key}>
-                            <div className="m-hold__what" title={h.title}>
-                              <span>
-                                {h.title}
-                              </span>
-                              {itemMeta(h) && <small>{itemMeta(h)}</small>}
-                            </div>
-                            <button
-                              className="pill alt sm"
-                              disabled={!!st || busyId === key}
-                              onClick={() => requestItem(h)}
-                            >
-                              {st ? REQ_LABEL[st] : "Request file"}
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </>
+              {!searching && matchedMembers.length === 0 && (
+                <p className="m-note">
+                  No connected member matches “{term}”. Only people you are connected
+                  with appear here.
+                </p>
+              )}
+              {matchedMembers.map((member) => {
+                const existing = contactMap.get(member.id);
+                const sub =
+                  member.nickname_other && member.nickname_other !== member.username
+                    ? `@${member.username}`
+                    : member.full_name && member.full_name !== member.username
+                      ? `${member.full_name} · @${member.username}`
+                      : undefined;
+                return contactRow(
+                  {
+                    id: member.id,
+                    username: member.username,
+                    avatar_url: member.avatar_url || existing?.avatar_url || null,
+                    chat: existing?.chat ?? (member.nickname_other ? { nickname_other: member.nickname_other } : undefined),
+                  },
+                  sub,
+                );
+              })}
+            </div>
           ) : (
             <>
               <div className="m-tabs" role="tablist">
@@ -3485,10 +3611,10 @@ export function Messages({ me }: { me: any }) {
                         </div>
                         <b>No chats yet</b>
                         <p>
-                          Search for a book or topic above to find members, then
-                          send a message request.
+                          Find members by book or paper on the Home page to connect,
+                          then search your connected members here.
                         </p>
-                        <button className="pill sm" onClick={focusSearch}>
+                        <button className="pill sm" onClick={() => nav("/")}>
                           Find members
                         </button>
                       </div>
@@ -3503,7 +3629,7 @@ export function Messages({ me }: { me: any }) {
                     {chatOnly.length > 0 && (
                       <>
                         <div className="m-label">Connected members</div>
-                        {chatOnly.map(contactRow)}
+                        {chatOnly.map((c) => contactRow(c))}
                       </>
                     )}
                     {restrictedChats.length > 0 && (
@@ -3561,7 +3687,7 @@ export function Messages({ me }: { me: any }) {
                             : "Find a member by book or topic to send a message or file request."}
                         </p>
                         {dir === "from" && (
-                          <button className="pill sm" onClick={focusSearch}>
+                          <button className="pill sm" onClick={() => nav("/")}>
                             Find members
                           </button>
                         )}
@@ -3584,6 +3710,7 @@ export function Messages({ me }: { me: any }) {
             me={me}
             uid={uid}
             name={activeName}
+            initialAvatarUrl={contactMap.get(uid)?.avatar_url || null}
             contacts={contacts}
             infoOpen={infoOpen}
             onToggleInfo={setInfoOpen}
@@ -3594,13 +3721,7 @@ export function Messages({ me }: { me: any }) {
           />
         ) : (
           <main className="m-main">
-            <MessagesWelcome
-              received={needsMe}
-              onReview={() => {
-                setDir(toCount > 0 ? "to" : "from");
-                setTab("requests");
-              }}
-            />
+            <MessagesWelcome />
           </main>
         )}
       </section>

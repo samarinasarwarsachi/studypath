@@ -1,5 +1,6 @@
 // PATH: StudyPath/frontend/src/shared.tsx  (replace the whole file with this)
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { api, logout, SESSION_CLEARED_EVENT, useLoad } from './api';
 import './viewer.css';
@@ -479,6 +480,90 @@ export function Modal({ onClose, label, children }: { onClose: () => void; label
         {children}
       </div>
     </div>
+  );
+}
+
+/* ---- Shared theme-aligned confirmation popup (replaces browser window.confirm) ---- */
+export type ConfirmOptions = {
+  title: string;
+  message: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  danger?: boolean;
+};
+
+type ConfirmRequest = ConfirmOptions & { resolve: (ok: boolean) => void };
+const CONFIRM_EVENT = 'sp:confirm-modal';
+
+export function askConfirm(options: ConfirmOptions): Promise<boolean> {
+  return new Promise((resolve) => {
+    window.dispatchEvent(new CustomEvent<ConfirmRequest>(CONFIRM_EVENT, { detail: { ...options, resolve } }));
+  });
+}
+
+export function ConfirmModalHost() {
+  const [req, setReq] = useState<ConfirmRequest | null>(null);
+
+  useEffect(() => {
+    const onReq = (e: Event) => {
+      const detail = (e as CustomEvent<ConfirmRequest>).detail;
+      if (detail) setReq(detail);
+    };
+    window.addEventListener(CONFIRM_EVENT, onReq);
+    return () => window.removeEventListener(CONFIRM_EVENT, onReq);
+  }, []);
+
+  const answer = (ok: boolean) => {
+    const current = req;
+    setReq(null);
+    current?.resolve(ok);
+  };
+
+  useEffect(() => {
+    if (!req) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        answer(false);
+      }
+    };
+    document.addEventListener('keydown', onKey, true);
+    return () => document.removeEventListener('keydown', onKey, true);
+  }, [req]);
+
+  if (!req) return null;
+  return createPortal(
+    <div
+      className="modal sp-confirm-overlay"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) answer(false);
+      }}
+    >
+      <div className="mbox sp-confirm-box" role="alertdialog" aria-modal="true" aria-label={req.title}>
+        <div className="sp-confirm-head">
+          <span className="sp-confirm-spacer" />
+          <h3>{req.title}</h3>
+          <button type="button" className="sp-confirm-close" aria-label="Close" onClick={() => answer(false)}>
+            ×
+          </button>
+        </div>
+        <p className="sp-confirm-msg">{req.message}</p>
+        <div className="sp-confirm-acts">
+          <button type="button" className="sp-confirm-btn" onClick={() => answer(false)}>
+            {req.cancelLabel || 'Cancel'}
+          </button>
+          <button
+            type="button"
+            autoFocus
+            className={`sp-confirm-btn ${req.danger ? 'sp-confirm-btn--danger' : 'sp-confirm-btn--primary'}`}
+            onClick={() => answer(true)}
+          >
+            {req.confirmLabel || 'Confirm'}
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body,
   );
 }
 

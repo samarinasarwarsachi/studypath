@@ -86,8 +86,9 @@
 
 .nt-modal-acts {
   display: flex;
-  justify-content: flex-end;
-  gap: 8px;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
   margin-top: 18px;
 }
 

@@ -7,7 +7,7 @@ import { guessPaper } from './paperMeta';
 import { ActionMenu, Dropdown, FieldCombobox, type DropdownOption, type FieldGroup } from './Dropdown';
 import { mergeFieldGroups } from './researchFields';
 import { RenameItem, deleteItem } from './ResourceCard';
-import { Err, L, LoadError, Modal, Okay, SHARE_CONFIRM, ShareConsent, msgOf, openMyFile, prefetchMyFile, tagList } from './shared';
+import { Err, L, LoadError, Modal, Okay, SHARE_CONFIRM, ShareConsent, askConfirm, msgOf, openMyFile, prefetchMyFile, tagList } from './shared';
 import { Crumbs, ExternalDropDestination, FolderGlyph, FolderHero, FolderSelect, FolderTiles, dragProps, pathOf, useFolderBrowser, type Browser, type FolderView } from './Folders';
 import { Icon } from './icons';
 import './resources.css';
@@ -131,7 +131,11 @@ function PaperModal({ p, br, onClose, onChanged }: { p: Paper; br: Browser; onCl
   };
   const attach = async (file?: File) => {
     if (!file) return;
-    if (!window.confirm(SHARE_CONFIRM)) return;
+    if (!(await askConfirm({
+      title: 'Share this file?',
+      message: SHARE_CONFIRM,
+      confirmLabel: 'I have the right',
+    }))) return;
     setBusy(true);
     try {
       if (file.size > 20 * 1024 * 1024) {
@@ -153,7 +157,12 @@ function PaperModal({ p, br, onClose, onChanged }: { p: Paper; br: Browser; onCl
   const read = async () => { try { await openMyFile(p.id); setMsg(''); } catch (e) { setMsg(msgOf(e)); } };
   const deleteFile = async () => {
     if (!fileId) return;
-    if (hasFile && !window.confirm('Permanently delete this stored file? This cannot be undone.')) return;
+    if (hasFile && !(await askConfirm({
+      title: 'Delete stored file?',
+      message: 'Permanently delete this stored file? This cannot be undone.',
+      confirmLabel: 'Delete file',
+      danger: true,
+    }))) return;
     setBusy(true); setMsg(''); setStatus('');
     try {
       if (hasFile) {
@@ -468,7 +477,7 @@ export function Research(_props: { me?: any }) {
 
   const papers: Paper[] = useMemo(() => L(mine), [mine]);
   const br = useFolderBrowser('paper', 'My Research Papers', papers, rl);
-  const loading = mine === null;
+  const loading = mine === null || !br.loaded;
   const fieldGroups = useMemo(() => mergeFieldGroups(L(fieldRows).map((x: { name: string }) => x.name)), [fieldRows]);
 
   const [searchParams, setSearchParams] = useSearchParams();
@@ -597,7 +606,7 @@ export function Research(_props: { me?: any }) {
       ) : br.curId === null || searching ? (
         <div className="bk-head">
           <div>
-            <h1>Research Hub</h1>
+            <h1>Research</h1>
             <p>Organise papers into folders, cite in one click, and read your saved PDFs.</p>
           </div>
           <div className="bk-head__acts">
@@ -705,8 +714,10 @@ export function Research(_props: { me?: any }) {
       )}
 
       <LoadError e={loadErr || br.loadError} onRetry={() => { rl(); br.reloadFolders(); }} />
-      {loading && <p className="c" role="status">Loading your library…</p>}
-
+      {loading ? (
+        <p className="c" role="status">Loading your library…</p>
+      ) : (
+        <>
       {/* Section 1: Folders (Grid OR List) */}
       <FolderTiles
         br={br}
@@ -839,6 +850,8 @@ export function Research(_props: { me?: any }) {
             </div>
           )}
         </section>
+      )}
+        </>
       )}
 
       {dropPrompt && droppedFile && (

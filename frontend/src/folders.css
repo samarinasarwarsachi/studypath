@@ -59,7 +59,7 @@
 
 /* Delete confirmation modal */
 .fd-confirm-copy{margin:6px 0 16px;color:var(--ink2);font-size:14px;line-height:1.45}
-.fd-confirm-acts{display:flex;justify-content:flex-end;gap:8px}
+.fd-confirm-acts{display:flex;justify-content:center;gap:10px;flex-wrap:wrap}
 .fd-confirm-acts .pill{margin:0}
 .fd-drop-file{margin:-4px 0 12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fd-drop-option{display:grid;grid-template-columns:20px minmax(0,1fr);align-items:center;gap:12px;min-height:78px;padding:14px 16px;margin-top:10px;border:1.5px solid var(--line);border-radius:14px;background:var(--soft);cursor:pointer}

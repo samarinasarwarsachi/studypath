@@ -3,7 +3,7 @@ import React, { useState } from 'react';
 import { api } from './api';
 import { ActionMenu } from './Dropdown';
 import { dragProps } from './Folders';
-import { Err, Modal, msgOf, prefetchMyFile } from './shared';
+import { Err, Modal, askConfirm, msgOf, prefetchMyFile } from './shared';
 
 /* ONE card design for both Books and Research papers, so the two pages always look the same.
    Left: title, small info line, chips.   Right: ☆ star, Open & read, Details, and the "⋯" menu (Edit / Delete). */
@@ -64,7 +64,15 @@ export function RenameItem({ id, title, noun, onClose, onDone }: { id: number; t
 
 /** Delete from the card menu: the item goes, and so does its stored file (nothing is left behind). Returns false if the user said no. */
 export async function deleteItem(it: { id: number; title: string; has_file: boolean; file_id: number | string | null }): Promise<boolean> {
-  if (!window.confirm(`Delete "${it.title}"?${it.file_id ? '\n\nIts stored file is deleted too. This cannot be undone.' : ''}`)) return false;
+  const ok = await askConfirm({
+    title: `Delete "${it.title}"?`,
+    message: it.file_id
+      ? 'Its stored file is deleted too. This cannot be undone.'
+      : 'This item will be removed from your library.',
+    confirmLabel: 'Delete',
+    danger: true,
+  });
+  if (!ok) return false;
   if (it.file_id) {
     if (it.has_file) await api(`/items/${it.id}/file`, { method: 'DELETE' });
     // A file that someone else shared with me and I could not copy is not mine to delete; unlinking it above is enough.

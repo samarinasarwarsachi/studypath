@@ -44,7 +44,7 @@ const formatConversationSettings = (conv: any, meId: string, myName: string, oth
   const isLow = conv.user_low_id === meId;
   const mutedUntil = isLow ? conv.muted_until_low : conv.muted_until_high;
   return {
-    theme_id: conv.theme_id || 'default',
+    theme_id: 'default',
     quick_emoji: conv.quick_emoji || null,
     nickname_me: (isLow ? conv.nickname_low : conv.nickname_high) || null,
     nickname_other: (isLow ? conv.nickname_high : conv.nickname_low) || null,
@@ -76,6 +76,76 @@ const expiresAtFor = (conv: any): Date | null => {
 
 const isBlocked = (db, a, b) => db.one(
   'select 1 from blocks where (blocker_id = $1 and blocked_id = $2) or (blocker_id = $2 and blocked_id = $1)', [a, b]);
+
+const AVATAR_SELECT = `
+  af.id as avatar_file_id, af.storage_key as avatar_storage_key,
+  af.storage_provider as avatar_storage_provider, af.original_name as avatar_original_name,
+  af.mime_type as avatar_mime_type`;
+
+const AVATAR_URL_CACHE_MS = 5 * 60 * 1000;
+const avatarUrlCache = new Map<string, { url: string | null; expiresAt: number }>();
+
+async function attachAvatars<T extends Record<string, any>>(
+  list: T[],
+  viewerId: string,
+  storage?: AppDependencies['storage'],
+) {
+  const now = Date.now();
+  const inFlight = new Map<string, Promise<string | null>>();
+  const resolveUrl = (row: T): Promise<string | null> => {
+    if (!storage || !row.avatar_storage_key || !row.avatar_file_id) {
+      return Promise.resolve(null);
+    }
+    const key = `${row.avatar_file_id}:${viewerId}:${row.avatar_storage_key}`;
+    const cached = avatarUrlCache.get(key);
+    if (cached && cached.expiresAt > now) {
+      return Promise.resolve(cached.url);
+    }
+    let p = inFlight.get(key);
+    if (!p) {
+      p = createFileDeliveryUrl(
+        {
+          id: row.avatar_file_id,
+          storage_key: row.avatar_storage_key,
+          storage_provider: row.avatar_storage_provider,
+          original_name: row.avatar_original_name,
+          mime_type: row.avatar_mime_type,
+        },
+        viewerId,
+        storage,
+      )
+        .then((url) => {
+          avatarUrlCache.set(key, { url, expiresAt: Date.now() + AVATAR_URL_CACHE_MS });
+          if (avatarUrlCache.size > 1000) {
+            for (const [k, v] of avatarUrlCache) {
+              if (v.expiresAt <= Date.now()) avatarUrlCache.delete(k);
+            }
+          }
+          return url;
+        })
+        .catch((err) => {
+          console.warn('[messages] avatar url failed:', err?.message || err);
+          return null;
+        });
+      inFlight.set(key, p);
+    }
+    return p;
+  };
+  return Promise.all(
+    list.map(async (row) => {
+      const avatar_url = await resolveUrl(row);
+      const {
+        avatar_file_id: _id,
+        avatar_storage_key: _key,
+        avatar_storage_provider: _prov,
+        avatar_original_name: _name,
+        avatar_mime_type: _mime,
+        ...rest
+      } = row;
+      return { ...rest, avatar_url };
+    }),
+  );
+}
 
 /** A GIF is stored as a normal text message: "::gif::<https link>". Only GIPHY's own image hosts are accepted. */
 export const GIF_PREFIX = '::gif::';
@@ -162,6 +232,62 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
         order by username limit 20`, [req.user.id, v.like(q), q.toLowerCase()]));
   }));
 
+  // Search ONLY connected members (accepted DM conversations or accepted/completed resource requests) for the DM sidebar.
+  // Kept separate from /users/search and /items/search so the Home page search continues working unchanged.
+  r.get('/connections/search', wrap(async (req, res) => {
+    const q = v.str(req.query.q ?? '', { name: 'q', max: 100 });
+    if (!q) return res.json([]);
+    const list = await rows(
+      `with connected_peers as (
+         select c.peer_id as id, false as has_chat
+           from v_connections c
+          where c.user_id = $1
+         union
+         select case when cv.user_low_id = $1 then cv.user_high_id else cv.user_low_id end as id, true as has_chat
+           from conversations cv
+          where $1 in (cv.user_low_id, cv.user_high_id)
+            and cv.status = 'accepted'
+       ),
+       dedup as (
+         select id, bool_or(has_chat) as has_chat
+           from connected_peers
+          where id <> $1
+          group by id
+       )
+       select u.id, u.username, u.full_name, p.status_text as status, t.name as tier,
+              case when cv.user_low_id = $1 then cv.nickname_high else cv.nickname_low end as nickname_other,
+              d.has_chat,
+              ${AVATAR_SELECT}
+         from dedup d
+         join users u on u.id = d.id and u.status = 'active'
+         join user_profiles p on p.user_id = u.id
+         join membership_tiers t on t.id = p.tier_id
+         left join files af on af.id = p.avatar_file_id and af.deleted_at is null and af.status = 'ready'
+         left join conversations cv
+           on cv.user_low_id = least($1::uuid, u.id)
+          and cv.user_high_id = greatest($1::uuid, u.id)
+        where not exists (
+                select 1 from blocks b
+                 where (b.blocker_id = $1 and b.blocked_id = u.id)
+                    or (b.blocker_id = u.id and b.blocked_id = $1)
+              )
+          and (
+            u.username ilike $2
+            or coalesce(u.full_name, '') ilike $2
+            or coalesce(case when cv.user_low_id = $1 then cv.nickname_high else cv.nickname_low end, '') ilike $2
+          )
+        order by
+          (case when u.username ilike $3
+                  or coalesce(u.full_name, '') ilike $3
+                  or coalesce(case when cv.user_low_id = $1 then cv.nickname_high else cv.nickname_low end, '') ilike $3
+                then 0 else 1 end),
+          u.username
+        limit 50`,
+      [req.user.id, v.like(q), `${q.replace(/[\\%_]/g, '\\$&')}%`],
+    );
+    res.json(await attachAvatars(list, req.user.id, storage));
+  }));
+
   // Inbox: one row per ACCEPTED conversation, newest first, with unread flag (FR-33).
   // Message requests that are still waiting (or declined) live under /message-requests.
   r.get('/inbox', wrap(async (req, res) => {
@@ -194,7 +320,7 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
             case when c.user_low_id = $1 then c.last_delivered_low_at else c.last_delivered_high_at end,
             '-infinity'
           )`, [req.user.id]);
-    res.json(await rows(
+    const list = await rows(
       `select pr.partner_id, u.username, m.body, (m.file_id is not null) as attachment, m.attachment_mime, m.share_kind, m.created_at,
               (m.sender_id = $1) as mine,
               (m.sender_id <> $1 and m.created_at > coalesce(
@@ -202,10 +328,13 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
               (coalesce(case when c.user_low_id = $1 then c.muted_until_low else c.muted_until_high end, '-infinity'::timestamptz) > now()) as is_muted,
               coalesce(case when c.user_low_id = $1 then c.restricted_low else c.restricted_high end, false) as is_restricted,
               case when c.user_low_id = $1 then c.nickname_high else c.nickname_low end as nickname_other,
-              c.theme_id
+              'default' as theme_id,
+              ${AVATAR_SELECT}
          from conversations c
          cross join lateral (select case when c.user_low_id = $1 then c.user_high_id else c.user_low_id end as partner_id) pr
          join users u on u.id = pr.partner_id
+         left join user_profiles up on up.user_id = u.id
+         left join files af on af.id = up.avatar_file_id and af.deleted_at is null and af.status = 'ready'
          join lateral (select mm.*, ff.mime_type as attachment_mime from messages mm left join files ff on ff.id = mm.file_id
                         where mm.conversation_id = c.id and not mm.is_removed
                           and (mm.expires_at is null or mm.expires_at > now())
@@ -213,7 +342,8 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
         where $1 in (c.user_low_id, c.user_high_id) and c.status = 'accepted'
           and not exists (select 1 from blocks b where (b.blocker_id = $1 and b.blocked_id = pr.partner_id)
                                                     or (b.blocker_id = pr.partner_id and b.blocked_id = $1))
-        order by m.created_at desc, m.id desc limit 100`, [req.user.id]));
+        order by m.created_at desc, m.id desc limit 100`, [req.user.id]);
+    res.json(await attachAvatars(list, req.user.id, storage));
   }));
 
   // ---- Message requests -------------------------------------------------------------------
@@ -253,14 +383,16 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
               '-infinity'
             )`, [req.user.id]);
     }
-    res.json(await rows(
+    const list = await rows(
       `select pr.peer_id, u.username, t.name as tier, c.status, c.created_at,
-              m.body, (m.file_id is not null) as attachment, m.share_kind, m.created_at as sent_at
+              m.body, (m.file_id is not null) as attachment, m.share_kind, m.created_at as sent_at,
+              ${AVATAR_SELECT}
          from conversations c
          cross join lateral (select case when c.user_low_id = $1 then c.user_high_id else c.user_low_id end as peer_id) pr
          join users u on u.id = pr.peer_id
          join user_profiles p on p.user_id = u.id
          join membership_tiers t on t.id = p.tier_id
+         left join files af on af.id = p.avatar_file_id and af.deleted_at is null and af.status = 'ready'
          join lateral (select * from messages mm where mm.conversation_id = c.id and not mm.is_removed
                         order by mm.created_at asc, mm.id asc limit 1) m on true
         where $1 in (c.user_low_id, c.user_high_id)
@@ -268,23 +400,39 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
              or ($2 = 'from' and c.initiated_by = $1         and c.status in ('pending','declined')) )
           and not exists (select 1 from blocks b where (b.blocker_id = $1 and b.blocked_id = pr.peer_id)
                                                     or (b.blocker_id = pr.peer_id and b.blocked_id = $1))
-        order by c.created_at desc limit 100`, [req.user.id, dir]));
+        order by c.created_at desc limit 100`, [req.user.id, dir]);
+    res.json(await attachAvatars(list, req.user.id, storage));
   }));
 
   // State of my conversation with one person, including Messenger-style chat customization & privacy settings.
   r.get('/conversations/:uid', wrap(async (req, res) => {
     const other = v.uuid(req.params.uid, 'user id');
-    const conv = await one(
-      `select * from conversations
-        where user_low_id = least($1::uuid,$2::uuid) and user_high_id = greatest($1::uuid,$2::uuid)`, [req.user.id, other]);
-    const connected = !!(await one('select 1 from v_connections where user_id = $1 and peer_id = $2 limit 1', [req.user.id, other]));
-    const otherUser = await one('select username from users where id = $1', [other]);
+    const [conv, connectedRow, otherUser] = await Promise.all([
+      one(
+        `select * from conversations
+          where user_low_id = least($1::uuid,$2::uuid) and user_high_id = greatest($1::uuid,$2::uuid)`,
+        [req.user.id, other],
+      ),
+      one('select 1 from v_connections where user_id = $1 and peer_id = $2 limit 1', [req.user.id, other]),
+      one(
+        `select u.username, ${AVATAR_SELECT}
+           from users u
+           left join user_profiles up on up.user_id = u.id
+           left join files af on af.id = up.avatar_file_id and af.deleted_at is null and af.status = 'ready'
+          where u.id = $1`,
+        [other],
+      ),
+    ]);
+    const connected = !!connectedRow;
     const otherName = otherUser?.username || 'Member';
+    const [withAvatar] = otherUser ? await attachAvatars([otherUser], req.user.id, storage) : [{ avatar_url: null }];
+    const other_avatar_url = withAvatar?.avatar_url || null;
     if (!conv) {
       return res.json({
         status: connected ? 'accepted' : 'none',
         i_started: false,
         connected,
+        other_avatar_url,
         settings: {
           theme_id: 'default',
           quick_emoji: null,
@@ -305,34 +453,37 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
         latest_pinned: null,
       });
     }
-    const pinnedMeta = await one(
-      `select count(*)::int as n from messages
-        where conversation_id = $1 and pinned_at is not null and not is_removed
-          and (expires_at is null or expires_at > now())`,
-      [conv.id],
-    );
-    const latestPinned = await one(
-      `select m.id, m.sender_id, u.username as sender_name, m.body, m.share_kind,
-              coalesce(fr.display_name, f.original_name) as attachment_name,
-              m.created_at, m.pinned_at
-         from messages m
-         join users u on u.id = m.sender_id
-         left join files f on f.id = m.file_id and f.deleted_at is null and f.status = 'ready'
-         left join lateral (
-           select r.display_name from public.file_references r
-            where r.file_id = m.file_id and r.user_id = $2
-              and r.reference_kind = 'dm' and r.source_id = m.id::text
-            limit 1
-         ) fr on true
-        where m.conversation_id = $1 and m.pinned_at is not null and not m.is_removed
-          and (m.expires_at is null or m.expires_at > now())
-        order by m.pinned_at desc, m.id desc limit 1`,
-      [conv.id, req.user.id],
-    );
+    const [pinnedMeta, latestPinned] = await Promise.all([
+      one(
+        `select count(*)::int as n from messages
+          where conversation_id = $1 and pinned_at is not null and not is_removed
+            and (expires_at is null or expires_at > now())`,
+        [conv.id],
+      ),
+      one(
+        `select m.id, m.sender_id, u.username as sender_name, m.body, m.share_kind,
+                coalesce(fr.display_name, f.original_name) as attachment_name,
+                m.created_at, m.pinned_at
+           from messages m
+           join users u on u.id = m.sender_id
+           left join files f on f.id = m.file_id and f.deleted_at is null and f.status = 'ready'
+           left join lateral (
+             select r.display_name from public.file_references r
+              where r.file_id = m.file_id and r.user_id = $2
+                and r.reference_kind = 'dm' and r.source_id = m.id::text
+              limit 1
+           ) fr on true
+          where m.conversation_id = $1 and m.pinned_at is not null and not m.is_removed
+            and (m.expires_at is null or m.expires_at > now())
+          order by m.pinned_at desc, m.id desc limit 1`,
+        [conv.id, req.user.id],
+      ),
+    ]);
     res.json({
       status: conv.status,
       i_started: conv.initiated_by === req.user.id,
       connected,
+      other_avatar_url,
       settings: formatConversationSettings(conv, req.user.id, req.user.username, otherName),
       pinned_count: pinnedMeta?.n || 0,
       latest_pinned: latestPinned || null,
@@ -370,9 +521,6 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
       const params: any[] = [conv.id];
       const add = (col: string, val: any) => { params.push(val); sets.push(`${col} = $${params.length}`); };
 
-      if (body.theme_id !== undefined) {
-        add('theme_id', v.oneOf(body.theme_id, CHAT_THEME_IDS, 'theme_id'));
-      }
       if (body.quick_emoji !== undefined) {
         const emoji = body.quick_emoji === null || body.quick_emoji === ''
           ? null
@@ -749,39 +897,43 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
     const rawEmoji = req.body?.emoji;
     const emoji = rawEmoji === null || rawEmoji === undefined || String(rawEmoji).trim() === ''
       ? null
-      : v.str(rawEmoji, { name: 'Emoji', min: 1, max: 32 });
-    const message = await one(
-      `select m.id, m.is_removed, m.expires_at from messages m
-        join conversations c on c.id = m.conversation_id
-       where m.id = $1 and $2 in (c.user_low_id, c.user_high_id)`,
-      [id, req.user.id],
-    );
-    if (!message || message.is_removed) notFound('Message');
-    if (message.expires_at && new Date(message.expires_at).getTime() <= Date.now()) notFound('Message');
-
-    if (!emoji) {
-      await query('delete from message_reactions where message_id = $1 and user_id = $2', [id, req.user.id]);
-    } else {
-      const existing = await one(
-        'select emoji from message_reactions where message_id = $1 and user_id = $2',
+      : v.str(rawEmoji, { name: 'Emoji', min: 1, max: 32 }).normalize('NFC');
+    const reactions = await tx(async t => {
+      const message = await t.one(
+        `select m.id, m.is_removed, m.expires_at from messages m
+          join conversations c on c.id = m.conversation_id
+         where m.id = $1 and $2 in (c.user_low_id, c.user_high_id)
+         for update of m`,
         [id, req.user.id],
       );
-      if (existing?.emoji === emoji) {
-        await query('delete from message_reactions where message_id = $1 and user_id = $2', [id, req.user.id]);
+      if (!message || message.is_removed) notFound('Message');
+      if (message.expires_at && new Date(message.expires_at).getTime() <= Date.now()) notFound('Message');
+
+      if (!emoji) {
+        await t.query('delete from message_reactions where message_id = $1 and user_id = $2', [id, req.user.id]);
       } else {
-        await query(
-          `insert into message_reactions(message_id, user_id, emoji)
-           values ($1,$2,$3)
-           on conflict (message_id, user_id) do update
-             set emoji = excluded.emoji, created_at = now()`,
-          [id, req.user.id, emoji],
+        const existing = await t.one(
+          'select emoji from message_reactions where message_id = $1 and user_id = $2',
+          [id, req.user.id],
         );
+        const existingEmoji = existing?.emoji ? String(existing.emoji).normalize('NFC') : null;
+        if (existingEmoji === emoji) {
+          await t.query('delete from message_reactions where message_id = $1 and user_id = $2', [id, req.user.id]);
+        } else {
+          await t.query(
+            `insert into message_reactions(message_id, user_id, emoji)
+             values ($1,$2,$3)
+             on conflict (message_id, user_id) do update
+               set emoji = excluded.emoji, created_at = now()`,
+            [id, req.user.id, emoji],
+          );
+        }
       }
-    }
-    const reactions = await rows(
-      'select user_id, emoji from message_reactions where message_id = $1 order by created_at',
-      [id],
-    );
+      return t.rows(
+        'select distinct on (user_id) user_id, emoji from message_reactions where message_id = $1 order by user_id, created_at desc',
+        [id],
+      );
+    });
     res.json({ ok: true, reactions });
   }));
 
@@ -1156,13 +1308,16 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
 
   // My Connections (FR-53)
   r.get('/connections', wrap(async (req, res) => {
-    res.json(await rows(
-      `select u.id, u.username, u.full_name, p.status_text as status, t.name as tier
+    const list = await rows(
+      `select u.id, u.username, u.full_name, p.status_text as status, t.name as tier,
+              ${AVATAR_SELECT}
          from v_connections c
          join users u on u.id = c.peer_id
          join user_profiles p on p.user_id = u.id
          join membership_tiers t on t.id = p.tier_id
-        where c.user_id = $1 order by u.username`, [req.user.id]));
+         left join files af on af.id = p.avatar_file_id and af.deleted_at is null and af.status = 'ready'
+        where c.user_id = $1 order by u.username`, [req.user.id]);
+    res.json(await attachAvatars(list, req.user.id, storage));
   }));
 
   return r;
