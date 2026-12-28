@@ -464,3 +464,8 @@
 .courses-search-status { margin: 8px 2px; color: var(--ink2); font-size: 14px; }
 /* The question opened from a notification */
 .talk__thread.is-focused { background: color-mix(in srgb, var(--pill) 10%, transparent); border-radius: 12px; }
+
+/* Every playlist card is the same size: two-line titles, one-line channel names. */
+.book-row a.card { margin: 0; flex: 1; box-sizing: border-box; }
+.book-row a.card b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; line-height: 1.35; min-height: 2.7em; }
+.book-row a.card small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 1.5em; }

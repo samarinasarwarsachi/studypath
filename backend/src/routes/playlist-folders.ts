@@ -22,7 +22,8 @@ export default function playlistFolderRoutes() {
   r.get('/playlist-folders', wrap(async (req, res) => {
     const [folders, items] = await Promise.all([
       rows('select id, name from playlist_folders where user_id = $1 order by lower(name)', [req.user.id]),
-      rows(`select i.folder_id, p.id, p.course_id, p.title, p.thumbnail_url, p.view_count, c.name as creator
+      rows(`select i.folder_id, p.id, p.course_id, p.title, p.thumbnail_url, p.view_count, c.name as creator,
+                   i.is_favorite
               from playlist_folder_items i
               join playlist_folders f on f.id = i.folder_id
               join playlists p on p.id = i.playlist_id
@@ -61,6 +62,16 @@ export default function playlistFolderRoutes() {
     if (!playlist) notFound('Playlist');
     await query('insert into playlist_folder_items(folder_id, playlist_id) values ($1,$2) on conflict do nothing', [id, playlistId]);
     await query('insert into user_courses(user_id, course_id) values ($1,$2) on conflict do nothing', [req.user.id, playlist.course_id]);
+    res.json({ ok: true });
+  }));
+
+  r.patch('/playlist-folders/:id/playlists/:playlistId', wrap(async (req, res) => {
+    const id = v.id(req.params.id);
+    const playlistId = v.id(req.params.playlistId);
+    await ownFolder(id, req.user.id);
+    const done = await query('update playlist_folder_items set is_favorite = $3 where folder_id = $1 and playlist_id = $2',
+      [id, playlistId, req.body?.favorite === true]);
+    if (!done.rowCount) notFound('Playlist');
     res.json({ ok: true });
   }));
 
