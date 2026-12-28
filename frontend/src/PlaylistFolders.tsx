@@ -1,6 +1,6 @@
 // Student-named folders of saved playlists: the "Add to Collection" dialog and the collection list.
-import React, { useEffect, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { api } from "./api";
 import { Card } from "./PlaylistRow";
 import { Icon } from "./icons";
@@ -334,14 +334,44 @@ function ExploreFolder({ folder, reload, onBack }: { folder: Folder; reload: () 
 }
 
 /** Folder tiles side by side (same look as Books); a folder's playlists show only after opening it. */
-export function CollectionFolders() {
+export function CollectionFolders({ oneRow = false }: { oneRow?: boolean }) {
   const { folders, error, load } = useFolders();
   const [params, setParams] = useSearchParams();
-  if (error) return <p className="err">{error}</p>;
-  if (!folders) return <p role="status">Loading your collection…</p>;
+  const [grid, setGrid] = useState<HTMLDivElement | null>(null);
+  const [columns, setColumns] = useState(0);
+  // With oneRow, count how many tiles the grid fits on one line, again whenever it resizes.
+  useLayoutEffect(() => {
+    if (!oneRow || !grid) return;
+    const measure = () => setColumns(getComputedStyle(grid).gridTemplateColumns.split(" ").length);
+    measure();
+    const watcher = new ResizeObserver(measure);
+    watcher.observe(grid);
+    return () => watcher.disconnect();
+  }, [oneRow, grid]);
+
+  // The one-line version draws its own heading, so "See all" can sit beside it.
+  const titled = (body: React.ReactNode, more = false) =>
+    !oneRow ? (
+      <>{body}</>
+    ) : (
+      <>
+        {more ? (
+          <div className="courses-sec-head">
+            <h2>My Personal Collection</h2>
+            <Link className="pill alt sm" to="/courses?see=saved">See all</Link>
+          </div>
+        ) : (
+          <h2>My Personal Collection</h2>
+        )}
+        {body}
+      </>
+    );
+
+  if (error) return titled(<p className="err">{error}</p>);
+  if (!folders) return titled(<p role="status">Loading your collection…</p>);
 
   if (!folders.length)
-    return (
+    return titled(
       <div className="card c">
         <p>Your collection is empty. Open a playlist and choose “+ Add to Collection”.</p>
       </div>
@@ -363,10 +393,11 @@ export function CollectionFolders() {
   if (open)
     return <FolderView key={open.id} folder={open} reload={load} onBack={() => go(null)} onExplore={() => go(open.id, true)} />;
 
-  return (
+  const shown = oneRow && columns ? folders.slice(0, columns) : folders;
+  return titled(
     <div className="fd-section">
-      <div className="fd-grid">
-        {folders.map((f) => (
+      <div className="fd-grid" ref={setGrid}>
+        {shown.map((f) => (
           <div key={f.id} className="fd-tile fd-tile--muted">
             <button type="button" className="fd-tile__open" onClick={() => go(f.id)}>
               <span className="fd-icon collection-icon" aria-hidden="true"><FolderGlyph /></span>
@@ -378,6 +409,7 @@ export function CollectionFolders() {
           </div>
         ))}
       </div>
-    </div>
+    </div>,
+    shown.length < folders.length
   );
 }

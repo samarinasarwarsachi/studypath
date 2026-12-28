@@ -22,12 +22,15 @@ export default function Lectures({
   onCount,
   video,
   question,
+  comment,
 }: {
   playlistId: number;
   onCount?: (count: number) => void;
   /** Opened from a link: show this lecture and this question. */
   video?: string | null;
   question?: number | null;
+  /** Opened from a notification: show this comment. */
+  comment?: number | null;
 }) {
   const [list, setList] = useState<Lecture[] | null>(null);
   const [current, setCurrent] = useState<string | null>(null);
@@ -150,7 +153,7 @@ export default function Lectures({
 
       {current && (
         <div className="lectures__talk">
-          <Discussion key={current} playlistId={playlistId} videoId={current} focus={question} />
+          <Discussion key={current} playlistId={playlistId} videoId={current} focus={question} commentFocus={comment} />
         </div>
       )}
       <small className="lectures__legal">

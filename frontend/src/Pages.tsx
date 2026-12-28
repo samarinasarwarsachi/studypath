@@ -1728,6 +1728,10 @@ export function Notifications() {
 
     if (x.question_id) return "/questions/" + x.question_id;
 
+    if (x.comment_id && x.course_id) {
+      return `/courses/${x.course_id}?playlist=${x.playlist_id}&video=${encodeURIComponent(x.video_id)}&comment=${x.comment_id}`;
+    }
+
     if (x.actor_id && x.message_id) {
       return `/messages/${x.actor_id}?message_id=${encodeURIComponent(x.message_id)}`;
     }
@@ -2933,8 +2937,7 @@ export function Courses() {
       </section>
 
       {/* 1. My Personal Collection */}
-      <h2>My Personal Collection</h2>
-      <CollectionFolders />
+      <CollectionFolders oneRow />
 
       {/* 2. Continue watching */}
       <h2>Continue watching</h2>
@@ -3103,16 +3106,23 @@ export function Course() {
   return (
     <div className="courses-page">
       <div className="page-hero">
-        <div className="page-hero__info">
-          <h1>{open ? selected.title : d?.course?.title || "Course"}</h1>
-          <p>
-            {open
-              ? totalVideos !== null
-                ? `${totalVideos} ${totalVideos === 1 ? "video" : "videos"}`
-                : "Playlist videos"
-              : d?.course?.description ||
-                "Select a playlist to explore Q&A and related study topics."}
-          </p>
+        <div className="fd-hero__lead">
+          {open && (
+            <button type="button" className="fd-hero__back" onClick={() => navigate(-1)}>
+              ← Back
+            </button>
+          )}
+          <div className="page-hero__info">
+            <h1>{open ? selected.title : d?.course?.title || "Course"}</h1>
+            <p>
+              {open
+                ? totalVideos !== null
+                  ? `${totalVideos} ${totalVideos === 1 ? "video" : "videos"}`
+                  : "Playlist videos"
+                : d?.course?.description ||
+                  "Select a playlist to explore Q&A and related study topics."}
+            </p>
+          </div>
         </div>
 
         <div className="page-hero__actions">
@@ -3135,13 +3145,6 @@ export function Course() {
               <button
                 type="button"
                 className="pill alt sm"
-                onClick={() => navigate(-1)}
-              >
-                Back
-              </button>
-              <button
-                type="button"
-                className="pill alt sm"
                 onClick={() => show({ topic })}
               >
                 Choose another playlist
@@ -3153,6 +3156,7 @@ export function Course() {
               onCount={setVideoCount}
               video={params.get("video")}
               question={Number(params.get("question")) || null}
+              comment={Number(params.get("comment")) || null}
             />
           </>
         )}

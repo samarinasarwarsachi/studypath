@@ -283,7 +283,10 @@ function Composer({
   );
 }
 
-function useList(path: string) {
+const withoutAvatars = (list: any[]) => JSON.stringify(list, (key, value) => (key === "avatar_url" ? undefined : value));
+
+/** refreshMs: also ask again on this interval, so other students' posts appear without a reload. */
+function useList(path: string, refreshMs?: number) {
   const [list, setList] = useState<any[]>([]);
   const [error, setError] = useState("");
   const latest = useRef(path);
@@ -293,6 +296,17 @@ function useList(path: string) {
     if (latest.current === path) { setList(r); setError(""); }
   }).catch((e: any) => setError(e.message));
   useEffect(() => { load(); }, [path]);
+  useEffect(() => {
+    if (!refreshMs) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      api(path).then((r: any) => {
+        // Avatar links can differ on every request; keep the old list unless something else changed.
+        if (latest.current === path) setList((old) => (withoutAvatars(old) === withoutAvatars(r) ? old : r));
+      }).catch(() => {});
+    }, refreshMs);
+    return () => window.clearInterval(timer);
+  }, [path, refreshMs]);
   const send = (url: string, method: string, body?: object) =>
     api(url, { method, body }).then(async (r: any) => { await load(); return r; });
   return { list, error, send };
@@ -305,13 +319,17 @@ type Kind = "comment" | "question" | "answer" | "reply";
 type Send = (url: string, method: string, body?: object) => Promise<any>;
 
 const childrenOf = (kind: Kind, node: any): any[] => (kind === "question" ? node.answers : node.replies) || [];
+const holds = (node: any, id: number): boolean =>
+  (node.replies || []).some((c: any) => Number(c.id) === id || holds(c, id));
+
 const childKind: Record<Kind, Kind> = { comment: "comment", question: "answer", answer: "reply", reply: "reply" };
 
 /** One thread. Comments and Q&A share it, so they look and behave the same. */
 function ThreadNode({
-  kind, node, depth, path, send, activeReply, setActiveReply, answerId, note, onReplyPosted, focused = false,
+  kind, node, depth, path, send, activeReply, setActiveReply, answerId, note, onReplyPosted, focused = false, commentFocus,
 }: {
   focused?: boolean;
+  commentFocus?: number | null;
   kind: Kind;
   node: any;
   depth: number;
@@ -323,7 +341,9 @@ function ThreadNode({
   note?: React.ReactNode;
   onReplyPosted?: () => void;
 }) {
-  const [expanded, setExpanded] = useState(focused);
+  // Also open a thread that has the linked comment somewhere under it.
+  const leadsToFocus = !!commentFocus && holds(node, commentFocus);
+  const [expanded, setExpanded] = useState(focused || leadsToFocus);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!focused) return;
@@ -332,6 +352,7 @@ function ThreadNode({
     const timer = window.setTimeout(() => box.current?.scrollIntoView({ behavior: "smooth", block: "center" }), 600);
     return () => window.clearTimeout(timer);
   }, [focused]);
+  useEffect(() => { if (leadsToFocus) setExpanded(true); }, [commentFocus]);
   const replies = childrenOf(kind, node);
   const count = kind === "comment" && depth === 0 ? countComments(replies) : replies.length;
   const noun = kind === "question" ? "answer" : "reply";
@@ -426,6 +447,8 @@ function ThreadNode({
                 activeReply={activeReply}
                 setActiveReply={setActiveReply}
                 answerId={ownAnswer}
+                commentFocus={commentFocus}
+                focused={childKind[kind] === "comment" && Number(child.id) === commentFocus}
                 onReplyPosted={() => {
                   if (depth === 0) setExpanded(true);
                   onReplyPosted?.();
@@ -448,9 +471,11 @@ function ThreadNode({
   );
 }
 
-function Comments({ videoId }: { videoId: string }) {
+function Comments({ videoId, playlistId, focus }: { videoId: string; playlistId: number; focus?: number | null }) {
   const path = `/videos/${encodeURIComponent(videoId)}/comments`;
-  const { list, error, send } = useList(path);
+  const { list, error, send: request } = useList(path, 5000);
+  // The server notes the playlist so a reply notification can link back to it.
+  const send: Send = (url, method, body) => request(url, method, url === path ? { ...body, playlist_id: playlistId } : body);
   const [activeReply, setActiveReply] = useState<string | null>(null);
   const total = countComments(list);
   return (
@@ -462,6 +487,7 @@ function Comments({ videoId }: { videoId: string }) {
         {!list.length && <p className="talk__empty">No comments yet.</p>}
         {list.map((c) => (
           <ThreadNode key={c.id} kind="comment" node={c} depth={0} path={path} send={send}
+            focused={Number(c.id) === focus} commentFocus={focus}
             activeReply={activeReply} setActiveReply={setActiveReply} />
         ))}
       </div>
@@ -480,7 +506,7 @@ function Questions({ playlistId, videoId, focus }: { playlistId: number; videoId
     const timer = window.setTimeout(() => setSearch(typed.trim()), 300);
     return () => window.clearTimeout(timer);
   }, [typed]);
-  const { list, error, send } = useList(`${base}?q=${encodeURIComponent(search)}&status=${status}${focus ? `&focus=${focus}` : ""}`);
+  const { list, error, send } = useList(`${base}?q=${encodeURIComponent(search)}&status=${status}${focus ? `&focus=${focus}` : ""}`, 5000);
   return (
     <div className="talk__panel">
       <h3>Q&amp;A</h3>
@@ -536,10 +562,10 @@ function Questions({ playlistId, videoId, focus }: { playlistId: number; videoId
   );
 }
 
-export default function Discussion({ playlistId, videoId, focus }: { playlistId: number; videoId: string; focus?: number | null }) {
+export default function Discussion({ playlistId, videoId, focus, commentFocus }: { playlistId: number; videoId: string; focus?: number | null; commentFocus?: number | null }) {
   return (
     <div className="talk">
-      <Comments videoId={videoId} />
+      <Comments videoId={videoId} playlistId={playlistId} focus={commentFocus} />
       <Questions playlistId={playlistId} videoId={videoId} focus={focus} />
     </div>
   );

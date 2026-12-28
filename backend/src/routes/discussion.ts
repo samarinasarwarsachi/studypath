@@ -1,6 +1,6 @@
 // StudyPath's own comments and Q&A under a lecture. Nothing here is sent to YouTube.
 import { Router } from 'express';
-import { one, rows, query } from '../db.js';
+import { one, rows, query, tx } from '../db.js';
 import { wrap, notFound, bad, HttpError } from '../middleware/errors.js';
 import { limit, byUser } from '../middleware/limits.js';
 import * as v from '../middleware/validate.js';
@@ -102,8 +102,19 @@ export default function discussionRoutes(deps?: Partial<Pick<AppDependencies, 's
     const body = v.str(req.body?.body, { name: 'Comment', min: 1, max: 1000 });
     const parent = req.body?.parent_id ? v.id(req.body.parent_id) : null;
     if (!(await one('select 1 from playlist_videos where video_id = $1 limit 1', [videoId]))) notFound('Lecture');
-    if (parent && !(await one('select 1 from video_comments where id = $1 and video_id = $2', [parent, videoId]))) notFound('Comment');
-    await query('insert into video_comments(video_id, user_id, body, parent_id) values ($1,$2,$3,$4)', [videoId, req.user.id, body, parent]);
+    const playlist = req.body?.playlist_id ? v.id(req.body.playlist_id) : null;
+    const repliedTo = parent ? await one('select user_id from video_comments where id = $1 and video_id = $2', [parent, videoId]) : null;
+    if (parent && !repliedTo) notFound('Comment');
+    await tx(async t => {
+      const comment = await t.one('insert into video_comments(video_id, user_id, body, parent_id) values ($1,$2,$3,$4) returning id', [videoId, req.user.id, body, parent]);
+      // 'new_answer' is reused: the notification type list has no separate value for comment replies.
+      if (repliedTo && repliedTo.user_id !== req.user.id) {
+        await t.query(
+          `insert into notifications(user_id, actor_id, type, message, comment_id, playlist_id)
+           values ($1,$2,'new_answer',$3,$4,(select playlist_id from playlist_videos where playlist_id = $5 and video_id = $6 limit 1))`,
+          [repliedTo.user_id, req.user.id, `${req.user.username} replied to your comment`, comment.id, playlist, videoId]);
+      }
+    });
     res.status(201).json({ ok: true });
   }));
 
