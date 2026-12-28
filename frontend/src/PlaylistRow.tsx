@@ -6,7 +6,7 @@ import "./lectures.css";
 export const views = (n: any) =>
   n ? new Intl.NumberFormat("en", { notation: "compact" }).format(Number(n)) + " views on first lecture" : "";
 
-function Card({ p }: { p: any }) {
+export function Card({ p }: { p: any }) {
   // A saved course without a playlist yet still gets a card.
   return (
     <Link className="card" to={p.id ? `/courses/${p.course_id}?playlist=${p.id}` : `/courses/${p.course_id}`}>

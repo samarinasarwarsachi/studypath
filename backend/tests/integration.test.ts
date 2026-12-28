@@ -1077,11 +1077,12 @@ test(
           body: { body: "Thanks, got it" },
         })
       ).status,
-      201,
+      400,
+      "no answering your own question",
     );
     const full = (await call("GET", `/questions/${q.data.id}`, { token: b }))
       .data;
-    assert.equal(full.answers.length, 2);
+    assert.equal(full.answers.length, 1);
     assert.equal(full.question.username, "alice_1");
     assert.equal(
       (
@@ -1089,7 +1090,7 @@ test(
           token: b,
         })
       ).data[0].answers,
-      2,
+      1,
       "answer_count trigger",
     );
 
@@ -2200,11 +2201,12 @@ test(
           body: { body: "Thanks, got it" },
         })
       ).status,
-      201,
+      400,
+      "no answering your own question",
     );
     const full = (await call("GET", `/questions/${q.data.id}`, { token: b }))
       .data;
-    assert.equal(full.answers.length, 2);
+    assert.equal(full.answers.length, 1);
     assert.equal(full.question.username, "alice_1");
     assert.equal(
       (
@@ -2212,7 +2214,7 @@ test(
           token: b,
         })
       ).data[0].answers,
-      2,
+      1,
       "answer_count trigger",
     );
 
@@ -3244,7 +3246,7 @@ test(
     assert.equal(
       (await call("GET", `/questions/${U.question}`, { token: a })).data.answers
         .length,
-      1,
+      0,
       "removed answer hidden",
     );
     assert.equal(
@@ -3253,7 +3255,7 @@ test(
           token: a,
         })
       ).data[0].answers,
-      1,
+      0,
       "count trigger follows removal",
     );
 

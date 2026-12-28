@@ -1,6 +1,6 @@
 // StudyPath's own comments and Q&A under a lecture. Nothing here is sent to YouTube.
 import { Router } from 'express';
-import { one, rows, query } from '../db.js';
+import { one, rows, query, tx } from '../db.js';
 import { wrap, notFound, bad, HttpError } from '../middleware/errors.js';
 import { limit, byUser } from '../middleware/limits.js';
 import * as v from '../middleware/validate.js';
@@ -102,8 +102,19 @@ export default function discussionRoutes(deps?: Partial<Pick<AppDependencies, 's
     const body = v.str(req.body?.body, { name: 'Comment', min: 1, max: 1000 });
     const parent = req.body?.parent_id ? v.id(req.body.parent_id) : null;
     if (!(await one('select 1 from playlist_videos where video_id = $1 limit 1', [videoId]))) notFound('Lecture');
-    if (parent && !(await one('select 1 from video_comments where id = $1 and video_id = $2', [parent, videoId]))) notFound('Comment');
-    await query('insert into video_comments(video_id, user_id, body, parent_id) values ($1,$2,$3,$4)', [videoId, req.user.id, body, parent]);
+    const playlist = req.body?.playlist_id ? v.id(req.body.playlist_id) : null;
+    const repliedTo = parent ? await one('select user_id from video_comments where id = $1 and video_id = $2', [parent, videoId]) : null;
+    if (parent && !repliedTo) notFound('Comment');
+    await tx(async t => {
+      const comment = await t.one('insert into video_comments(video_id, user_id, body, parent_id) values ($1,$2,$3,$4) returning id', [videoId, req.user.id, body, parent]);
+      // 'new_answer' is reused: the notification type list has no separate value for comment replies.
+      if (repliedTo && repliedTo.user_id !== req.user.id) {
+        await t.query(
+          `insert into notifications(user_id, actor_id, type, message, comment_id, playlist_id)
+           values ($1,$2,'new_answer',$3,$4,(select playlist_id from playlist_videos where playlist_id = $5 and video_id = $6 limit 1))`,
+          [repliedTo.user_id, req.user.id, `${req.user.username} replied to your comment`, comment.id, playlist, videoId]);
+      }
+    });
     res.status(201).json({ ok: true });
   }));
 
@@ -130,8 +141,11 @@ export default function discussionRoutes(deps?: Partial<Pick<AppDependencies, 's
     const search = v.str(req.query.q ?? '', { name: 'Search', max: 200 }).trim();
     const status = v.oneOf(req.query.status ?? 'all', ['all', 'answered', 'unanswered'], 'status');
     const admin = req.user.role === 'admin';
+    const focus = req.query.focus ? v.id(req.query.focus) : null;
     const rawQuestions = await rows(
       `select q.id, q.body, q.created_at, u.username, q.author_id = $4 as mine, (q.author_id = $4 or $5) as can_delete,
+              (select count(*)::int from question_votes qv where qv.question_id = q.id and qv.vote = 1) as likes,
+              coalesce((select qv.vote from question_votes qv where qv.question_id = q.id and qv.user_id = $4), 0)::int as my_vote,
               q.playlist_id = $1 and q.video_id is not distinct from $2 as this_lecture,
               f.id as avatar_file_id, f.storage_key as avatar_storage_key,
               f.storage_provider as avatar_storage_provider, f.original_name as avatar_original_name,
@@ -147,8 +161,10 @@ export default function discussionRoutes(deps?: Partial<Pick<AppDependencies, 's
                    else q.playlist_id in (select id from playlists where course_id = (select course_id from playlists where id = $1))
                     and (t.text ilike $6 or to_tsvector('english', t.text) @@ websearch_to_tsquery('english', $3)) end
           and ($7 = 'all' or ($7 = 'answered') = exists (select 1 from answers where question_id = q.id and not is_removed))
-        order by this_lecture desc, q.id desc limit 50`,
-      [playlistId, videoId, search, req.user.id, admin, v.like(search), status]);
+        -- A linked question first, then most thumbs up (when searching, this lecture's matches first).
+        order by (q.id = $8::bigint) desc nulls last, ($3 <> '' and q.playlist_id = $1 and q.video_id = $2) desc nulls last,
+                 likes desc, q.id desc limit 50`,
+      [playlistId, videoId, search, req.user.id, admin, v.like(search), status, focus]);
     const rawAnswers = await rows(
       `select a.id, a.question_id, a.body, a.created_at, u.username, a.author_id = $2 as mine,
               (a.author_id = $2 or $3) as can_delete,
@@ -166,11 +182,32 @@ export default function discussionRoutes(deps?: Partial<Pick<AppDependencies, 's
         group by a.id, u.username, f.id, f.storage_key, f.storage_provider, f.original_name, f.mime_type
         order by avg(x.rating) desc nulls last, a.created_at desc`,
       [rawQuestions.map(q => q.id), req.user.id, admin]);
-    const [questions, answers] = await Promise.all([
+    const rawReplies = await rows(
+      `select m.id, m.answer_id, m.parent_id, m.body, m.created_at, m.edited_at, u.username,
+              m.user_id = $2 as mine, (m.user_id = $2 or $3) as can_delete,
+              f.id as avatar_file_id, f.storage_key as avatar_storage_key,
+              f.storage_provider as avatar_storage_provider, f.original_name as avatar_original_name,
+              f.mime_type as avatar_mime_type
+         from answer_replies m
+         join users u on u.id = m.user_id
+         left join user_profiles up on up.user_id = u.id
+         left join files f on f.id = up.avatar_file_id and f.deleted_at is null and f.status = 'ready'
+        where m.answer_id = any($1::bigint[])
+        order by m.id`,
+      [rawAnswers.map(a => a.id), req.user.id, admin]);
+    const [questions, answers, replies] = await Promise.all([
       attachAvatars(rawQuestions, req.user.id, storage),
       attachAvatars(rawAnswers, req.user.id, storage),
+      attachAvatars(rawReplies, req.user.id, storage),
     ]);
-    res.json(questions.map(q => ({ ...q, answers: answers.filter(a => a.question_id === q.id) })));
+    // A reply hangs under its parent reply, or directly under the answer.
+    const byId = new Map<number, any>(replies.map((m: any) => [m.id, { ...m, replies: [] }]));
+    const top = new Map<number, any[]>();
+    for (const m of byId.values()) {
+      if (m.parent_id) byId.get(m.parent_id)?.replies.push(m);
+      else top.set(m.answer_id, [...(top.get(m.answer_id) ?? []), m]);
+    }
+    res.json(questions.map(q => ({ ...q, answers: answers.filter(a => a.question_id === q.id).map(a => ({ ...a, replies: top.get(a.id) ?? [] })) })));
   }));
 
   r.post('/playlists/:id/videos/:videoId/questions', limit({ max: 30, key: byUser }), wrap(async (req, res) => {
@@ -199,6 +236,44 @@ export default function discussionRoutes(deps?: Partial<Pick<AppDependencies, 's
         where id = $1 and author_id = $2 and video_id is not null and not is_removed`,
       [v.id(req.params.id), req.user.id, body.slice(0, 200), body]);
     if (!done.rowCount) notFound('Question');
+    res.json({ ok: true });
+  }));
+
+  r.put('/video-questions/:id/vote', limit({ max: 200, key: byUser }), wrap(async (req, res) => {
+    const id = v.id(req.params.id);
+    const vote = req.body?.vote;
+    if (![-1, 0, 1].includes(vote)) bad('Vote must be -1, 0 or 1');
+    if (!(await one('select 1 from questions where id = $1 and not is_removed', [id]))) notFound('Question');
+    if (vote === 0) await query('delete from question_votes where question_id = $1 and user_id = $2', [id, req.user.id]);
+    else await query(
+      `insert into question_votes(question_id, user_id, vote) values ($1,$2,$3)
+       on conflict (question_id, user_id) do update set vote = excluded.vote`, [id, req.user.id, vote]);
+    res.json({ ok: true });
+  }));
+
+  r.post('/answers/:id/replies', limit({ max: 60, key: byUser }), wrap(async (req, res) => {
+    const id = v.id(req.params.id);
+    const body = v.str(req.body?.body, { name: 'Reply', min: 1, max: 1000 });
+    const parent = req.body?.parent_id ? v.id(req.body.parent_id) : null;
+    if (!(await one(`select 1 from answers a join questions q on q.id = a.question_id
+                      where a.id = $1 and not a.is_removed and not q.is_removed`, [id]))) notFound('Answer');
+    if (parent && !(await one('select 1 from answer_replies where id = $1 and answer_id = $2', [parent, id]))) notFound('Reply');
+    await query('insert into answer_replies(answer_id, parent_id, user_id, body) values ($1,$2,$3,$4)', [id, parent, req.user.id, body]);
+    res.status(201).json({ ok: true });
+  }));
+
+  r.patch('/answer-replies/:id', wrap(async (req, res) => {
+    const body = v.str(req.body?.body, { name: 'Reply', min: 1, max: 1000 });
+    const done = await query('update answer_replies set body = $3, edited_at = now() where id = $1 and user_id = $2',
+      [v.id(req.params.id), req.user.id, body]);
+    if (!done.rowCount) notFound('Reply');
+    res.json({ ok: true });
+  }));
+
+  r.delete('/answer-replies/:id', wrap(async (req, res) => {
+    const done = await query('delete from answer_replies where id = $1 and (user_id = $2 or $3)',
+      [v.id(req.params.id), req.user.id, req.user.role === 'admin']);
+    if (!done.rowCount) notFound('Reply');
     res.json({ ok: true });
   }));
 

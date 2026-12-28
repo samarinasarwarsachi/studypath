@@ -5,6 +5,7 @@ import meRoutes from './me.js';
 import discussionRoutes from './discussion.js';
 import courseRoutes from './courses.js';
 import qaRoutes from './qa.js';
+import playlistFolderRoutes from './playlist-folders.js';
 import aiRoutes from './ai.js';
 import resourceRoutes from './resources.js';
 import rankingRoutes from './ranking.js';
@@ -34,6 +35,7 @@ export default function buildRouter(deps: AppDependencies) {
   api.use(courseRoutes());
     api.use(discussionRoutes(deps));
   api.use(qaRoutes(deps));
+  api.use(playlistFolderRoutes());
   api.use(aiRoutes());
   api.use(resourceRoutes(deps));
   api.use(rankingRoutes());

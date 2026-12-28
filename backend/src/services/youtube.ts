@@ -209,7 +209,7 @@ async function searchAndSave(subject: string, course: any, userId: string): Prom
   const used = await one(
     `select count(*)::int as n from youtube_search_log where user_id = $1 and created_at > now() - interval '1 day'`, [userId]);
   if (used.n >= config.youtube.userDailySearches) {
-    throw new HttpError(429, 'You have used your new-subject searches for today. Earlier courses still work.', 'SEARCH_LIMIT');
+    throw new HttpError(429, 'No courses found for this yet. Try again tomorrow.', 'SEARCH_LIMIT');
   }
   await query('insert into youtube_search_log(user_id) values ($1)', [userId]);
   const [parent, found] = await Promise.all([course ? subject : mainCourse(subject), searchPlaylists(subject)]);

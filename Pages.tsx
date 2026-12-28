@@ -1,0 +1,4344 @@
+import { THEMES, applyTheme, getSavedThemeId } from "./themes";
+import type { ThemeDefinition } from "./themes";
+import React, { useState, useEffect, useRef, useMemo } from "react";
+import {
+  Link,
+  useParams, Navigate,
+  useNavigate,
+  useLocation,
+  useSearchParams,
+} from "react-router-dom";
+import {
+  api,
+  logout,
+  useLoad,
+  validateMultipartFile,
+  type MultipartCategory,
+} from "./api";
+import {
+  MultipartUploadStatus,
+  useMultipartUpload,
+} from "./MultipartUploadControl";
+import { GOALS } from "./content";
+import Landing from "./Landing";
+import Lectures from "./Lectures";
+import { CollectionFolders, CollectionButton } from "./PlaylistFolders";
+import { BookRow, OneRow, PlaylistCards, views } from "./PlaylistRow";
+import lampFinal from "./assets/lamp_final.png";
+import { Icon } from "./icons";
+import {
+  Okay,
+  RECENT_READS_EVENT,
+  REQ_LABEL,
+  Reliability,
+  TierBadge,
+  getRecentReads,
+  NOTIFICATIONS_READ_EVENT,
+  msgOf,
+  openMyFile,
+  openNoteFile,
+  prefetchMyFile,
+  prefetchNoteFile,
+  useRequestStatus,
+  type RecentReadEntry,
+} from "./shared";
+
+const L = (x: any): any[] => (Array.isArray(x) ? x : []);
+const TIME_ZONE_OPTIONS: string[] = (() => {
+  try {
+    const values = (Intl as any).supportedValuesOf?.("timeZone");
+    return Array.isArray(values) ? values : ["Asia/Dhaka", "UTC", "America/New_York", "Europe/London"];
+  } catch {
+    return ["Asia/Dhaka", "UTC", "America/New_York", "Europe/London"];
+  }
+})();
+const ago = (d: string | number | Date) => {
+  const m = Math.round((Date.now() - new Date(d).getTime()) / 6e4);
+  return m < 60
+    ? m + " min ago"
+    : m < 1440
+      ? Math.round(m / 60) + "h ago"
+      : Math.round(m / 1440) + "d ago";
+};
+const Err = ({ e }: { e?: string }) => (e ? <p className="err">{e}</p> : null);
+const Back = () => {
+  const n = useNavigate();
+  return (
+    <button className="ci" onClick={() => n(-1)}>
+      ‹
+    </button>
+  );
+};
+const Modal = ({
+  onClose,
+  children,
+}: {
+  onClose: () => void;
+  children: React.ReactNode;
+}) => (
+  <div className="modal">
+    <div className="mbox">
+      <button className="ci" onClick={onClose}>
+        ‹
+      </button>
+      {children}
+    </div>
+  </div>
+);
+
+type MenuItem = {
+  label: string;
+  icon: string;
+  onClick: () => void;
+  danger?: boolean;
+};
+const KebabMenu = ({ items }: { items: MenuItem[] }) => {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: Event) => {
+      if (ref.current && !ref.current.contains(e.target as Node))
+        setOpen(false);
+    };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("touchstart", close);
+    document.addEventListener("keydown", esc);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("touchstart", close);
+      document.removeEventListener("keydown", esc);
+    };
+  }, [open]);
+  return (
+    <div
+      ref={ref}
+      className="kebab"
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      }}
+    >
+      <button
+        type="button"
+        className="kebab__trigger"
+        aria-label="More options"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+      >
+        ⋮
+      </button>
+      {open && (
+        <div role="menu" className="kebab__menu">
+          {items.map((it) => (
+            <button
+              key={it.label}
+              type="button"
+              role="menuitem"
+              className={`kebab__item${it.danger ? " is-danger" : ""}`}
+              onClick={() => {
+                setOpen(false);
+                it.onClick();
+              }}
+            >
+              <span>{it.icon}</span>
+              {it.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+const ConfirmModal = ({
+  title,
+  message,
+  confirmLabel = "Delete",
+  busy,
+  error,
+  onConfirm,
+  onClose,
+}: {
+  title: string;
+  message: React.ReactNode;
+  confirmLabel?: string;
+  busy?: boolean;
+  error?: string;
+  onConfirm: () => void;
+  onClose: () => void;
+}) => (
+  <Modal onClose={() => !busy && onClose()}>
+    <h3>{title}</h3>
+    <p style={{ fontSize: 14, color: "var(--ink2)", marginBottom: 12 }}>
+      {message}
+    </p>
+    <Err e={error} />
+    <div className="row2" style={{ marginTop: 20 }}>
+      <button className="pill alt" onClick={onClose} disabled={busy}>
+        Cancel
+      </button>
+      <button className="pill danger" onClick={onConfirm} disabled={busy}>
+        {busy ? "Deleting…" : confirmLabel}
+      </button>
+    </div>
+  </Modal>
+);
+
+const wordCount = (s: string) => (s.trim() ? s.trim().split(/\s+/).length : 0);
+const Search = ({
+  v,
+  set,
+  ph,
+  onEnter,
+}: {
+  v: string;
+  set: (value: string) => void;
+  ph: string;
+  onEnter?: () => void;
+}) => (
+  <div className="search">
+    <input
+      value={v}
+      placeholder={ph}
+      onChange={(e) => set(e.target.value)}
+      onKeyDown={(e) => e.key === "Enter" && onEnter && onEnter()}
+    />
+    <span>🔍</span>
+  </div>
+);
+const Tiles = ({ list, to }: { list: any; to: (item: any) => string }) => (
+  <div className="grid">
+    {L(list).map((c) => (
+      <Link key={c.id || c.title} className="tile" to={to(c)}>
+        {c.title}
+      </Link>
+    ))}
+  </div>
+);
+const Av = ({ n }: { n?: string }) => (
+  <div className="av">
+    {(n || "?").slice(0, 2).replace(/^./, (c) => c.toUpperCase())}
+  </div>
+);
+// Goals strip (logged-in Home). Data comes from content
+const Goals = () => (
+  <div className="goals">
+    {GOALS.map((g: any) => (
+      <div key={g.id} className="goal">
+        <span>{g.icon}</span>
+        <b>{g.label}</b>
+      </div>
+    ))}
+  </div>
+);
+
+// Your own picture: save it as src/assets/lamp.png (or .webp / .jpg / .svg) and it replaces
+// the drawing below automatically. Delete the file to go back to the drawing.
+const lampSrc = lampFinal;
+const Lamp = () =>
+  lampSrc ? (
+    <img className="lamp-img" src={lampSrc} alt="" />
+  ) : (
+    <svg width="120" height="120" viewBox="0 0 120 120">
+      <path d="M70 6c-22 0-36 14-36 30h72c0-16-14-30-36-30z" fill="#1d2a22" />
+      <ellipse cx="70" cy="36" rx="30" ry="6" fill="#f2b64c" />
+      <path
+        d="M104 34V16c0-8-6-12-16-12"
+        stroke="#1d2a22"
+        strokeWidth="5"
+        fill="none"
+      />
+      <path d="M104 34v70" stroke="#1d2a22" strokeWidth="5" />
+      <rect x="88" y="104" width="30" height="6" rx="3" fill="#1d2a22" />
+      <circle cx="52" cy="66" r="9" fill="#111" />
+      <path d="M42 100c0-18 6-26 12-26s12 8 12 26z" fill="#111" />
+      <rect x="30" y="82" width="16" height="10" rx="2" fill="#e8b84a" />
+    </svg>
+  );
+
+const paperStyle = (p: string, c: string) => ({
+  backgroundColor:
+    c === "peach" ? "#fdd8a8" : c === "blue" ? "#8fd3f6" : "#fff",
+  backgroundImage:
+    p === "plain"
+      ? "none"
+      : p === "grid"
+        ? "linear-gradient(#bfe0e0 1px,transparent 1px),linear-gradient(90deg,#bfe0e0 1px,transparent 1px)"
+        : "linear-gradient(#e6b8c0 1px,transparent 1px),linear-gradient(90deg,#e6b8c0 1px,transparent 1px)",
+  backgroundSize: p === "grid" ? "24px 24px" : "6px 6px",
+});
+const COV = [
+  "linear-gradient(#0e3b5c,#1b6a8f)",
+  "linear-gradient(#ff6b4a,#4b3f8f)",
+  "linear-gradient(#2e5a2e,#9c3b1b)",
+  "linear-gradient(#e8d8a8,#5a9a6a)",
+  "linear-gradient(#222,#a33)",
+  "#7a5c8f",
+];
+
+/* ---------- Landing / auth ---------- */
+// The page lives in Landing.tsx, the sign in/up popup in AuthModal.tsx.
+export const Auth = (
+  props: Omit<React.ComponentProps<typeof Landing>, "lamp">,
+) => <Landing {...props} lamp={<Lamp />} />;
+
+/* ---------- Home ---------- */
+function homeLocalTodayIso() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function homeTodoTime(hhmm: string | null) {
+  if (!hhmm) return "";
+  const [hStr, mStr] = hhmm.split(":");
+  const h = Number(hStr);
+  const m = Number(mStr);
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return hhmm;
+  const suffix = h >= 12 ? "PM" : "AM";
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${h12}:${String(m).padStart(2, "0")} ${suffix}`;
+}
+
+function homeNoteDate(iso: string | null, todayIso: string) {
+  if (!iso) return "";
+  const dt = new Date(iso);
+  if (isNaN(dt.getTime())) return "";
+  const noteDay = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate());
+  const [ty, tm, td] = todayIso.split("-").map(Number);
+  const todayDay = new Date(ty, tm - 1, td);
+  const diffDays = Math.round((todayDay.getTime() - noteDay.getTime()) / 86400000);
+  if (diffDays === 0) return "Today";
+  if (diffDays === 1) return "Yesterday";
+  if (diffDays > 1 && diffDays < 7) {
+    return dt.toLocaleDateString(undefined, { weekday: "long" });
+  }
+  return dt.toLocaleDateString(undefined, { day: "numeric", month: "short" });
+}
+
+export function Home({ me }: { me: any }) {
+  const n = useNavigate();
+  const [q, setQ] = useState("");
+  const [kindF, setKindF] = useState<"all" | "book" | "paper" | "note" | "course">("all");
+  const [holders, setHolders] = useState<any[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [busyReqKey, setBusyReqKey] = useState<string | null>(null);
+  const [searchMsg, setSearchMsg] = useState("");
+  const [searchErr, setSearchErr] = useState("");
+  const [busyTodoId, setBusyTodoId] = useState<number | null>(null);
+  const [recentReads, setRecentReads] = useState<RecentReadEntry[]>(() => getRecentReads());
+
+  const [continueRaw] = useLoad("/continue-learning");
+  const [booksRaw] = useLoad("/items?kind=book");
+  const [papersRaw] = useLoad("/items?kind=paper");
+  const [todosRaw, rlTodos] = useLoad("/todos");
+  const [notesRaw] = useLoad("/notes");
+  const [inbox] = useLoad("/inbox");
+  const [conns] = useLoad("/connections");
+  const reqs = useRequestStatus();
+
+  const displayName = me?.full_name || me?.username || "Student";
+  const streak = Number(me?.streak || 0);
+  const continueList = L(continueRaw);
+  const latestWatch = continueList[0] ?? null;
+  const allTodos = L(todosRaw);
+
+  useEffect(() => {
+    const sync = () => setRecentReads(getRecentReads());
+    sync();
+    window.addEventListener(RECENT_READS_EVENT, sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener(RECENT_READS_EVENT, sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, []);
+
+  const continueReadingItems = useMemo(() => {
+    const byId = new Map<number, any>();
+    [...L(booksRaw), ...L(papersRaw)].forEach((item: any) => {
+      if (item?.has_file) byId.set(Number(item.id), item);
+    });
+    const out: any[] = [];
+    for (const r of recentReads) {
+      const hit = byId.get(r.id);
+      if (hit) out.push(hit);
+      if (out.length >= 4) break;
+    }
+    return out;
+  }, [booksRaw, papersRaw, recentReads]);
+
+  const contactSet = useMemo(() => {
+    const s = new Set<string>();
+    L(inbox).forEach((c: any) => s.add(c.partner_id));
+    L(conns).forEach((c: any) => s.add(c.id));
+    return s;
+  }, [inbox, conns]);
+
+  const term = q.trim();
+  const isBackendSearchKind = kindF === "all" || kindF === "book" || kindF === "paper";
+
+  const searchItems = async (
+    searchTerm: string,
+    filterKind: "all" | "book" | "paper" | "note" | "course",
+  ) => {
+    if (filterKind === "note" || filterKind === "course") return [];
+    const look = (kind: "book" | "paper"): Promise<any[]> =>
+      api(
+        "/items/search?" +
+          new URLSearchParams({ kind, q: searchTerm }).toString(),
+      )
+        .then((r) => L(r).map((x: any) => ({ ...x, kind })))
+        .catch((): any[] => []);
+
+    const [b, p] = await Promise.all([
+      filterKind === "paper" ? Promise.resolve([]) : look("book"),
+      filterKind === "book" ? Promise.resolve([]) : look("paper"),
+    ]);
+    return [...b, ...p];
+  };
+
+  useEffect(() => {
+    if (term.length < 2 || !isBackendSearchKind) {
+      setHolders([]);
+      setSearching(false);
+      return;
+    }
+
+    let live = true;
+    setSearching(true);
+    const timer = setTimeout(async () => {
+      try {
+        const found = await searchItems(term, kindF);
+        if (live) setHolders(found);
+      } finally {
+        if (live) setSearching(false);
+      }
+    }, 300);
+
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [term, kindF, isBackendSearchKind]);
+
+  const onSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (term.length < 2 || !isBackendSearchKind) {
+      setHolders([]);
+      return;
+    }
+    setSearching(true);
+    try {
+      const found = await searchItems(term, kindF);
+      setHolders(found);
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  const owners = useMemo(() => {
+    const m = new Map<
+      string,
+      {
+        owner_id: string;
+        username: string;
+        tier: string;
+        rated: number;
+        pct: number | null;
+        items: any[];
+      }
+    >();
+
+    holders.forEach((h: any) => {
+      const entry = m.get(h.owner_id) ?? {
+        owner_id: h.owner_id,
+        username: h.username,
+        tier: h.tier,
+        rated: h.rated_count ?? 0,
+        pct: h.accuracy_pct ?? null,
+        items: [] as any[],
+      };
+      entry.items.push(h);
+      m.set(h.owner_id, entry);
+    });
+    return [...m.values()];
+  }, [holders]);
+
+  const requestItem = async (h: any) => {
+    const key = `h${h.kind}${h.resource_id}${h.owner_id}`;
+    if (busyReqKey === key) return;
+    setBusyReqKey(key);
+    setSearchErr("");
+    setSearchMsg("");
+    try {
+      await api("/requests", {
+        method: "POST",
+        body: { resource_id: h.resource_id, owner_id: h.owner_id },
+      });
+      reqs.mark(h.resource_id, h.owner_id);
+      setSearchMsg(
+        `File request sent to ${h.username}. Track it under Messages > Requests.`,
+      );
+    } catch (err) {
+      setSearchErr(msgOf(err));
+    } finally {
+      setBusyReqKey(null);
+    }
+  };
+
+  const todayIso = useMemo(
+    () => allTodos.find((t: any) => t.user_today)?.user_today || homeLocalTodayIso(),
+    [allTodos],
+  );
+
+  const todayTodos = useMemo(() => {
+    const isOverdue = (t: any) => {
+      if (t.done || !t.due_date) return false;
+      if (t.due_at) return new Date(t.due_at).getTime() < Date.now();
+      return t.due_date < todayIso;
+    };
+    const isToday = (t: any) =>
+      t.due_date === todayIso || (Boolean(t.daily_reset) && !t.due_date);
+
+    return allTodos
+      .filter((t: any) => isOverdue(t) || isToday(t))
+      .sort((a: any, b: any) => {
+        if (Boolean(a.done) !== Boolean(b.done)) return a.done ? 1 : -1;
+        if (a.due_date && b.due_date && a.due_date !== b.due_date) {
+          return String(a.due_date).localeCompare(String(b.due_date));
+        }
+        if (a.due_time && !b.due_time) return -1;
+        if (!a.due_time && b.due_time) return 1;
+        if (a.due_time && b.due_time && a.due_time !== b.due_time) {
+          return String(a.due_time).localeCompare(String(b.due_time));
+        }
+        return Number(b.id) - Number(a.id);
+      })
+      .slice(0, 4);
+  }, [allTodos, todayIso]);
+
+  const recentNotes = useMemo(() => {
+    return [...L(notesRaw)]
+      .sort(
+        (a: any, b: any) =>
+          new Date(b.updated_at || b.created_at || 0).getTime() -
+          new Date(a.updated_at || a.created_at || 0).getTime(),
+      )
+      .slice(0, 4);
+  }, [notesRaw]);
+
+  const toggleTodo = async (t: any) => {
+    if (busyTodoId === t.id) return;
+    setBusyTodoId(t.id);
+    try {
+      await api("/todos/" + t.id, {
+        method: "PATCH",
+        body: { done: !t.done },
+      });
+      rlTodos();
+    } catch {
+      /* ignore silent inline toggle errors */
+    } finally {
+      setBusyTodoId(null);
+    }
+  };
+
+  const openNoteFromHome = (note: any) => {
+    if (note.has_file) {
+      void openNoteFile(note.id).catch(() => n("/notes"));
+      return;
+    }
+    n("/notes/edit/" + note.id, { state: { from: "/" } });
+  };
+
+  return (
+    <div className="home-page">
+      {/* Banner (unchanged features & theme palette) */}
+      <section className="home-hero">
+        <div className="home-hero__body">
+          <h1>Welcome {displayName}</h1>
+          <p>
+            {me?.bio ||
+              "Pick up where you left off — explore courses, organize notes, and keep your study flow steady."}
+          </p>
+          <div className="home-hero__meta">
+            <span className="home-streak">
+              🔥{" "}
+              {streak > 0 ? `${streak}-day streak` : "Start your streak today"}
+            </span>
+            <Link className="pill alt sm" to="/profile">
+              Visit My Profile
+            </Link>
+          </div>
+        </div>
+        <div className="home-hero__art" aria-hidden="true">
+          <span className="home-hero__cone" />
+          <Lamp />
+        </div>
+      </section>
+
+      {/* Messages search bar directly after welcome banner */}
+      <form
+        className="home-search-pill"
+        onSubmit={(e) => {
+          void onSearch(e);
+        }}
+      >
+        <Icon n="search" s={18} />
+        <input
+          value={q}
+          placeholder="Find members by book, paper or topic"
+          aria-label="Find members by the books and research papers they have"
+          onChange={(e) => {
+            setQ(e.target.value);
+            if (!e.target.value.trim()) {
+              setSearchMsg("");
+              setSearchErr("");
+            }
+          }}
+        />
+        {q && (
+          <button
+            type="button"
+            aria-label="Clear search"
+            onClick={() => {
+              setQ("");
+              setHolders([]);
+              setSearchMsg("");
+              setSearchErr("");
+            }}
+          >
+            <Icon n="x" s={16} />
+          </button>
+        )}
+      </form>
+
+      {/* Always-visible Search Results Box */}
+      <section className="home-search-results" aria-label="Search results">
+        <div className="home-kinds" role="group" aria-label="What to search">
+          {(
+            [
+              ["all", "All"],
+              ["book", "Books"],
+              ["paper", "Papers"],
+              ["note", "Notes"],
+              ["course", "Course"],
+            ] as const
+          ).map(([k, label]) => (
+            <button
+              key={k}
+              type="button"
+              aria-pressed={kindF === k}
+              className={kindF === k ? "on" : ""}
+              onClick={() => setKindF(k)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <Okay text={searchMsg} />
+        <Err e={searchErr} />
+
+        {!term ? (
+          <p className="home-search-empty">
+            Your search results will appear here. Search for a book, research paper, or topic above.
+          </p>
+        ) : term.length < 2 ? (
+          <div className="home-search-label">Keep typing…</div>
+        ) : kindF === "note" ? (
+          <p className="home-search-empty">
+            Notes search will be added soon.
+          </p>
+        ) : kindF === "course" ? (
+          <p className="home-search-empty">
+            Course search will be added soon.
+          </p>
+        ) : (
+          <>
+            <div className="home-search-label">
+              {searching
+                ? "Searching books and papers…"
+                : `Members who have “${term}”`}
+            </div>
+            {!searching && owners.length === 0 ? (
+              <p className="home-search-empty">
+                No member with an open profile has a matching{" "}
+                {kindF === "book"
+                  ? "book"
+                  : kindF === "paper"
+                    ? "research paper"
+                    : "book or research paper"}
+                . Try another title, author, topic or keyword.
+              </p>
+            ) : (
+              <div className="home-hold-grid">
+                {owners.map((o) => (
+                  <div className="home-hold" key={o.owner_id}>
+                    <div className="home-hold__top">
+                      <Av n={o.username} />
+                      <div className="home-hold__who">
+                        <b>{o.username}</b>
+                        <span>
+                          <TierBadge name={o.tier} />
+                          <Reliability pct={o.pct} rated={o.rated} />
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className="pill sm"
+                        title={
+                          contactSet.has(o.owner_id)
+                            ? "Open chat"
+                            : "Send a message request"
+                        }
+                        onClick={() =>
+                          n("/messages/" + o.owner_id, {
+                            state: { name: o.username },
+                          })
+                        }
+                      >
+                        {contactSet.has(o.owner_id) ? "Chat" : "Message"}
+                      </button>
+                    </div>
+                    <div className="home-hold__items">
+                      {o.items.map((h: any) => {
+                        const st = reqs.statusOf(h.resource_id, h.owner_id);
+                        const key = `h${h.kind}${h.resource_id}${h.owner_id}`;
+                        const meta = [
+                          h.author,
+                          h.field,
+                          h.publication_name,
+                          h.year,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ");
+                        return (
+                          <div className="home-hold__item" key={key}>
+                            <div className="home-hold__what" title={h.title}>
+                              <span>{h.title}</span>
+                              {meta && <small>{meta}</small>}
+                            </div>
+                            <button
+                              type="button"
+                              className="pill alt sm"
+                              disabled={!!st || busyReqKey === key}
+                              onClick={() => {
+                                void requestItem(h);
+                              }}
+                            >
+                              {st ? REQ_LABEL[st] : "Request file"}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+      </section>
+
+      {/* 4-card compact dashboard row */}
+      <section className="home-cards" aria-label="Study overview">
+        {/* Card 1: Continue watching */}
+        <div className="home-card">
+          <div className="home-card__head">
+            <h2>Continue watching</h2>
+            <Link className="home-card__link" to="/courses">
+              Courses
+            </Link>
+          </div>
+          {latestWatch ? (
+            <Link
+              className="home-watch"
+              to={`/courses/${latestWatch.course_id}?playlist=${latestWatch.id}`}
+            >
+              <div className="home-watch__thumb">
+                {latestWatch.thumbnail_url && (
+                  <>
+                    <img src={latestWatch.thumbnail_url} alt="" />
+                    <span className="home-watch__scrim" aria-hidden="true" />
+                  </>
+                )}
+                <span className="home-watch__play" aria-hidden="true">
+                  <Icon n="play" s={20} />
+                </span>
+              </div>
+              <b className="home-watch__title">{latestWatch.title}</b>
+              <span className="home-watch__sub">
+                {latestWatch.creator || "Resume playlist"}
+              </span>
+            </Link>
+          ) : (
+            <Link className="home-watch" to="/courses">
+              <div className="home-watch__thumb">
+                <span className="home-watch__play" aria-hidden="true">
+                  <Icon n="play" s={20} />
+                </span>
+              </div>
+              <b className="home-watch__title">
+                {continueRaw === null ? "Loading playlist…" : "Start watching a course"}
+              </b>
+              <span className="home-watch__sub">
+                Browse playlists and video lectures
+              </span>
+            </Link>
+          )}
+        </div>
+
+        {/* Card 2: Continue reading */}
+        <div className="home-card">
+          <div className="home-card__head">
+            <h2>Continue reading</h2>
+            <span className="home-card__links">
+              <Link className="home-card__link" to="/books">
+                Books
+              </Link>
+              <span className="home-card__dot" aria-hidden="true">·</span>
+              <Link className="home-card__link" to="/research">
+                Papers
+              </Link>
+            </span>
+          </div>
+          {booksRaw === null && papersRaw === null ? (
+            <p className="home-card__empty">Loading library…</p>
+          ) : continueReadingItems.length === 0 ? (
+            <p className="home-card__empty">
+              Books &amp; papers opened in the PDF reader appear here.
+            </p>
+          ) : (
+            <div className="home-list">
+              {continueReadingItems.map((item: any) => (
+                <button
+                  key={`${item.kind}-${item.id}`}
+                  type="button"
+                  className="home-note-row"
+                  onMouseEnter={() => prefetchMyFile(item.id)}
+                  onClick={() => {
+                    void openMyFile(item.id).catch(() => {});
+                  }}
+                >
+                  <Icon
+                    n={item.kind === "paper" ? "flask" : "book"}
+                    s={15}
+                    className="home-note__icon"
+                  />
+                  <span className="home-note__title">{item.title}</span>
+                  <span className="home-list__meta">
+                    {item.kind === "paper" ? "Paper" : "Book"}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Card 3: Today's to-do */}
+        <div className="home-card">
+          <div className="home-card__head">
+            <h2>Today&apos;s to-do</h2>
+            <Link className="home-card__link" to="/todos">
+              Open list
+            </Link>
+          </div>
+          {todosRaw === null ? (
+            <p className="home-card__empty">Loading tasks…</p>
+          ) : todayTodos.length === 0 ? (
+            <p className="home-card__empty">Nothing scheduled for today.</p>
+          ) : (
+            <div className="home-list">
+              {todayTodos.map((t: any) => {
+                const overdue =
+                  !t.done &&
+                  Boolean(t.due_date) &&
+                  (t.due_at
+                    ? new Date(t.due_at).getTime() < Date.now()
+                    : t.due_date < todayIso);
+                const rightLabel = t.done
+                  ? "Done"
+                  : overdue
+                    ? "Overdue"
+                    : t.due_time
+                      ? homeTodoTime(t.due_time)
+                      : "Today";
+
+                return (
+                  <div
+                    key={t.id}
+                    className={`home-todo-row${t.done ? " is-done" : ""}`}
+                  >
+                    <button
+                      type="button"
+                      className={`home-todo__check${t.done ? " is-done" : ""}`}
+                      aria-label={
+                        t.done
+                          ? `Mark "${t.text}" pending`
+                          : `Mark "${t.text}" complete`
+                      }
+                      aria-pressed={Boolean(t.done)}
+                      disabled={busyTodoId === t.id}
+                      onClick={() => {
+                        void toggleTodo(t);
+                      }}
+                    >
+                      {t.done && <Icon n="check" s={12} />}
+                    </button>
+                    <Link className="home-todo__text" to="/todos">
+                      {t.text}
+                    </Link>
+                    <span
+                      className={`home-list__meta${overdue ? " is-overdue" : ""}`}
+                    >
+                      {rightLabel}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Card 4: Recent notes */}
+        <div className="home-card">
+          <div className="home-card__head">
+            <h2>Recent notes</h2>
+            <Link className="home-card__link" to="/notes">
+              All notes
+            </Link>
+          </div>
+          {notesRaw === null ? (
+            <p className="home-card__empty">Loading notes…</p>
+          ) : recentNotes.length === 0 ? (
+            <p className="home-card__empty">No notes created yet.</p>
+          ) : (
+            <div className="home-list">
+              {recentNotes.map((note: any) => (
+                <button
+                  key={note.id}
+                  type="button"
+                  className="home-note-row"
+                  onMouseEnter={() => {
+                    if (note.has_file) prefetchNoteFile(note.id);
+                  }}
+                  onClick={() => openNoteFromHome(note)}
+                >
+                  <Icon n="note" s={15} className="home-note__icon" />
+                  <span className="home-note__title">
+                    {note.title || "Untitled note"}
+                  </span>
+                  <span className="home-list__meta">
+                    {homeNoteDate(note.updated_at || note.created_at, todayIso)}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+/* ---------- Profile ---------- */
+const TIER_MEDAL: Record<string, string> = {
+  Bronze: "🥉",
+  Silver: "🥈",
+  Golden: "🥇",
+};
+
+export function Profile({
+  me,
+  setMe,
+  onAvatarError,
+}: {
+  me: any;
+  setMe: (profile: any) => void;
+  onAvatarError?: (failedUrl: string) => void;
+}) {
+  const [ed, setEd] = useState(false);
+  const [f, setF] = useState<{
+    full_name?: string;
+    username?: string;
+    bio?: string;
+    status?: string;
+  }>({});
+  const [er, setEr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const multipart = useMultipartUpload();
+  const [usernameAvailable, setUsernameAvailable] = useState<boolean | null>(
+    null,
+  );
+  const [usernameChecking, setUsernameChecking] = useState(false);
+  const [usernameInvalid, setUsernameInvalid] = useState(false);
+  const [avatarCropSrc, setAvatarCropSrc] = useState("");
+  const [failedAvatarUrl, setFailedAvatarUrl] = useState("");
+  const [avatarCropFile, setAvatarCropFile] = useState<File | null>(null);
+  const [avatarZoom, setAvatarZoom] = useState(1);
+  const [avatarX, setAvatarX] = useState(50);
+  const [avatarY, setAvatarY] = useState(50);
+  const [avatarImageReady, setAvatarImageReady] = useState(false);
+  const avatarCropImage = useRef<HTMLImageElement | null>(null);
+  const avatarCropCanvas = useRef<HTMLCanvasElement | null>(null);
+  const avatarPointers = useRef(new Map<number, { x: number; y: number }>());
+  const avatarPinch = useRef<{ distance: number; zoom: number } | null>(null);
+
+  useEffect(() => {
+    if (!avatarCropSrc) return;
+    return () => URL.revokeObjectURL(avatarCropSrc);
+  }, [avatarCropSrc]);
+
+  const [mem, refreshMembership, membershipError] = useLoad("/membership", [], true);
+  const [myCourses] = useLoad("/my-courses");
+  const [myBooks] = useLoad("/items?kind=book");
+  const [myPapers] = useLoad("/items?kind=paper");
+  const [myNotes] = useLoad("/notes");
+  useEffect(() => {
+    if (!ed || !me) {
+      setUsernameAvailable(null);
+      setUsernameChecking(false);
+      return;
+    }
+
+    const username = (f.username || "").trim();
+
+    // নিজের বর্তমান username হলে available
+    if (username === me.username) {
+      setUsernameAvailable(true);
+      setUsernameChecking(false);
+      return;
+    }
+
+    // Validate before sending API request
+    if (!/^[A-Za-z0-9_.-]{3,30}$/.test(username)) {
+      setUsernameAvailable(null);
+      setUsernameChecking(false);
+      return;
+    }
+
+    let cancelled = false;
+
+    setUsernameAvailable(null);
+    setUsernameChecking(true);
+
+    const timer = window.setTimeout(async () => {
+      try {
+        const result = await api(
+          `/me/username-availability?username=${encodeURIComponent(username)}`,
+        );
+
+        if (!cancelled) {
+          setUsernameAvailable(result.available);
+        }
+      } catch {
+        if (!cancelled) {
+          setUsernameAvailable(null);
+        }
+      } finally {
+        if (!cancelled) {
+          setUsernameChecking(false);
+        }
+      }
+    }, 500);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [ed, f.username, me?.username]);
+  if (!me) return null;
+
+  const save = async () => {
+    setEr("");
+
+    const username = (f.username || "").trim();
+
+    if (wordCount(f.bio || "") > 60) {
+      setEr("Bio must be 60 words or fewer");
+      return;
+    }
+
+    if (!/^[A-Za-z0-9_.-]{3,30}$/.test(username)) {
+      setEr(
+        "Username must be 3-30 characters and use letters, digits, dot, dash, or underscore",
+      );
+      return;
+    }
+    if (username !== me.username && usernameAvailable !== true) {
+      setEr(
+        usernameAvailable === false
+          ? "Username already taken"
+          : "Please wait until username availability is checked",
+      );
+      return;
+    }
+
+    if (
+      f.status !== "Open For Research" &&
+      f.status !== "Not Open For Research"
+    ) {
+      setEr("Please select a valid study status");
+      return;
+    }
+
+    setBusy(true);
+
+    try {
+      const updated = await api("/me", {
+        method: "PATCH",
+        body: {
+          ...f,
+          username,
+        },
+      });
+
+      setMe(updated);
+      setEd(false);
+    } catch (x: any) {
+      setEr(x.message || "Could not update profile");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const changeSharing = async (sharing: boolean) => {
+    setEr("");
+
+    try {
+      setMe(await api("/me", { method: "PATCH", body: { sharing } }));
+    } catch (x: any) {
+      setEr(x.message);
+    }
+  };
+
+  const changeAvatar = async (file?: File) => {
+    if (!file) return false;
+    setEr("");
+    setBusy(true);
+    try {
+      if (file.size > 20 * 1024 * 1024) {
+        validateMultipartFile(file, "image");
+        const uploaded = await multipart.upload(file, "image");
+        setMe(await api("/me/avatar", { method: "POST", body: { file_id: uploaded.fileId } }));
+      } else {
+        const form = new FormData();
+        form.append("file", file);
+        setMe(await api("/me/avatar", { method: "POST", form }));
+      }
+      return true;
+    } catch (x: any) { setEr(x.message); }
+    finally { setBusy(false); }
+    return false;
+  };
+
+  const drawAvatarCrop = (canvas: HTMLCanvasElement, image: HTMLImageElement, size: number) => {
+    const scale = Math.max(size / image.naturalWidth, size / image.naturalHeight) * avatarZoom;
+    const width = image.naturalWidth * scale;
+    const height = image.naturalHeight * scale;
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    canvas.width = size;
+    canvas.height = size;
+    context.clearRect(0, 0, size, size);
+    context.imageSmoothingEnabled = true;
+    context.imageSmoothingQuality = "high";
+    context.drawImage(image, (size - width) * avatarX / 100, (size - height) * avatarY / 100, width, height);
+  };
+
+  useEffect(() => {
+    if (!avatarImageReady || !avatarCropImage.current || !avatarCropCanvas.current) return;
+    drawAvatarCrop(avatarCropCanvas.current, avatarCropImage.current, 280);
+  }, [avatarImageReady, avatarCropSrc, avatarZoom, avatarX, avatarY]);
+
+  const confirmAvatarCrop = async () => {
+    const image = avatarCropImage.current;
+    if (!image || !image.naturalWidth || !avatarCropFile || busy) return;
+    const canvas = document.createElement("canvas");
+    drawAvatarCrop(canvas, image, 640);
+    const outputType = avatarCropFile.type === "image/png" ? "image/png" : avatarCropFile.type === "image/webp" ? "image/webp" : "image/jpeg";
+    const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, outputType, 0.94));
+    if (!blob) { setEr("Could not prepare the cropped image"); return; }
+    const extension = outputType === "image/png" ? "png" : outputType === "image/webp" ? "webp" : "jpg";
+    const cropped = new File([blob], `profile-picture.${extension}`, { type: outputType });
+    try { validateMultipartFile(cropped, "image"); }
+    catch (error) { setEr(error instanceof Error ? error.message : "The cropped image is too large"); return; }
+    if (await changeAvatar(cropped)) {
+      setAvatarCropSrc("");
+      setAvatarCropFile(null);
+      setAvatarImageReady(false);
+    }
+  };
+
+  const discardAvatarCrop = () => {
+    if (busy) return;
+    setAvatarCropSrc("");
+    setAvatarCropFile(null);
+    setAvatarImageReady(false);
+    avatarPointers.current.clear();
+    avatarPinch.current = null;
+  };
+
+  const selectAvatarFile = (file?: File) => {
+    if (!file) return;
+    const extension = file.name.toLowerCase().split(".").pop();
+    const validType = ["image/jpeg", "image/jpg", "image/png", "image/webp"].includes(file.type.toLowerCase());
+    const validExtension = ["jpg", "jpeg", "png", "webp"].includes(extension || "");
+    if (!validType || !validExtension) {
+      setEr("Choose a JPG, JPEG, PNG, or WEBP image.");
+      return;
+    }
+    if (!file.size || file.size > 20 * 1024 * 1024) {
+      setEr("Choose an image smaller than 20 MB.");
+      return;
+    }
+    setEr("");
+    setAvatarCropFile(file);
+    setAvatarImageReady(false);
+    setAvatarZoom(1);
+    setAvatarX(50);
+    setAvatarY(50);
+    setAvatarCropSrc(URL.createObjectURL(file));
+  };
+
+  const tier = mem?.tier || me.tier || "Bronze";
+  const points = Number(mem?.points ?? me.points ?? 0);
+  const progress = mem?.progress;
+  const tiers = L(mem?.tiers).length
+    ? L(mem?.tiers)
+    : [
+        { name: "Bronze", min_points: 0 },
+        { name: "Silver", min_points: 50 },
+        { name: "Golden", min_points: 150 },
+      ];
+  const membershipLoaded = !!mem && !Array.isArray(mem) && typeof mem === "object";
+  const rightCount = membershipLoaded ? Number(mem?.stats?.right_count ?? 0) : null;
+  const wrongCount = membershipLoaded ? Number(mem?.stats?.wrong_count ?? 0) : null;
+  const ratedTotal = rightCount === null || wrongCount === null ? null : rightCount + wrongCount;
+  const rightRate =
+    ratedTotal !== null && ratedTotal > 0 ? `${Math.round((rightCount! / ratedTotal) * 100)}%` : "—";
+  const streak = Number(me.streak || 0);
+  const streakBest = Number(me.streak_best ?? streak);
+  const rankValue = membershipLoaded && Number.isFinite(Number(mem.rank)) ? `#${mem.rank}` : "—";
+  const pointsValue = Number(mem?.points ?? me.points ?? 0);
+  const membershipErrorMessage = membershipError
+    ? membershipLoaded
+      ? "Showing saved membership metrics. The latest refresh failed."
+      : "Membership metrics could not be loaded."
+    : "";
+
+  const library = [
+    {
+      title: "My Courses",
+      to: "/courses",
+      count: `${L(myCourses).length} course${L(myCourses).length === 1 ? "" : "s"}`,
+      paths: ["M22 10 12 5 2 10l10 5 10-5z", "M6 12v5c3 2 9 2 12 0v-5"],
+    },
+    {
+      title: "My Books",
+      to: "/books",
+      count: `${L(myBooks).length} book${L(myBooks).length === 1 ? "" : "s"}`,
+      paths: [
+        "M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z",
+        "M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z",
+      ],
+    },
+    {
+      title: "Research Papers",
+      to: "/research",
+      count: `${L(myPapers).length} paper${L(myPapers).length === 1 ? "" : "s"}`,
+      paths: [
+        "M9 3h6",
+        "M10 3v6L4.5 19a1.5 1.5 0 0 0 1.3 2.2h12.4a1.5 1.5 0 0 0 1.3-2.2L14 9V3",
+        "M7.5 14h9",
+      ],
+    },
+    {
+      title: "My Notes",
+      to: "/notes",
+      count: `${L(myNotes).length} note${L(myNotes).length === 1 ? "" : "s"}`,
+      paths: [
+        "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z",
+        "M14 3v5h5",
+        "M9 13h6",
+        "M9 17h6",
+      ],
+    },
+  ];
+
+  return (
+    <div>
+      <div className="profile-top">
+        <div className="card profile-hero">
+          <div className="profile-avatar">
+            <div className="avbig">
+              {me.avatar_url && failedAvatarUrl !== me.avatar_url ? (
+                <img
+                  src={me.avatar_url}
+                  alt="Profile"
+                  onError={() => {
+                    setFailedAvatarUrl(me.avatar_url);
+                    onAvatarError?.(me.avatar_url);
+                  }}
+                />
+              ) : (
+                <span>
+                  {(me.full_name || me.username || "?")
+                    .slice(0, 1)
+                    .toUpperCase()}
+                </span>
+              )}
+            </div>
+
+            <label className="pill alt sm avatar-upload">
+              {busy ? "Uploading..." : "Change Photo"}
+              <input
+                type="file"
+                accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                disabled={busy}
+                onChange={(e) => {
+                  selectAvatarFile(e.target.files?.[0]);
+                  e.currentTarget.value = "";
+                }}
+              />
+            </label>
+
+            <MultipartUploadStatus
+              progress={multipart.progress}
+              paused={multipart.paused}
+              onPause={multipart.pause}
+              onResume={multipart.resume}
+              onCancel={() => {
+                void multipart
+                  .cancel()
+                  .catch((e) =>
+                    setEr(
+                      e instanceof Error
+                        ? e.message
+                        : "Could not cancel avatar upload",
+                    ),
+                  );
+              }}
+            />
+          </div>
+
+          <div className="profile-hero-info">
+            <h1>{me.full_name || me.username}</h1>
+            <p className="profile-username">@{me.username}</p>
+            <p className="profile-email">{me.email}</p>
+
+            <p className="profile-bio">
+              {me.bio ||
+                "No bio added yet. Add a short summary of your study focuses and academic goals."}
+            </p>
+
+            <div className="profile-actions-row">
+              <span className="profile-chip">{me.status || "Studying"}</span>
+              <button type="button" role="switch" aria-checked={!!me.sharing} aria-label={`Resource sharing is ${me.sharing ? "on" : "off"}. Click to turn it ${me.sharing ? "off" : "on"}.`} title={`Click to turn sharing ${me.sharing ? "off" : "on"}`} className={`profile-chip profile-share-chip${me.sharing ? " is-on" : ""}`} onClick={() => changeSharing(!me.sharing)}>
+                <span>Sharing</span>
+                <span className="profile-share-state">{me.sharing ? "ON" : "OFF"}</span>
+                <span className="profile-switch-track" aria-hidden="true"><i /></span>
+              </button>
+              <button
+                type="button"
+                className="pill sm"
+                onClick={() => {
+                  setEr("");
+                  setF({
+                    full_name: me.full_name || "",
+                    username: me.username || "",
+                    bio: me.bio || "",
+                    status:
+                      me.status === "Open For Research"
+                        ? "Open For Research"
+                        : "Not Open For Research",
+                  });
+                  setEd(true);
+                }}
+              >
+                Edit Profile
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div className="profile-tier-card">
+          <div className="profile-tier-head">
+            <span className="profile-tier-medal" aria-hidden="true">
+              {TIER_MEDAL[tier] || "🏅"}
+            </span>
+            <div>
+              <h2>{tier} member</h2>
+              <p>
+                {points} point{points === 1 ? "" : "s"}
+                {progress?.next
+                  ? ` · ${progress.pointsToNext} to ${progress.next}`
+                  : " · Top tier"}
+              </p>
+            </div>
+          </div>
+
+          <div className="profile-tier-bar" aria-label="Tier progress">
+            <i style={{ width: `${progress?.percent ?? 0}%` }} />
+          </div>
+
+          <div className="profile-tier-steps">
+            {tiers.map((t: any) => (
+              <span key={t.name} className={t.name === tier ? "is-cur" : ""}>
+                {t.name} · {t.min_points}
+              </span>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <Err e={er} />
+
+      <div className="profile-stats">
+        <div className="card profile-stat">
+          <b>{rankValue}</b>
+          <span>Community rank</span>
+          {!membershipLoaded && !membershipError && <small className="profile-stat-note">Loading...</small>}
+        </div>
+        <div className="card profile-stat">
+          <b>{pointsValue}</b>
+          <span>Membership points</span>
+        </div>
+        <div className="card profile-stat">
+          <b>{ratedTotal === null ? String.fromCharCode(0x2014) : ratedTotal}</b>
+          <span>Rated shares</span>
+          <small className="profile-stat-note">
+            {ratedTotal === null ? membershipError ? "Unavailable" : "Loading..." : ratedTotal === 0 ? "No ratings yet. Since last admin rank reset." : "Since last admin rank reset."}
+          </small>
+        </div>
+        <div className="card profile-stat">
+          <b>{rightRate}</b>
+          <span>Right-resource rate</span>
+          <small className="profile-stat-note">
+            {ratedTotal === null ? membershipError ? "Unavailable" : "Loading..." : ratedTotal === 0 ? "No ratings yet. Since last admin rank reset." : "Since last admin rank reset."}
+          </small>
+        </div>
+        <div className="card profile-stat profile-streak-stat">
+          <b>{streak} day{streak === 1 ? "" : "s"}</b>
+          <span>Current streak</span>
+          <small className="profile-stat-note">Best: {streakBest} day{streakBest === 1 ? "" : "s"}</small>
+        </div>
+      </div>
+      {membershipErrorMessage && (
+        <div className="profile-metrics-status" role={membershipLoaded ? "status" : "alert"}>
+          <span>{membershipErrorMessage}</span>
+          <button type="button" className="am__link" onClick={() => void refreshMembership()}>Retry</button>
+        </div>
+      )}
+
+      <section className="profile-library">
+        <h2>My Library</h2>
+        <div className="profile-lib-grid">
+          {library.map((item) => (
+            <Link key={item.to} className="profile-lib-card" to={item.to}>
+              <span className="profile-lib-icon" aria-hidden="true">
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  {item.paths.map((d) => (
+                    <path key={d} d={d} />
+                  ))}
+                </svg>
+              </span>
+              <span className="profile-lib-meta">
+                <b>{item.title}</b>
+                <small>{item.count}</small>
+              </span>
+            </Link>
+          ))}
+        </div>
+      </section>
+
+      {me.role === "admin" && (
+        <div className="profile-admin">
+          <Link to="/admin" className="pill alt">
+            Open Administrator Panel
+          </Link>
+        </div>
+      )}
+
+      {avatarCropSrc && (
+        <Modal onClose={discardAvatarCrop}>
+          <h3>Choose profile picture</h3>
+          <p>Drag the photo, or pinch to zoom, and position it inside the circle.</p>
+          <div className="avatar-crop-window">
+            <canvas
+              ref={avatarCropCanvas}
+              className="avatar-crop-preview"
+              aria-label="Live circular profile picture crop preview"
+              onPointerDown={event => {
+                event.currentTarget.setPointerCapture(event.pointerId);
+                avatarPointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+                if (avatarPointers.current.size === 2) {
+                  const [a, b] = [...avatarPointers.current.values()];
+                  avatarPinch.current = { distance: Math.hypot(a.x - b.x, a.y - b.y), zoom: avatarZoom };
+                }
+              }}
+              onPointerMove={event => {
+                const previous = avatarPointers.current.get(event.pointerId);
+                if (!previous) return;
+                const point = { x: event.clientX, y: event.clientY };
+                avatarPointers.current.set(event.pointerId, point);
+                if (avatarPointers.current.size > 1 && avatarPinch.current) {
+                  const [a, b] = [...avatarPointers.current.values()];
+                  const distance = Math.hypot(a.x - b.x, a.y - b.y);
+                  if (avatarPinch.current.distance > 0) setAvatarZoom(Math.max(1, Math.min(3, avatarPinch.current.zoom * distance / avatarPinch.current.distance)));
+                } else {
+                  const image = avatarCropImage.current;
+                  if (!image?.naturalWidth) return;
+                  const previewSize = 280 / event.currentTarget.getBoundingClientRect().width;
+                  const dx = (point.x - previous.x) * previewSize;
+                  const dy = (point.y - previous.y) * previewSize;
+                  const scale = Math.max(280 / image.naturalWidth, 280 / image.naturalHeight) * avatarZoom;
+                  const width = image.naturalWidth * scale;
+                  const height = image.naturalHeight * scale;
+                  if (width > 280) setAvatarX(value => Math.max(0, Math.min(100, value + dx * 100 / (280 - width))));
+                  if (height > 280) setAvatarY(value => Math.max(0, Math.min(100, value + dy * 100 / (280 - height))));
+                }
+              }}
+              onPointerUp={event => {
+                avatarPointers.current.delete(event.pointerId);
+                if (avatarPointers.current.size < 2) avatarPinch.current = null;
+              }}
+              onPointerCancel={event => {
+                avatarPointers.current.delete(event.pointerId);
+                avatarPinch.current = null;
+              }}
+              onWheel={event => {
+                event.preventDefault();
+                setAvatarZoom(value => Math.max(1, Math.min(3, value - event.deltaY * 0.002)));
+              }}
+            />
+            <div className="avatar-crop-dimmer" aria-hidden="true" />
+            <div className="avatar-crop-circle" aria-hidden="true" />
+            <img
+              ref={avatarCropImage}
+              src={avatarCropSrc}
+              alt=""
+              aria-hidden="true"
+              className="avatar-crop-source"
+              onLoad={event => {
+                const image = event.currentTarget;
+                if (image.naturalWidth * image.naturalHeight > 50_000_000) {
+                  setEr("This image is too large to crop. Choose an image under 50 megapixels.");
+                  return;
+                }
+                setAvatarImageReady(true);
+              }}
+              onError={() => setEr("This image could not be opened. Choose a JPG, JPEG, PNG, or WEBP image.")}
+            />
+          </div>
+          <div className="avatar-crop-zoom" aria-label="Zoom controls">
+            <button type="button" className="pill alt sm" aria-label="Zoom out" disabled={avatarZoom <= 1} onClick={() => setAvatarZoom(value => Math.max(1, value - 0.15))}>−</button>
+            <input type="range" aria-label="Zoom" min="1" max="3" step="0.01" value={avatarZoom} onChange={e => setAvatarZoom(Number(e.target.value))} />
+            <button type="button" className="pill alt sm" aria-label="Zoom in" disabled={avatarZoom >= 3} onClick={() => setAvatarZoom(value => Math.min(3, value + 0.15))}>+</button>
+          </div>
+          <Err e={er} />
+          <div className="row2" style={{ marginTop: 16 }}>
+            <button type="button" className="pill alt" disabled={busy} onClick={discardAvatarCrop}>Cancel</button>
+            <button type="button" className="pill alt" disabled={busy} onClick={() => { setAvatarZoom(1); setAvatarX(50); setAvatarY(50); }}>Reset</button>
+            <button type="button" className="pill" disabled={busy || !avatarImageReady} onClick={() => void confirmAvatarCrop()}>{busy ? "Uploading..." : "Save Photo"}</button>
+          </div>
+        </Modal>
+      )}
+
+      {ed && (
+        <Modal onClose={() => setEd(false)}>
+          <h3>Edit Profile</h3>
+
+          <label>
+            Full name
+            <input
+              type="text"
+              maxLength={80}
+              autoComplete="name"
+              placeholder="Enter your full name"
+              value={f.full_name || ""}
+              onChange={(e) =>
+                setF((prev) => ({ ...prev, full_name: e.target.value }))
+              }
+            />
+          </label>
+          <label className="profile-field">
+  Username
+
+  <input
+    type="text"
+    minLength={3}
+    maxLength={30}
+    autoComplete="username"
+    placeholder="Enter username"
+    value={f.username || ''}
+    onChange={e => {
+      setF(prev => ({
+        ...prev,
+        username: e.target.value,
+      }));
+      setUsernameInvalid(/[^A-Za-z0-9_.-]/.test(e.target.value));
+    }}
+  />
+
+  {usernameInvalid && <small className="username-feedback taken">Invalid character. Use letters, numbers, dot, dash or underscore.</small>}
+
+  <small className="username-hint">
+    3–30 characters. Letters, numbers, dot, dash and underscore only.
+  </small>
+
+  {usernameChecking && (
+    <small className="username-feedback checking">
+      Checking availability...
+    </small>
+  )}
+
+  {!usernameChecking && usernameAvailable === true && (
+    <small className="username-feedback available">
+      ✓ Username available
+    </small>
+  )}
+
+  {!usernameChecking && usernameAvailable === false && (
+    <small className="username-feedback taken">
+      ✕ Username already taken
+    </small>
+  )}
+</label>
+<label className="profile-field">
+  Student Bio
+
+  <textarea
+    rows={3}
+    maxLength={600}
+    placeholder="Tell other students about yourself"
+    value={f.bio || ''}
+    onChange={e =>
+      setF(prev => ({
+        ...prev,
+        bio: e.target.value,
+      }))
+    }
+  />
+</label>
+
+          <p className="c">{wordCount(f.bio || "")}/60 words</p>
+
+          <label>
+            Study Status
+            <select
+              value={
+                f.status === "Open For Research"
+                  ? "Open For Research"
+                  : "Not Open For Research"
+              }
+              onChange={(e) =>
+                setF((prev) => ({
+                  ...prev,
+                  status: e.target.value,
+                }))
+              }
+            >
+              <option value="Open For Research">Open For Research</option>
+              <option value="Not Open For Research">
+                Not Open For Research
+              </option>
+            </select>
+          </label>
+
+          <Err e={er} />
+
+          <div className="row2" style={{ marginTop: 18 }}>
+            <button
+              className="pill alt"
+              disabled={busy}
+              onClick={() => setEd(false)}
+            >
+              Cancel
+            </button>
+            <button
+              className="pill"
+              disabled={busy || usernameChecking}
+              onClick={save}
+            >
+              {busy
+                ? "Saving..."
+                : usernameChecking
+                  ? "Checking..."
+                  : "Save Changes"}
+            </button>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+//notifications
+export function Notifications() {
+  const n = useNavigate(),
+    [ns, rl] = useLoad("/notifications");
+
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    api("/notifications/read", { method: "POST" })
+      .then(() => {
+        window.dispatchEvent(new Event(NOTIFICATIONS_READ_EVENT));
+        if (active) rl();
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
+
+  const list = L(ns);
+
+  const unreadList = list.filter((x) => !x.read);
+
+  const readList = list.filter((x) => x.read);
+
+  const markAllRead = async () => {
+    setBusy(true);
+
+    try {
+      await api("/notifications/read", { method: "POST" });
+
+      rl();
+      window.dispatchEvent(new Event(NOTIFICATIONS_READ_EVENT));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+    const targetOf = (x: any) => {
+    if (x.type === "todo_reset_reminder" || x.type === "todo_task_reminder") return "/todos";
+
+    if (x.question_id) return "/questions/" + x.question_id;
+
+    if (x.actor_id && x.message_id) {
+      return `/messages/${x.actor_id}?message_id=${encodeURIComponent(x.message_id)}`;
+    }
+
+    if (x.actor_id && x.request_id) return "/messages/" + x.actor_id;
+
+    if (x.request_id || x.message_id) return "/messages";
+
+    return null;
+  };
+
+  const renderRow = (x: any, unread: boolean) => {
+    const target = targetOf(x);
+
+    const icon =
+      x.type === "todo_task_reminder"
+        ? "⏰"
+        : x.type === "todo_reset_reminder"
+          ? "📝"
+          : x.question_id
+            ? "💬"
+            : "🔔";
+
+    return (
+      <button
+        key={x.id}
+        type="button"
+        className={`notif-row${unread ? " is-unread" : ""}${target ? " is-clickable" : ""}`}
+        onClick={target ? () => {
+          void api("/notifications/read", { method: "POST", body: { ids: [x.id] } })
+            .catch(() => {})
+            .finally(() => {
+              window.dispatchEvent(new Event(NOTIFICATIONS_READ_EVENT));
+              n(
+                target,
+                x.actor_username ? { state: { name: x.actor_username } } : undefined,
+              );
+            });
+        } : undefined}
+        disabled={!target}
+      >
+        {unread && <span className="notif-row__dot" aria-hidden="true" />}
+
+        <span className="notif-row__icon" aria-hidden="true">
+          {icon}
+        </span>
+
+        <span className="notif-row__body">{x.text}</span>
+
+        {x.created_at && (
+          <span className="notif-row__time">{ago(x.created_at)}</span>
+        )}
+      </button>
+    );
+  };
+
+  return (
+    <div>
+      <div className="page-head">
+        <h1>Notifications</h1>
+
+        <p>
+          {unreadList.length
+            ? `${unreadList.length} unread update${unreadList.length === 1 ? "" : "s"}`
+            : "You are all caught up."}
+        </p>
+
+        {unreadList.length > 0 && (
+          <div className="page-hero__actions">
+            <button
+              className="pill alt sm"
+              disabled={busy}
+              onClick={markAllRead}
+            >
+              {busy ? "Marking…" : "Mark all read"}
+            </button>
+          </div>
+        )}
+      </div>
+
+      {ns === null ? (
+        <p className="c">Loading notifications…</p>
+      ) : list.length === 0 ? (
+        <div className="card c" style={{ padding: "34px 18px" }}>
+          <p className="b" style={{ margin: "0 0 4px" }}>
+            No notifications yet
+          </p>
+
+          <p style={{ margin: 0, color: "var(--ink2)" }}>
+            Updates from study reminders, Q&A, and resource requests will appear
+            here.
+          </p>
+        </div>
+      ) : (
+        <>
+          {unreadList.length > 0 && (
+            <section className="notif-section">
+              <h2 className="notif-section__title">New</h2>
+
+              {unreadList.map((x) => renderRow(x, true))}
+            </section>
+          )}
+
+          {readList.length > 0 && (
+            <section className="notif-section">
+              <h2 className="notif-section__title">Earlier</h2>
+
+              {readList.map((x) => renderRow(x, false))}
+            </section>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+/* ---------- Notes ---------- */
+function Upload({ onClose, done }: { onClose: () => void; done: () => void }) {
+  const [col, setCol] = useState(""),
+    [er, setEr] = useState("");
+  const multipart = useMultipartUpload();
+  const up = async (file?: File) => {
+    if (!file) return;
+    try {
+      if (file.size > 20 * 1024 * 1024) {
+        validateMultipartFile(file, "lecture_notes");
+        const uploaded = await multipart.upload(file, "lecture_notes");
+        await api("/notes/upload", {
+          method: "POST",
+          body: { file_id: uploaded.fileId, collection: col || "General" },
+        });
+      } else {
+        const form = new FormData();
+        form.append("file", file);
+        form.append("collection", col || "General");
+        await api("/notes/upload", { method: "POST", form });
+      }
+      done();
+      onClose();
+    } catch (x: any) {
+      setEr(x.message);
+    }
+  };
+
+  return (
+    <Modal onClose={onClose}>
+      <h3>Upload Study Document</h3>
+      <input
+        placeholder="Course / Collection name (e.g. CSE 3109)"
+        value={col}
+        onChange={(e) => setCol(e.target.value)}
+      />
+      <div
+        className="drop"
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={(e) => {
+          e.preventDefault();
+          up(e.dataTransfer.files[0]);
+        }}
+      >
+        <span style={{ fontSize: 52 }}>☁️</span>
+        <b>Drag and drop your notes or slides here</b>
+        <span style={{ opacity: 0.75, fontSize: 13 }}>
+          Supported: PDF, TXT, DOCX
+        </span>
+        <label className="pill sm" style={{ cursor: "pointer", marginTop: 8 }}>
+          📁 Browse Files from Device
+          <input
+            type="file"
+            hidden
+            onChange={(e) => {
+              up(e.target.files?.[0]);
+              e.currentTarget.value = "";
+            }}
+          />
+        </label>
+      </div>
+      <MultipartUploadStatus
+        progress={multipart.progress}
+        paused={multipart.paused}
+        onPause={multipart.pause}
+        onResume={multipart.resume}
+        onCancel={() => {
+          void multipart
+            .cancel()
+            .catch((e) =>
+              setEr(e instanceof Error ? e.message : "Could not cancel upload"),
+            );
+        }}
+      />
+      <Err e={er} />
+    </Modal>
+  );
+}
+
+function Paper({ onClose, done }: { onClose: () => void; done: () => void }) {
+  const navigate = useNavigate();
+  const [p, setP] = useState("plain"),
+    [c, setC] = useState("white"),
+    [col, setCol] = useState(""),
+    [er, setEr] = useState(""),
+    [busy, setBusy] = useState(false);
+  const ok = async () => {
+    setBusy(true);
+    try {
+      const note = await api<{ id: number }>("/notes", {
+        method: "POST",
+        body: { collection: col || "General", paper: p, color: c },
+      });
+      done();
+      onClose();
+      navigate("/notes/edit/" + note.id);
+    } catch (x: any) {
+      setEr(x.message);
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal onClose={onClose}>
+      <h3>Create A New Note</h3>
+      <input
+        placeholder="Course collection (e.g. CSE 3109)"
+        value={col}
+        onChange={(e) => setCol(e.target.value)}
+      />
+
+      <p style={{ fontWeight: 700, fontSize: 13, margin: "16px 0 8px" }}>
+        Paper Grid Layout
+      </p>
+      <div className="grid">
+        {["plain", "grid", "graph"].map((t) => (
+          <div key={t} className="pp">
+            <div
+              className="paper"
+              style={paperStyle(t, c)}
+              onClick={() => setP(t)}
+            >
+              {p === t && "✔"}
+            </div>
+            {t === "plain" ? "Plain" : t[0].toUpperCase() + t.slice(1)}
+          </div>
+        ))}
+      </div>
+
+      <p style={{ fontWeight: 700, fontSize: 13, margin: "16px 0 8px" }}>
+        Paper Background Tint
+      </p>
+      <div className="dots">
+        {[
+          ["white", "#fff"],
+          ["peach", "#fdd8a8"],
+          ["blue", "#8fd3f6"],
+        ].map(([n, h]) => (
+          <i
+            key={n}
+            style={{
+              background: h,
+              outline: c === n ? "3px solid var(--pill)" : "none",
+              outlineOffset: 2,
+            }}
+            onClick={() => setC(n)}
+            title={n}
+          >
+            {c === n && "✔"}
+          </i>
+        ))}
+      </div>
+
+      <Err e={er} />
+      <div className="row2" style={{ marginTop: 20 }}>
+        <button className="pill alt" onClick={onClose} disabled={busy}>
+          Cancel
+        </button>
+        <button className="pill" onClick={ok} disabled={busy}>
+          {busy ? "Creating…" : "Create Note"}
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+export function Notes() {
+  const [q, setQ] = useState(""),
+    [notes, rl] = useLoad("/notes?q=" + encodeURIComponent(q), [q]),
+    [m, setM] = useState<string | null>(null);
+  const cols = [...new Set(L(notes).map((x) => x.collection))] as string[];
+  const [renameCol, setRenameCol] = useState<string | null>(null);
+  const [renameVal, setRenameVal] = useState("");
+  const [renameErr, setRenameErr] = useState("");
+  const [renameBusy, setRenameBusy] = useState(false);
+  const handleRenameCol = async () => {
+    const trimmed = renameVal.trim();
+    if (!trimmed) {
+      setRenameErr("Folder name is required");
+      return;
+    }
+    if (trimmed === renameCol) {
+      setRenameCol(null);
+      return;
+    }
+    setRenameBusy(true);
+    setRenameErr("");
+    try {
+      await api("/notes/collections/" + encodeURIComponent(renameCol || ""), {
+        method: "PATCH",
+        body: { name: trimmed },
+      });
+      setRenameCol(null);
+      setRenameBusy(false);
+      rl();
+    } catch (e: any) {
+      setRenameErr(e?.message || "Failed to rename folder");
+      setRenameBusy(false);
+    }
+  };
+  const [delCol, setDelCol] = useState<string | null>(null);
+  const [delBusy, setDelBusy] = useState(false);
+  const [delErr, setDelErr] = useState("");
+  const handleDeleteCol = async () => {
+    if (!delCol) return;
+    setDelBusy(true);
+    setDelErr("");
+    try {
+      const inFolder = L(notes).filter((x) => x.collection === delCol);
+      await Promise.all(
+        inFolder.map((x) => api("/notes/" + x.id, { method: "DELETE" })),
+      );
+      setDelCol(null);
+      rl();
+    } catch (e: any) {
+      setDelErr(e?.message || "Failed to delete folder");
+    } finally {
+      setDelBusy(false);
+    }
+  };
+  return (
+    <div>
+      <div className="page-head">
+        <h1>My Study Notes</h1>
+        <p>Organize, create, and review class notes and daily schedules.</p>
+      </div>
+      <Search v={q} set={setQ} ph="Search by note title or keyword…" />
+      {q ? (
+        L(notes).length ? (
+          L(notes).map((x) => (
+            <Link
+              key={x.id}
+              className="card"
+              to={"/notes/" + encodeURIComponent(x.collection)}
+            >
+              <div className="row">
+                <b>{x.title}</b>
+                <span className="badge">{x.collection}</span>
+              </div>
+            </Link>
+          ))
+        ) : (
+          <div className="card c">
+            <p style={{ margin: 0, color: "var(--ink2)" }}>
+              No notes match "{q}".
+            </p>
+          </div>
+        )
+      ) : (
+        <>
+          <div className="notes-actions">
+            <button className="notes-action" onClick={() => setM("up")}>
+              <span className="notes-action__icon" aria-hidden="true">
+                ☁️
+              </span>
+              <span className="notes-action__text">
+                <strong>Upload a Note</strong>
+                <small>Import PDF, TXT, or DOCX</small>
+              </span>
+            </button>
+            <button className="notes-action" onClick={() => setM("paper")}>
+              <span className="notes-action__icon" aria-hidden="true">
+                ➕
+              </span>
+              <span className="notes-action__text">
+                <strong>Create a Note</strong>
+                <small>Start a blank or grid notebook</small>
+              </span>
+            </button>
+            
+          </div>
+          <div className="section-head">
+            <h2>My Collections</h2>
+          </div>
+          {cols.length ? (
+            <div className="grid">
+              {cols.map((c) => (
+                <div key={c} style={{ position: "relative" }}>
+                  <Link className="tile" to={"/notes/" + encodeURIComponent(c)}>
+                    <span style={{ fontWeight: 800 }}>{c}</span>
+                  </Link>
+                  <KebabMenu
+                    items={[
+                      {
+                        label: "Rename",
+                        icon: "✏️",
+                        onClick: () => {
+                          setRenameCol(c);
+                          setRenameVal(c);
+                          setRenameErr("");
+                          setRenameBusy(false);
+                        },
+                      },
+                      {
+                        label: "Delete",
+                        icon: "🗑️",
+                        danger: true,
+                        onClick: () => {
+                          setDelErr("");
+                          setDelCol(c);
+                        },
+                      },
+                    ]}
+                  />
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="card c" style={{ padding: "36px 16px" }}>
+              <p className="b" style={{ fontSize: 16, margin: "0 0 4px" }}>
+                No note collections yet.
+              </p>
+              <p style={{ fontSize: 14, color: "var(--ink2)", margin: 0 }}>
+                Click "Create a Note" or "Upload a Note" above to begin your
+                first notebook.
+              </p>
+            </div>
+          )}
+        </>
+      )}
+      {renameCol && (
+        <Modal onClose={() => !renameBusy && setRenameCol(null)}>
+          <h3>Rename Folder</h3>
+          <p style={{ fontSize: 13, color: "var(--ink2)", marginBottom: 12 }}>
+            Enter a new name for <b>"{renameCol}"</b>:
+          </p>
+          <input
+            placeholder="Folder name (e.g. CSE 3109)"
+            value={renameVal}
+            onChange={(e) => {
+              setRenameVal(e.target.value);
+              setRenameErr("");
+            }}
+            onKeyDown={(e) => e.key === "Enter" && handleRenameCol()}
+            maxLength={30}
+            autoFocus
+          />
+          <Err e={renameErr} />
+          <div className="row2" style={{ marginTop: 20 }}>
+            <button
+              className="pill alt"
+              onClick={() => setRenameCol(null)}
+              disabled={renameBusy}
+            >
+              Cancel
+            </button>
+            <button
+              className="pill"
+              onClick={handleRenameCol}
+              disabled={renameBusy}
+            >
+              {renameBusy ? "Renaming…" : "Rename"}
+            </button>
+          </div>
+        </Modal>
+      )}
+      {delCol && (
+        <ConfirmModal
+          title="Delete Folder"
+          message={
+            <>
+              Delete <b>"{delCol}"</b> and all{" "}
+              {L(notes).filter((x) => x.collection === delCol).length} note(s)
+              inside it? This cannot be undone.
+            </>
+          }
+          busy={delBusy}
+          error={delErr}
+          onConfirm={handleDeleteCol}
+          onClose={() => setDelCol(null)}
+        />
+      )}
+      {m === "up" && <Upload onClose={() => setM(null)} done={rl} />}
+      {m === "paper" && <Paper onClose={() => setM(null)} done={rl} />}
+    </div>
+  );
+}
+export function Collection() {
+  const { name } = useParams();
+  const navigate = useNavigate();
+  const [ns, rl] = useLoad(
+    "/notes?collection=" + encodeURIComponent(name || ""),
+    [name],
+  );
+  const [allCols] = useLoad("/notes/collections");
+  const [renameModal, setRenameModal] = useState(false);
+  const [renameVal, setRenameVal] = useState(name || "");
+  const [renameErr, setRenameErr] = useState("");
+  const [renameBusy, setRenameBusy] = useState(false);
+  const [moveNote, setMoveNote] = useState<any | null>(null);
+  const [moveTarget, setMoveTarget] = useState(name || "");
+  const [newFolderName, setNewFolderName] = useState("");
+  const [moveErr, setMoveErr] = useState("");
+  const [moveBusy, setMoveBusy] = useState(false);
+  // The API may return plain strings or objects, so handle both shapes.
+  const existingFolders: string[] = Array.from(
+    new Set([
+      name || "",
+      ...L(allCols)
+        .map((c: any) =>
+          typeof c === "string"
+            ? c
+            : c?.name || c?.collection || c?.title || c?.course_code || "",
+        )
+        .filter(Boolean),
+    ]),
+  );
+  const handleRename = async () => {
+    const trimmed = renameVal.trim();
+    if (!trimmed) {
+      setRenameErr("Folder name is required");
+      return;
+    }
+    if (trimmed === name) {
+      setRenameModal(false);
+      return;
+    }
+    setRenameBusy(true);
+    setRenameErr("");
+    try {
+      await api("/notes/collections/" + encodeURIComponent(name || ""), {
+        method: "PATCH",
+        body: { name: trimmed },
+      });
+      setRenameModal(false);
+      setRenameBusy(false);
+      navigate("/notes/" + encodeURIComponent(trimmed), { replace: true });
+    } catch (err: any) {
+      setRenameErr(err?.message || "Failed to rename folder");
+      setRenameBusy(false);
+    }
+  };
+  const handleMove = async () => {
+    const finalFolder =
+      moveTarget === "__NEW__" ? newFolderName.trim() : moveTarget.trim();
+    if (!finalFolder) {
+      setMoveErr("Folder name is required");
+      return;
+    }
+    if (finalFolder === name) {
+      setMoveNote(null);
+      return;
+    }
+    setMoveBusy(true);
+    setMoveErr("");
+    try {
+      await api("/notes/" + moveNote.id, {
+        method: "PUT",
+        body: { collection: finalFolder },
+      });
+      setMoveNote(null);
+      setMoveBusy(false);
+      rl();
+    } catch (err: any) {
+      setMoveErr(err?.message || "Failed to move note");
+      setMoveBusy(false);
+    }
+  };
+  const [delNote, setDelNote] = useState<any | null>(null);
+  const [delBusy, setDelBusy] = useState(false);
+  const [delErr, setDelErr] = useState("");
+  const handleDeleteNote = async () => {
+    if (!delNote) return;
+    setDelBusy(true);
+    setDelErr("");
+    try {
+      await api("/notes/" + delNote.id, { method: "DELETE" });
+      setDelNote(null);
+      rl();
+    } catch (e: any) {
+      setDelErr(e?.message || "Failed to delete note");
+    } finally {
+      setDelBusy(false);
+    }
+  };
+  return (
+    <div>
+      <div className="page-hero">
+        <div className="page-hero__info">
+          <h1>{name}</h1>
+          <p>
+            {L(ns).length} note{L(ns).length === 1 ? "" : "s"} in this
+            collection
+          </p>
+        </div>
+        <div className="page-hero__actions">
+          <button
+            type="button"
+            className="pill sm alt"
+            onClick={() => {
+              setRenameVal(name || "");
+              setRenameErr("");
+              setRenameModal(true);
+            }}
+          >
+            Rename Folder
+          </button>
+          <Back />
+        </div>
+      </div>
+      {L(ns).length ? (
+        <div className="grid">
+          {L(ns).map((n: any) => (
+            <div key={n.id} className="note-card">
+              <div
+                className="pp"
+                style={{ cursor: "pointer" }}
+                onClick={() => navigate("/notes/edit/" + n.id)}
+              >
+                <div className="paper" style={paperStyle(n.paper, n.color)} />
+                <span
+                  style={{ display: "block", marginTop: 10, fontWeight: 700 }}
+                >
+                  {n.title}
+                </span>
+              </div>
+              <KebabMenu
+                items={[
+                  {
+                    label: "Move",
+                    icon: "📁",
+                    onClick: () => {
+                      setMoveNote(n);
+                      setMoveTarget(name || "");
+                      setNewFolderName("");
+                      setMoveErr("");
+                    },
+                  },
+                  {
+                    label: "Delete",
+                    icon: "🗑️",
+                    danger: true,
+                    onClick: () => {
+                      setDelErr("");
+                      setDelNote(n);
+                    },
+                  },
+                ]}
+              />
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="card c">
+          <p style={{ margin: 0, color: "var(--ink2)" }}>
+            This folder is empty.
+          </p>
+        </div>
+      )}
+      {delNote && (
+        <ConfirmModal
+          title="Delete Note"
+          message={
+            <>
+              Delete <b>"{delNote.title}"</b>? This cannot be undone.
+            </>
+          }
+          busy={delBusy}
+          error={delErr}
+          onConfirm={handleDeleteNote}
+          onClose={() => setDelNote(null)}
+        />
+      )}
+      {renameModal && (
+        <Modal onClose={() => !renameBusy && setRenameModal(false)}>
+          <h3>Rename Folder</h3>
+          <p style={{ fontSize: 13, color: "var(--ink2)", marginBottom: 12 }}>
+            Enter a new name for <b>"{name}"</b>:
+          </p>
+          <input
+            placeholder="Folder name (e.g. CSE 3109)"
+            value={renameVal}
+            onChange={(e) => {
+              setRenameVal(e.target.value);
+              setRenameErr("");
+            }}
+            onKeyDown={(e) => e.key === "Enter" && handleRename()}
+            maxLength={30}
+            autoFocus
+          />
+          <Err e={renameErr} />
+          <div className="row2" style={{ marginTop: 20 }}>
+            <button
+              className="pill alt"
+              onClick={() => setRenameModal(false)}
+              disabled={renameBusy}
+            >
+              Cancel
+            </button>
+            <button
+              className="pill"
+              onClick={handleRename}
+              disabled={renameBusy}
+            >
+              {renameBusy ? "Renaming…" : "Rename"}
+            </button>
+          </div>
+        </Modal>
+      )}
+      {moveNote && (
+        <Modal onClose={() => !moveBusy && setMoveNote(null)}>
+          <h3>Move Note</h3>
+          <p style={{ fontSize: 13, color: "var(--ink2)", marginBottom: 12 }}>
+            Move <b>"{moveNote.title}"</b> to another folder:
+          </p>
+          <label
+            style={{
+              fontSize: 13,
+              fontWeight: 700,
+              display: "block",
+              marginBottom: 6,
+            }}
+          >
+            Destination folder:
+          </label>
+          <select
+            value={moveTarget}
+            onChange={(e) => setMoveTarget(e.target.value)}
+            style={{ width: "100%", marginBottom: 12 }}
+          >
+            {existingFolders.map((fo) => (
+              <option key={fo} value={fo}>
+                {fo} {fo === name ? "(current)" : ""}
+              </option>
+            ))}
+            <option value="__NEW__">+ Create a new folder…</option>
+          </select>
+          {moveTarget === "__NEW__" && (
+            <input
+              placeholder="New folder name (e.g. STAT 3107)"
+              value={newFolderName}
+              onChange={(e) => {
+                setNewFolderName(e.target.value);
+                setMoveErr("");
+              }}
+              onKeyDown={(e) => e.key === "Enter" && handleMove()}
+              maxLength={30}
+              autoFocus
+            />
+          )}
+          <Err e={moveErr} />
+          <div className="row2" style={{ marginTop: 20 }}>
+            <button
+              className="pill alt"
+              onClick={() => setMoveNote(null)}
+              disabled={moveBusy}
+            >
+              Cancel
+            </button>
+            <button className="pill" onClick={handleMove} disabled={moveBusy}>
+              {moveBusy ? "Moving…" : "Move Note"}
+            </button>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+/* ---------- Books & research ---------- */
+export function Items({ kind }: { kind: "book" | "paper" }) {
+  const book = kind === "book";
+  const [mine, rl] = useLoad("/items?kind=" + kind);
+  const [q, setQ] = useState("");
+  const [res, setRes] = useState<any[] | null>(null);
+  const [sel, setSel] = useState<string | null>(null);
+  const [add, setAdd] = useState(false);
+  const [f, setF] = useState<any>({});
+  const [msg, setMsg] = useState("");
+  const search = () =>
+    api(`/items/search?kind=${kind}&q=${encodeURIComponent(q)}`).then(setRes);
+  const del = async (id: string | number) => {
+    await api("/items/" + id, { method: "DELETE" });
+    rl();
+  };
+  const fields = [
+    ...new Set(L(mine).map((x) => x.field || "General")),
+  ] as string[];
+
+  return (
+    <div>
+      <h1>{book ? "Search A Book" : "Research Papers"}</h1>
+      <Search
+        v={q}
+        set={setQ}
+        ph={
+          book
+            ? "Type a book title or author name"
+            : "Type a research topic or publication's name"
+        }
+        onEnter={search}
+      />
+      {res &&
+        (res.length === 0 ? (
+          <p className="c">No members with sharing enabled have this.</p>
+        ) : (
+          res.map((x: any) => (
+            <div key={x.resource_id + "-" + x.owner_id} className="card row">
+              <span>
+                <b>{x.title}</b> {x.author}
+                <br />
+                <small>
+                  {x.username} · {x.tier}
+                </small>
+              </span>
+              <button
+                className="pill sm"
+                onClick={() =>
+                  api("/requests", {
+                    method: "POST",
+                    body: { resource_id: x.resource_id, owner_id: x.owner_id },
+                  })
+                    .then(() => setMsg("Request sent!"))
+                    .catch((e: any) => setMsg(e.message))
+                }
+              >
+                Request
+              </button>
+            </div>
+          ))
+        ))}
+      <Err e={msg} />
+      <h2>{book ? "My Books" : "My Personal Collection"}</h2>
+      {book ? (
+        <div className="grid">
+          {L(mine).map((x, i) => (
+            <div key={x.id} className="pp">
+              <div
+                className="cover"
+                style={{ background: COV[i % COV.length] }}
+              >
+                {x.title}
+              </div>
+              {x.title}
+              <button className="x" onClick={() => del(x.id)}>
+                ✕
+              </button>
+            </div>
+          ))}
+          <button className="tile" onClick={() => setAdd(true)}>
+            ＋
+          </button>
+        </div>
+      ) : (
+        <>
+          <div className="grid">
+            {fields.map((t) => (
+              <button key={t} className="tile" onClick={() => setSel(t)}>
+                {t}
+              </button>
+            ))}
+            <button className="tile" onClick={() => setAdd(true)}>
+              ＋
+            </button>
+          </div>
+          {sel &&
+            L(mine)
+              .filter((x) => (x.field || "General") === sel)
+              .map((x) => (
+                <div key={x.id} className="card row">
+                  {x.title}
+                  <button className="x" onClick={() => del(x.id)}>
+                    ✕
+                  </button>
+                </div>
+              ))}
+        </>
+      )}
+      {add && (
+        <Modal onClose={() => setAdd(false)}>
+          <h3>Add {book ? "a book" : "a paper"}</h3>
+          <input
+            placeholder="Title"
+            onChange={(e) => setF({ ...f, title: e.target.value })}
+          />
+          <input
+            placeholder="Author"
+            onChange={(e) => setF({ ...f, author: e.target.value })}
+          />
+          {!book && (
+            <input
+              placeholder="Field (AI/ML, Cyber Security, Data Science…)"
+              onChange={(e) => setF({ ...f, field: e.target.value })}
+            />
+          )}
+          <button
+            className="pill"
+            style={{ width: "100%" }}
+            onClick={async () => {
+              await api("/items", { method: "POST", body: { ...f, kind } });
+              setAdd(false);
+              setF({});
+              rl();
+            }}
+          >
+            Add
+          </button>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+export function Courses() {
+  const [sp] = useSearchParams();
+  const initialQ = sp.get("q") || "";
+  const [q, setQ] = useState(initialQ);
+  const [suggestOpen, setSuggestOpen] = useState(false);
+  const [activeIdx, setActiveIdx] = useState(-1);
+
+  const [searchedTerm, setSearchedTerm] = useState("");
+  const [searchBusy, setSearchBusy] = useState(false);
+  const [searchPlaylists, setSearchPlaylists] = useState<any[]>([]);
+  const [searchTarget, setSearchTarget] = useState("");
+  const [findError, setFindError] = useState("");
+
+  const searchWrapRef = useRef<HTMLDivElement>(null);
+  const searchSeqRef = useRef(0);
+
+  const [allCourses] = useLoad("/courses?all=1");
+  const [mine] = useLoad("/my-playlists");
+  const [started] = useLoad("/continue-learning");
+  const [popular] = useLoad("/popular-playlists");
+
+  // Google-style text suggestions built purely from cached courses & playlists
+  const suggestions = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    if (!needle) return [] as string[];
+
+    const seen = new Set<string>();
+    const pool: string[] = [];
+    const pushTitle = (raw: unknown) => {
+      const clean = String(raw || "").trim();
+      if (!clean) return;
+      const key = clean.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      pool.push(clean);
+    };
+
+    L(allCourses).forEach((c: any) => pushTitle(c.title));
+    L(started).forEach((p: any) => pushTitle(p.title));
+    L(mine).forEach((p: any) => {
+      pushTitle(p.course_title);
+      pushTitle(p.title);
+    });
+    L(popular).forEach((p: any) => pushTitle(p.title));
+
+    return pool
+      .filter((t) => t.toLowerCase().includes(needle))
+      .sort((a, b) => {
+        const aStarts = a.toLowerCase().startsWith(needle) ? 0 : 1;
+        const bStarts = b.toLowerCase().startsWith(needle) ? 0 : 1;
+        if (aStarts !== bStarts) return aStarts - bStarts;
+        return a.length - b.length;
+      })
+      .slice(0, 7);
+  }, [q, allCourses, started, mine, popular]);
+
+  useEffect(() => {
+    const onDown = (e: MouseEvent) => {
+      if (searchWrapRef.current && !searchWrapRef.current.contains(e.target as Node)) {
+        setSuggestOpen(false);
+        setActiveIdx(-1);
+      }
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, []);
+
+  const runCourseSearch = async (raw: string) => {
+    const term = raw.trim();
+    if (!term) return;
+    const seq = ++searchSeqRef.current;
+
+    setSuggestOpen(false);
+    setActiveIdx(-1);
+    setSearchedTerm(term);
+    setSearchBusy(true);
+    setFindError("");
+    setSearchPlaylists([]);
+    setSearchTarget("");
+
+    try {
+      const r = await api<{ courseId: number; topic?: string | null }>("/courses/discover", {
+        method: "POST",
+        body: { q: term },
+      });
+      if (seq !== searchSeqRef.current) return;
+
+      const targetUrl = `/courses/${r.courseId}${r.topic ? "?topic=" + encodeURIComponent(r.topic) : ""}`;
+      setSearchTarget(targetUrl);
+
+      const details = await api<{ playlists?: any[] }>("/courses/" + r.courseId);
+      if (seq !== searchSeqRef.current) return;
+
+      const list = L(details?.playlists)
+        .filter(
+          (p: any) =>
+            !p.unavailable &&
+            p.youtube_playlist_id &&
+            (r.topic ? p.topics?.includes(r.topic) : p.is_main !== false),
+        )
+        .map((p: any) => ({ ...p, course_id: r.courseId }));
+      setSearchPlaylists(list);
+    } catch (x: any) {
+      if (seq === searchSeqRef.current) {
+        setFindError(x?.message || "Search failed");
+      }
+    } finally {
+      if (seq === searchSeqRef.current) {
+        setSearchBusy(false);
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (initialQ.trim()) {
+      void runCourseSearch(initialQ);
+    }
+  }, [initialQ]);
+
+  // An opened collection folder gets the whole page, like a folder in Books.
+  if (sp.get("collection"))
+    return (
+      <div className="courses-page">
+        <CollectionFolders />
+      </div>
+    );
+
+  const see = sp.get("see");
+  if (see === "saved" || see === "book")
+    return (
+      <div className="courses-page">
+        <Link className="pill alt sm" to="/courses">
+          ← Back to Courses
+        </Link>
+        {see === "book" ? (
+          <BookRow full />
+        ) : (
+          <>
+            <h2>My Personal Collection</h2>
+            <CollectionFolders />
+          </>
+        )}
+      </div>
+    );
+
+  return (
+    <div className="courses-page">
+      <div className="page-head">
+        <h1>Courses</h1>
+        <p>
+          Browse courses, explore video playlists, and save favorites to your
+          collection.
+        </p>
+      </div>
+
+      {/* Google-style cached autocomplete search bar */}
+      <div className="courses-search-wrap" ref={searchWrapRef}>
+        <form
+          className="search courses-search-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void runCourseSearch(q);
+          }}
+        >
+          <input
+            value={q}
+            placeholder="Type any subject, for example compiler design"
+            aria-label="Search courses and subjects"
+            aria-expanded={suggestOpen && suggestions.length > 0}
+            aria-autocomplete="list"
+            onFocus={() => setSuggestOpen(true)}
+            onChange={(e) => {
+              const val = e.target.value;
+              setQ(val);
+              setActiveIdx(-1);
+              setSuggestOpen(true);
+              if (!val.trim()) {
+                setSearchedTerm("");
+                setSearchPlaylists([]);
+                setSearchTarget("");
+                setFindError("");
+              }
+            }}
+            onKeyDown={(e) => {
+              if (!suggestOpen || suggestions.length === 0) return;
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                setActiveIdx((i) => (i + 1) % suggestions.length);
+              } else if (e.key === "ArrowUp") {
+                e.preventDefault();
+                setActiveIdx((i) => (i <= 0 ? suggestions.length - 1 : i - 1));
+              } else if (e.key === "Escape") {
+                setSuggestOpen(false);
+                setActiveIdx(-1);
+              } else if (e.key === "Enter" && activeIdx >= 0) {
+                e.preventDefault();
+                const chosen = suggestions[activeIdx];
+                setQ(chosen);
+                void runCourseSearch(chosen);
+              }
+            }}
+          />
+          {q && (
+            <button
+              type="button"
+              className="search-clear"
+              aria-label="Clear search"
+              onClick={() => {
+                setQ("");
+                setActiveIdx(-1);
+                setSuggestOpen(false);
+                setSearchedTerm("");
+                setSearchPlaylists([]);
+                setSearchTarget("");
+                setFindError("");
+              }}
+            >
+              ×
+            </button>
+          )}
+          <span>🔍</span>
+        </form>
+
+        {suggestOpen && q.trim() && suggestions.length > 0 && (
+          <div className="courses-suggest" role="listbox" aria-label="Course suggestions">
+            {suggestions.map((text, idx) => (
+              <button
+                key={text}
+                type="button"
+                role="option"
+                aria-selected={idx === activeIdx}
+                className={`courses-suggest__item${idx === activeIdx ? " is-active" : ""}`}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  setQ(text);
+                  void runCourseSearch(text);
+                }}
+              >
+                <Icon n="search" s={15} />
+                <span>{text}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+                  {/* Always-visible search result box (populates after pressing Enter) */}
+      <section
+        className={`courses-search-res${!searchedTerm ? " is-empty" : ""}`}
+        aria-label="Search results"
+      >
+        {!searchedTerm ? (
+          <p className="courses-search-empty">
+            Your search results will appear here.
+          </p>
+        ) : (
+          <>
+            <div className="courses-sec-head">
+              <h2>Search results for “{searchedTerm}”</h2>
+              {searchTarget && (
+                <Link className="pill alt sm" to={searchTarget}>
+                  See more
+                </Link>
+              )}
+            </div>
+            <Err e={findError} />
+            {searchBusy ? (
+              <p className="courses-search-status" role="status">
+                Finding playlists for “{searchedTerm}”…
+              </p>
+            ) : searchPlaylists.length > 0 ? (
+              <OneRow
+                list={searchPlaylists}
+                more={searchTarget || "/courses"}
+                hideMore
+              />
+            ) : !findError ? (
+              <p className="courses-search-empty">
+                No playlists found for “{searchedTerm}”.
+              </p>
+            ) : null}
+          </>
+        )}
+      </section>
+
+      {/* 1. My Personal Collection */}
+      <h2>My Personal Collection</h2>
+      <CollectionFolders />
+
+      {/* 2. Continue watching */}
+      <h2>Continue watching</h2>
+      {L(started).length > 0 ? (
+        <PlaylistCards list={L(started)} />
+      ) : (
+        <div className="card c">
+          <p style={{ margin: 0, color: "var(--ink2)" }}>
+            Playlists you start watching will appear here.
+          </p>
+        </div>
+      )}
+
+      {/* 3. Because you saved */}
+      <BookRow />
+
+      {/* 4. Popular playlists */}
+      {L(popular).length > 0 && (
+        <>
+          <h2>Popular playlists</h2>
+          <PlaylistCards list={L(popular)} />
+        </>
+      )}
+    </div>
+  );
+}
+
+export function Course() {
+  const { id } = useParams(),
+    navigate = useNavigate(),
+    [params, setParams] = useSearchParams(),
+    [d, reload] = useLoad("/courses/" + id),
+    [pl, setPl] = useState<any>(null),
+    [videoCount, setVideoCount] = useState<number | null>(null),
+    [q, setQ] = useState("");
+  const [qs, rl] = useLoad(
+    pl
+      ? `/playlists/${pl}/questions?q=${encodeURIComponent(q)}`
+      : "/my-courses",
+    [pl, q],
+  );
+
+  const [t, setT] = useState(""),
+    [b, setB] = useState(""),
+    [er, setEr] = useState(""),
+    [all, setAll] = useState(false);
+
+  const [questionFile, setQuestionFile] = useState<File | null>(null);
+  const [courseMsg, setCourseMsg] = useState("");
+  const [asking, setAsking] = useState(false);
+  const multipart = useMultipartUpload();
+
+  // The folder shows the course's own playlists; each topic searched inside it has its own list.
+  const topic = params.get("topic");
+  const topics = [...new Set<string>(L(d?.playlists).flatMap((p) => p.topics ?? []))].sort();
+  const hasVideos = L(d?.playlists).some((p) => p.youtube_playlist_id && p.is_main);
+  const show = (next: { topic?: string | null; playlist?: number }) => {
+    const q: Record<string, string> = {};
+    if (next.topic) q.topic = next.topic;
+    if (next.playlist) q.playlist = String(next.playlist);
+    setCourseMsg("");
+    setParams(q, { replace: true });
+  };
+  // Placeholder search links are hidden once real playlists exist.
+  // The 12 most viewed, plus any the student has watched or has open.
+  const playlists = L(d?.playlists)
+    .filter((p) => !hasVideos || !/youtube\.com\/results/.test(p.url))
+    .filter((p) => (topic ? p.topics?.includes(topic) : p.is_main !== false) || p.id === Number(params.get("playlist")))
+    .filter((p, i) => i < 12 || p.watched_at || p.id === Number(params.get("playlist")));
+  const selected = playlists.find((p) => p.id === pl);
+  const [finding, setFinding] = useState(false);
+  const findPlaylists = () => {
+    setFinding(true);
+    setCourseMsg("");
+    api("/courses/discover", { method: "POST", body: { q: d.course.title } })
+      .then(() => { setPl(null); return reload(); })
+      .catch((x: any) => setCourseMsg(x.message))
+      .finally(() => setFinding(false));
+  };
+
+   // Nothing opens by itself: only a playlist the student picked (kept in the address).
+  useEffect(() => {
+    const wanted = Number(params.get("playlist"));
+    const nextPl = playlists.some((x) => x.id === wanted) ? wanted : null;
+    setPl(nextPl);
+    if (!nextPl) setVideoCount(null);
+  }, [d, id, params]);
+  const lastWatched = playlists.reduce((a: any, x: any) => (x.watched_at && (!a || x.watched_at > a.watched_at) ? x : a), null);
+
+  // An older course with fewer playlists is topped up once, in the background.
+  const toppedUp = useRef("");
+  useEffect(() => {
+    if (String(d?.course?.id) !== id || !d.needs_more || !hasVideos || toppedUp.current === id) return;
+    toppedUp.current = id!;
+    api("/courses/discover", { method: "POST", body: { q: d.course.title } }).then(reload).catch(() => {});
+  }, [d, id]);
+
+  // A course that has no playlists yet gets them as soon as it is opened.
+  const searched = useRef("");
+  useEffect(() => {
+    if (String(d?.course?.id) !== id || hasVideos || searched.current === id) return;
+    searched.current = id!;
+    findPlaylists();
+  }, [d, id]);
+
+  const open = !!selected?.youtube_playlist_id && !selected.unavailable;
+  const player = useRef<HTMLDivElement>(null);
+  const choose = (playlistId: number) => {
+    show({ topic, playlist: playlistId });
+    player.current?.scrollIntoView({ behavior: "smooth" });
+  };
+
+  const ask = async () => {
+    if (!pl || asking) return;
+
+    setAsking(true);
+    setEr("");
+
+    try {
+      if (questionFile && questionFile.size > 20 * 1024 * 1024) {
+        validateMultipartFile(questionFile, "lecture_notes");
+
+        const uploaded = await multipart.upload(questionFile, "lecture_notes");
+
+        await api(`/playlists/${pl}/questions`, {
+          method: "POST",
+          body: {
+            title: t,
+            body: b,
+            file_id: uploaded.fileId,
+          },
+        });
+      } else if (questionFile) {
+        const form = new FormData();
+        form.append("title", t);
+        form.append("body", b);
+        form.append("file", questionFile);
+
+        await api(`/playlists/${pl}/questions`, {
+          method: "POST",
+          form,
+        });
+      } else {
+        await api(`/playlists/${pl}/questions`, {
+          method: "POST",
+          body: { title: t, body: b },
+        });
+      }
+
+      setT("");
+      setB("");
+      setQuestionFile(null);
+      setEr("");
+      rl();
+    } catch (x: any) {
+      setEr(x.message);
+    } finally {
+      setAsking(false);
+    }
+  };
+
+    const related = L(d?.related);
+  const questions = L(qs).filter((x) => x.snippet !== undefined);
+  const totalVideos = videoCount ?? selected?.lesson_count ?? null;
+
+  return (
+    <div className="courses-page">
+      <div className="page-hero">
+        <div className="page-hero__info">
+          <h1>{open ? selected.title : d?.course?.title || "Course"}</h1>
+          <p>
+            {open
+              ? totalVideos !== null
+                ? `${totalVideos} ${totalVideos === 1 ? "video" : "videos"}`
+                : "Playlist videos"
+              : d?.course?.description ||
+                "Select a playlist to explore Q&A and related study topics."}
+          </p>
+        </div>
+
+        <div className="page-hero__actions">
+          {open && (
+            <CollectionButton key={selected.id} playlistId={selected.id} playlistTitle={selected.title} onChanged={setCourseMsg} />
+          )}
+        </div>
+      </div>
+
+      {courseMsg && (
+        <p className="okmsg" role="status">
+          {courseMsg}
+        </p>
+      )}
+
+      <div ref={player} style={{ scrollMarginTop: 90 }}>
+        {open && (
+          <>
+            <div className="playlist-nav-acts">
+              <button
+                type="button"
+                className="pill alt sm"
+                onClick={() => navigate(-1)}
+              >
+                Back
+              </button>
+              <button
+                type="button"
+                className="pill alt sm"
+                onClick={() => show({ topic })}
+              >
+                Choose another playlist
+              </button>
+            </div>
+            <Lectures
+              key={selected.id}
+              playlistId={selected.id}
+              onCount={setVideoCount}
+              video={params.get("video")}
+              question={Number(params.get("question")) || null}
+            />
+          </>
+        )}
+      </div>
+
+      {!open && (
+        <>
+      {topics.length > 0 && (
+        <p>
+          <b>Topics: </b>
+          <button className={topic ? "pill alt sm" : "pill sm"} onClick={() => show({})}>Whole course</button>
+          {topics.map((t) => (
+            <button key={t} className={topic === t ? "pill sm" : "pill alt sm"} style={{ textTransform: "capitalize" }} onClick={() => show({ topic: t })}>
+              {t}
+            </button>
+          ))}
+        </p>
+      )}
+      <h2 style={{ textTransform: topic ? "capitalize" : undefined }}>
+        {topic ? `${d?.course?.title} › ${topic}` : "Choose a playlist"}
+      </h2>
+
+      {d?.course && !hasVideos && (
+        <button className="pill sm" disabled={finding} onClick={findPlaylists}>
+          {finding ? "Finding playlists…" : "Find playlists on YouTube"}
+        </button>
+      )}
+
+      {playlists.length ? (
+        <div className="playlist-grid playlist-grid--small">
+          {playlists.map((p) => (
+            <div
+              key={p.id}
+              role="button"
+              tabIndex={0}
+              className={"playlist-card" + (p.id === pl ? " on" : "")}
+              onClick={() => choose(p.id)}
+              onKeyDown={(e) =>
+                (e.key === "Enter" || e.key === " ") && choose(p.id)
+              }
+            >
+              <div className="playlist-card__top">
+                <span>▶ {p.id === pl ? "Selected" : p.id === lastWatched?.id ? "Last watched" : "Playlist"}</span>
+                {p.lesson_count ? <span>{p.lesson_count} lessons</span> : null}
+              </div>
+
+              {p.thumbnail_url && <img src={p.thumbnail_url} alt="" style={{ width: "100%", borderRadius: 8 }} />}
+              <b>{p.title || "Course Playlist"}</b>
+              {p.description && <small>{p.description.slice(0, 120)}</small>}
+              {p.unavailable && <small>No longer available on YouTube</small>}
+
+              <small style={{ color: "var(--ink2)" }}>
+                by {p.creator || "Instructor"}
+              </small>
+
+{p.view_count ? <small>{views(p.view_count)}</small> : null}
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="card c">
+          <p style={{ margin: 0, color: "var(--ink2)" }}>
+            No playlists available yet.
+          </p>
+        </div>
+      )}
+
+      {related.length > 0 && (
+        <>
+          <div className="section-head">
+            <h2>Related Topics</h2>
+
+            {related.length > 3 && (
+              <button className="pill alt sm" onClick={() => setAll(!all)}>
+                {all ? "Show less" : `View all (${related.length})`}
+              </button>
+            )}
+          </div>
+
+          <div className="topic-chips">
+            {related.slice(0, all ? related.length : 3).map((r) => (
+              <span key={r.topic} className="topic-chip">
+                {r.topic}
+              </span>
+            ))}
+          </div>
+        </>
+      )}
+
+      {pl && (
+        <>
+      <h2>Q&amp;A</h2>
+
+      <Search v={q} set={setQ} ph="Search earlier questions…" />
+
+      {questions.length ? (
+        questions.map((x) => (
+          <Link key={x.id} to={"/questions/" + x.id} className="card">
+            <b style={{ fontSize: 16 }}>{x.title}</b>
+
+            <p
+              style={{ margin: "6px 0 0", color: "var(--ink2)", fontSize: 14 }}
+            >
+              {x.snippet}
+            </p>
+
+            <div className="qa-meta">
+              <span>Asked by {x.username}</span>
+              <span className="badge">
+                {x.answers} answer{x.answers === 1 ? "" : "s"}
+              </span>
+            </div>
+          </Link>
+        ))
+      ) : (
+        <div className="card c">
+          <p style={{ margin: 0, color: "var(--ink2)" }}>
+            No questions yet for this playlist. Ask the first one below!
+          </p>
+        </div>
+      )}
+
+      <div className="card" style={{ marginTop: 18 }}>
+        <h3 style={{ marginTop: 0 }}>Ask a Question</h3>
+
+        <input
+          placeholder="Question title"
+          value={t}
+          onChange={(e) => setT(e.target.value)}
+        />
+
+        <textarea
+          rows={3}
+          placeholder="Describe your doubt…"
+          value={b}
+          onChange={(e) => setB(e.target.value)}
+        />
+
+        <label className="pill alt sm">
+          Attach a document
+          <input
+            type="file"
+            accept=".pdf,.txt,.md,application/pdf,text/plain,text/markdown"
+            onChange={(e) => {
+              setQuestionFile(e.target.files?.[0] ?? null);
+              e.currentTarget.value = "";
+            }}
+          />
+        </label>
+
+        {questionFile && <small>{questionFile.name}</small>}
+
+        <MultipartUploadStatus
+          progress={multipart.progress}
+          paused={multipart.paused}
+          onPause={multipart.pause}
+          onResume={multipart.resume}
+          onCancel={() => {
+            void multipart
+              .cancel()
+              .catch((e) =>
+                setEr(
+                  e instanceof Error ? e.message : "Could not cancel upload",
+                ),
+              );
+          }}
+        />
+
+        <Err e={er} />
+
+        <button
+          className="pill"
+          style={{ width: "100%" }}
+          disabled={asking || !t.trim() || !b.trim() || !pl}
+          onClick={ask}
+        >
+          {asking ? "Posting…" : "Post Question"}
+        </button>
+      </div>
+        </>
+      )}
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Old question links (e.g. notifications) open the lecture where the question was asked. */
+export function Question() {
+  const { id } = useParams(),
+    [d] = useLoad("/questions/" + id);
+  const q = d?.question;
+  if (!q) return <p role="status">Opening the question…</p>;
+  const video = q.video_id ? `&video=${encodeURIComponent(q.video_id)}` : "";
+  return <Navigate replace to={`/courses/${q.course_id}?playlist=${q.playlist_id}${video}&question=${q.id}`} />;
+}
+
+export function Messages() {
+  const [tab, setTab] = useState("in"),
+    [dir, setDir] = useState("to"),
+    [inbox] = useLoad("/inbox", [tab]);
+  const [to, rt] = useLoad("/requests?dir=to", [tab, dir]),
+    [from, rf] = useLoad("/requests?dir=from", [tab, dir]);
+  const [q, setQ] = useState(""),
+    [us, setUs] = useState<any[]>([]);
+  const [busyId, setBusyId] = useState<string | number | null>(null);
+  const multipart = useMultipartUpload();
+  const act = (id: string | number, action: string) =>
+    api("/requests/" + id, { method: "PATCH", body: { action } }).then(() => {
+      rt();
+      rf();
+    });
+  const send = async (
+    id: string | number,
+    kind: "book" | "paper",
+    ev: React.ChangeEvent<HTMLInputElement>,
+  ) => {
+    const file = ev.target.files?.[0];
+    ev.target.value = "";
+    if (!file) return;
+    setBusyId(id);
+    try {
+      if (file.size > 20 * 1024 * 1024) {
+        const category: MultipartCategory =
+          kind === "book" ? "textbook" : "paper";
+        validateMultipartFile(file, category);
+        const uploaded = await multipart.upload(file, category);
+        await api(`/requests/${id}/send`, {
+          method: "POST",
+          body: { file_id: uploaded.fileId },
+        });
+      } else {
+        const form = new FormData();
+        form.append("file", file);
+        await api(`/requests/${id}/send`, { method: "POST", form });
+      }
+      rt();
+      rf();
+      alert("File sent");
+    } catch (e: any) {
+      alert(e.message);
+    } finally {
+      setBusyId(null);
+    }
+  };
+  const rate = (id: string | number, right: boolean) => {
+    if (
+      !window.confirm(
+        right
+          ? "Mark this file as the RIGHT resource? The sender earns points and you cannot undo this."
+          : "Mark this file as the WRONG resource? The sender loses points and you cannot undo this.",
+      )
+    )
+      return;
+    api(`/requests/${id}/rate`, { method: "POST", body: { right } })
+      .then(rf)
+      .catch((e: any) => alert(e.message));
+  };
+  const sendSaved = (id: string | number) =>
+    api(`/requests/${id}/send`, { method: "POST" })
+      .then(() => {
+        rt();
+        alert("File sent");
+      })
+      .catch((e: any) => alert(e.message));
+  const list = dir === "to" ? L(to) : L(from);
+  return (
+    <div>
+      <h1>Messages</h1>
+      <MultipartUploadStatus
+        progress={multipart.progress}
+        paused={multipart.paused}
+        onPause={multipart.pause}
+        onResume={multipart.resume}
+        onCancel={() => {
+          void multipart
+            .cancel()
+            .catch((e: unknown) =>
+              alert(e instanceof Error ? e.message : "Could not cancel upload"),
+            );
+        }}
+      />
+      <Search
+        v={q}
+        set={(v) => {
+          setQ(v);
+          if (v.length > 1)
+            api("/users/search?q=" + encodeURIComponent(v)).then(setUs);
+        }}
+        ph="Type a username or mail address"
+      />
+      {q &&
+        L(us).map((u) => (
+          <Link
+            key={u.id}
+            to={"/chat/" + u.id}
+            state={{ name: u.username }}
+            className="card row"
+            style={{ color: "inherit", textDecoration: "none" }}
+          >
+            <Av n={u.username} />
+            {u.username}
+          </Link>
+        ))}
+      <div className="row2">
+        <button
+          className={"pill" + (tab === "in" ? "" : " alt")}
+          onClick={() => setTab("in")}
+        >
+          Inbox
+        </button>
+        <button
+          className={"pill" + (tab === "req" ? "" : " alt")}
+          onClick={() => setTab("req")}
+        >
+          Requests
+        </button>
+      </div>
+      {tab === "in" ? (
+        L(inbox).map((m) => (
+          <Link
+            key={m.partner_id}
+            to={"/chat/" + m.partner_id}
+            state={{ name: m.username }}
+            className="row"
+            style={{
+              color: "inherit",
+              textDecoration: "none",
+              margin: "14px 0",
+            }}
+          >
+            <Av n={m.username} />
+            <div style={{ flex: 1 }}>
+              <div className="row">
+                <b>{m.username}</b>
+                <b>{ago(m.created_at)}</b>
+              </div>
+              <small>{m.attachment ? "Sent an attachment" : m.body}</small>
+            </div>
+          </Link>
+        ))
+      ) : (
+        <>
+          <div className="cap">
+            <button
+              className={dir === "to" ? "on" : ""}
+              onClick={() => setDir("to")}
+            >
+              To Me
+            </button>
+            <button
+              className={dir === "from" ? "on" : ""}
+              onClick={() => setDir("from")}
+            >
+              From Me
+            </button>
+          </div>
+          {list.map((x) => (
+            <div
+              key={x.id}
+              className="row"
+              style={{ margin: "14px 0", alignItems: "flex-start" }}
+            >
+              <Av n={x.username} />
+              <div style={{ flex: 1 }}>
+                <div className="row">
+                  <b>{x.username}</b>
+                  <b>{ago(x.created_at)}</b>
+                </div>
+                <small>
+                  "{x.title}" · {x.status}
+                </small>
+                <br />
+                {dir === "to" && x.status === "pending" && (
+                  <>
+                    <button
+                      className="pill sm"
+                      onClick={() => act(x.id, "accept")}
+                    >
+                      Accept
+                    </button>
+                    <button
+                      className="pill alt sm"
+                      onClick={() => act(x.id, "reject")}
+                    >
+                      Reject
+                    </button>
+                  </>
+                )}
+                {dir === "to" && x.status === "accepted" && (
+                  <>
+                    {x.has_stored_file && (
+                      <button
+                        className="pill sm"
+                        disabled={busyId === x.id || multipart.busy}
+                        onClick={() => sendSaved(x.id)}
+                      >
+                        Send my saved file
+                      </button>
+                    )}
+                    <label
+                      className={"pill sm" + (x.has_stored_file ? " alt" : "")}
+                    >
+                      {x.has_stored_file
+                        ? "Send a different file"
+                        : "Send file"}
+                      <input
+                        type="file"
+                        hidden
+                        disabled={busyId === x.id || multipart.busy}
+                        onChange={(ev) => {
+                          void send(x.id, x.kind, ev);
+                        }}
+                      />
+                    </label>
+                  </>
+                )}
+                {dir === "from" &&
+                  (x.status === "pending" || x.status === "accepted") && (
+                    <button
+                      className="pill sm"
+                      onClick={() => act(x.id, "cancel")}
+                    >
+                      Cancel Request
+                    </button>
+                  )}
+                {dir === "from" && x.status === "sent" && (
+                  <>
+                    <button
+                      className="pill sm"
+                      onClick={() =>
+                        api(`/requests/${x.id}/save`, { method: "POST" })
+                          .then(() => alert("Saved to your collection"))
+                          .catch((e: any) => alert(e.message))
+                      }
+                    >
+                      Save
+                    </button>
+                    <button
+                      className="pill sm"
+                      onClick={() => rate(x.id, true)}
+                    >
+                      Right resource
+                    </button>
+                    <button
+                      className="pill alt sm"
+                      onClick={() => rate(x.id, false)}
+                    >
+                      Wrong resource
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          ))}
+        </>
+      )}
+    </div>
+  );
+}
+
+export function Chat({ me }: { me: any }) {
+  const { uid } = useParams(),
+    { state } = useLocation(),
+    [ms, rl] = useLoad("/messages/" + uid),
+    [t, setT] = useState(""),
+    [er, setEr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const multipart = useMultipartUpload();
+  useEffect(() => {
+    const i = setInterval(rl, 4000);
+    return () => clearInterval(i);
+  }, [uid]);
+  const send = async (file?: File) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      if (file && file.size > 20 * 1024 * 1024) {
+        const category: MultipartCategory = /\.zip$/i.test(file.name)
+          ? "source_archive"
+          : /\.(pptx?)$/i.test(file.name)
+            ? "presentation"
+            : /^video\//i.test(file.type)
+              ? "video"
+              : "lecture_notes";
+        validateMultipartFile(file, category);
+        const uploaded = await multipart.upload(file, category);
+        await api("/messages/" + uid, {
+          method: "POST",
+          body: { body: t, file_id: uploaded.fileId },
+        });
+      } else if (file) {
+        const form = new FormData();
+        form.append("file", file);
+        if (t) form.append("body", t);
+        await api("/messages/" + uid, { method: "POST", form });
+      } else {
+        await api("/messages/" + uid, { method: "POST", body: { body: t } });
+      }
+      setT("");
+      setEr("");
+      rl();
+    } catch (x: any) {
+      setEr(x.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div>
+      <div className="row">
+        <Back />
+        <Av n={state?.name} />
+        <h2 style={{ flex: 1, textAlign: "left" }}>{state?.name || "Chat"}</h2>
+        <button
+          className="pill alt sm"
+          onClick={() =>
+            api("/blocks/" + uid, { method: "POST" }).then(() =>
+              alert("Blocked"),
+            )
+          }
+        >
+          Block
+        </button>
+      </div>
+      {L(ms).map((m) => (
+        <div
+          key={m.id}
+          className={"msg" + (m.sender_id === me?.id ? " me" : "")}
+        >
+          {m.body}
+          {m.attachment && (
+            <>
+              <br />
+              <a href={m.attachment} target="_blank" rel="noreferrer">
+                📎 Attachment
+              </a>
+            </>
+          )}
+          <br />
+          <small>{new Date(m.created_at).toLocaleString()}</small>
+        </div>
+      ))}
+      <MultipartUploadStatus
+        progress={multipart.progress}
+        paused={multipart.paused}
+        onPause={multipart.pause}
+        onResume={multipart.resume}
+        onCancel={() => {
+          void multipart
+            .cancel()
+            .catch((x: unknown) =>
+              setEr(x instanceof Error ? x.message : "Could not cancel upload"),
+            );
+        }}
+      />
+      <Err e={er} />
+      <input
+        value={t}
+        placeholder="Message"
+        onChange={(e) => setT(e.target.value)}
+        onKeyDown={(e) => e.key === "Enter" && send()}
+      />
+      <div className="row">
+        <button
+          className="pill sm"
+          disabled={busy || (!t.trim() && !multipart.busy)}
+          onClick={() => send()}
+        >
+          Send
+        </button>
+        <label className="pill alt sm">
+          📎 Attach
+          <input
+            type="file"
+            hidden
+            disabled={busy}
+            onChange={(ev) => {
+              const file = ev.target.files?.[0];
+              if (!file) return;
+              ev.target.value = "";
+              void send(file);
+            }}
+          />
+        </label>
+      </div>
+    </div>
+  );
+}
+
+/* ---------- AI assistant ---------- */
+export function Assistant() {
+  const [h, setH] = useState<{ role: string; content: string }[]>([]),
+    [t, setT] = useState(""),
+    [busy, setBusy] = useState(false);
+  const ask = async () => {
+    const hist = h,
+      question = t;
+    setH([...h, { role: "user", content: question }]);
+    setBusy(true);
+    setT("");
+    try {
+      const { answer } = await api("/ai", {
+        method: "POST",
+        body: { question, history: hist },
+      });
+      setH((x) => [...x, { role: "assistant", content: answer }]);
+    } catch (e: any) {
+      setH((x) => [...x, { role: "assistant", content: e.message }]);
+    }
+    setBusy(false);
+  };
+  return (
+    <div>
+      <h1>🤖 Study Assistant</h1>
+      <p className="c">
+        <small>AI answers may be inaccurate.</small>
+      </p>
+      {h.map((m, i) => (
+        <div key={i} className={"msg" + (m.role === "user" ? " me" : "")}>
+          {m.content}
+        </div>
+      ))}
+      {busy && <p className="c">Thinking…</p>}
+      <input
+        value={t}
+        placeholder="Explain Tchebysheff’s theorem…"
+        onChange={(e) => setT(e.target.value)}
+        onKeyDown={(e) => e.key === "Enter" && t && !busy && ask()}
+      />
+      <div className="row">
+        <button className="pill sm" disabled={busy || !t} onClick={ask}>
+          Ask
+        </button>
+        <button className="pill alt sm" onClick={() => setH([])}>
+          Clear
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/* ---------- Settings ---------- */
+
+export function Settings({ me, setMe }: { me: any; setMe: (profile: any) => void }) {
+  const [m, setM] = useState<string | null>(null);
+
+  const [f, setF] = useState<any>({});
+
+  const [msg, setMsg] = useState("");
+
+  const [err, setErr] = useState("");
+
+  const [bl, setBl] = useState<any[] | null>(null);
+
+  const [cn, setCn] = useState<any[] | null>(null);
+
+  const [listError, setListError] = useState("");
+
+  const [listLoading, setListLoading] = useState(false);
+
+  const [currentTheme, setCurrentTheme] = useState(getSavedThemeId());
+  const [timezoneDraft, setTimezoneDraft] = useState(me?.timezone || "Asia/Dhaka");
+  const [timezoneSaving, setTimezoneSaving] = useState(false);
+
+  useEffect(() => {
+    if (m !== "blk" && m !== "conn") return;
+
+    setListLoading(true);
+
+    setListError("");
+
+    api(m === "blk" ? "/blocks" : "/connections")
+      .then((data: any) => (m === "blk" ? setBl(data) : setCn(data)))
+
+      .catch((e: any) => setListError(e.message))
+
+      .finally(() => setListLoading(false));
+  }, [m]);
+
+  const close = () => {
+    setM(null);
+
+    setMsg("");
+
+    setErr("");
+
+    setF({});
+
+    setListError("");
+  };
+
+  const submit = (path: string) => {
+    setMsg("");
+
+    setErr("");
+
+    return api(path, { method: "POST", body: f })
+      .then((d: any) => {
+        if (path === "/me/password") {
+          setMsg("Password updated, please sign in again.");
+
+          window.setTimeout(() => logout(), 600);
+
+          return;
+        }
+
+        setMsg(
+          d?.needs_code
+            ? "A verification code was sent to the new e-mail. Enter it below to confirm."
+            : "Updated!",
+        );
+      })
+
+      .catch((e: any) => setErr(e.message));
+  };
+
+  const pickTheme = async (themeDef: ThemeDefinition) => {
+    applyTheme(themeDef.id);
+
+    setCurrentTheme(themeDef.id);
+
+    setMsg("");
+
+    setErr("");
+
+    try {
+      const updated = await api("/me", {
+        method: "PATCH",
+
+        body: { theme: themeDef.mode },
+      });
+
+      setMe(updated);
+
+      setMsg("Theme updated.");
+    } catch {
+      setMsg("Theme applied locally. Server preference could not be saved.");
+    }
+  };
+
+  const saveTimezone = async () => {
+    if (!timezoneDraft || timezoneSaving) return;
+    setTimezoneSaving(true);
+    setMsg("");
+    setErr("");
+    try {
+      const updated = await api("/me", { method: "PATCH", body: { timezone: timezoneDraft } });
+      setMe(updated);
+      setMsg(`Timezone set to ${updated.timezone}.`);
+    } catch (e: any) {
+      setErr(e?.message || "Could not update timezone.");
+    } finally {
+      setTimezoneSaving(false);
+    }
+  };
+
+  const rows = [
+    ["timezone", "◷", "Timezone", `Streak day starts in ${me?.timezone || "Asia/Dhaka"}`],
+
+    ["theme", "🎨", "Theme & Color Palette", "Customize StudyPath colors"],
+
+    ["pw", "🔒", "Change Password", "Update your login password securely"],
+
+    [
+      "mail",
+      "✉️",
+      "Change Mail Address",
+      "Change or verify your registered email",
+    ],
+
+    ["conn", "👥", "My Connections", "Classmates and study buddies"],
+
+    ["blk", "🚫", "Blocked Accounts", "Manage blocked users"],
+  ];
+
+  return (
+    <div>
+      <div className="page-head">
+        <h1>Settings & Preferences</h1>
+
+        <p>
+          Manage themes, account credentials, and study network preferences.
+        </p>
+      </div>
+
+      <div>
+        {rows.map(([k, icon, title, desc]) => (
+          <button key={k} className="set" onClick={() => {
+            if (k === "timezone") setTimezoneDraft(me?.timezone || "Asia/Dhaka");
+            setMsg("");
+            setErr("");
+            setM(k);
+          }}>
+            <div className="settings-row-content">
+              <span className="settings-row-icon">{icon}</span>
+
+              <div className="settings-row-info">
+                <b>{title}</b>
+
+                <span>{desc}</span>
+              </div>
+            </div>
+
+            <span aria-hidden="true">›</span>
+          </button>
+        ))}
+      </div>
+
+      {m && (
+        <Modal onClose={close}>
+          {m === "timezone" && (
+            <>
+              <h3>Timezone preference</h3>
+              <p>Streak days and daily tasks use your saved local timezone.</p>
+              <label className="settings-timezone-field">
+                Timezone
+                <select value={timezoneDraft} onChange={e => setTimezoneDraft(e.target.value)}>
+                  {Array.from(new Set([me?.timezone || "Asia/Dhaka", "UTC", ...TIME_ZONE_OPTIONS])).map(zone => (
+                    <option key={zone} value={zone}>{zone}</option>
+                  ))}
+                </select>
+              </label>
+              <button type="button" className="pill" disabled={timezoneSaving || timezoneDraft === me?.timezone} onClick={() => void saveTimezone()}>
+                {timezoneSaving ? "Saving..." : "Save timezone"}
+              </button>
+            </>
+          )}
+
+          {m === "theme" && (
+            <>
+              <h3>Choose Theme Palette</h3>
+
+              <p className="theme-description">
+                Select a comfortable color scheme for reading and focus.
+              </p>
+
+              <div className="theme-picker-grid">
+                {THEMES.map((th) => {
+                  const isActive = currentTheme === th.id;
+
+                  return (
+                    <button
+                      key={th.id}
+                      type="button"
+                      className={`theme-option ${isActive ? "active" : ""}`}
+                      onClick={() => pickTheme(th)}
+                    >
+                      {isActive && (
+                        <span className="theme-check">✓ Active</span>
+                      )}
+
+                      <div
+                        className="theme-swatch"
+                        style={{
+                          background: `linear-gradient(135deg, ${th.preview.bg1}, ${th.preview.bg2})`,
+                        }}
+                      >
+                        <div
+                          className="theme-swatch-dot"
+                          style={{ background: th.preview.ink }}
+                        />
+
+                        <div
+                          className="theme-swatch-dot"
+                          style={{ background: th.preview.tile }}
+                        />
+
+                        <div
+                          className="theme-swatch-dot"
+                          style={{ background: th.preview.pill }}
+                        />
+                      </div>
+
+                      <div className="theme-info">
+                        <b>{th.name}</b>
+
+                        <small>{th.tagline}</small>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          )}
+
+          {m === "pw" && (
+            <>
+              <h3>Change Password</h3>
+
+              <input
+                type="password"
+                autoComplete="current-password"
+                placeholder="Current password"
+                onChange={(e) =>
+                  setF({ ...f, current_password: e.target.value })
+                }
+              />
+
+              <input
+                type="password"
+                autoComplete="new-password"
+                placeholder="New password (8+ characters, letter, number, special character)"
+                onChange={(e) => setF({ ...f, password: e.target.value })}
+              />
+
+              <input
+                type="password"
+                autoComplete="new-password"
+                placeholder="Confirm new password"
+                onChange={(e) => setF({ ...f, confirm: e.target.value })}
+              />
+
+              <button
+                className="pill"
+                style={{ width: "100%" }}
+                onClick={() => submit("/me/password")}
+              >
+                Change Password
+              </button>
+            </>
+          )}
+
+          {m === "mail" && (
+            <>
+              <h3>Change Mail Address</h3>
+
+              <input
+                placeholder="New email address"
+                onChange={(e) => setF({ ...f, email: e.target.value })}
+              />
+
+              <input
+                placeholder="Confirm new email address"
+                onChange={(e) => setF({ ...f, confirm: e.target.value })}
+              />
+
+              <button
+                className="pill"
+                style={{ width: "100%" }}
+                onClick={() => submit("/me/email")}
+              >
+                Send Verification Code
+              </button>
+
+              <input
+                placeholder="Verification code from the new email"
+                onChange={(e) => setF({ ...f, code: e.target.value })}
+              />
+
+              <button
+                className="pill alt"
+                style={{ width: "100%" }}
+                onClick={() => submit("/me/email/confirm")}
+              >
+                Confirm Email Change
+              </button>
+            </>
+          )}
+
+          {m === "conn" && (
+            <>
+              <h3>My Connections</h3>
+
+              {listLoading ? (
+                <p className="c">Loading connections...</p>
+              ) : listError ? (
+                <Err e={listError} />
+              ) : L(cn).length ? (
+                L(cn).map((u) => (
+                  <div key={u.id} className="card row">
+                    <Av n={u.full_name || u.username} />
+
+                    <div style={{ flex: 1 }}>
+                      <b>{u.full_name || u.username}</b>
+
+                      <br />
+
+                      <small>
+                        @{u.username} · {u.status} · {u.tier}
+                      </small>
+                    </div>
+                  </div>
+                ))
+              ) : (
+                <p className="c">No connections yet.</p>
+              )}
+            </>
+          )}
+
+          {m === "blk" && (
+            <>
+              <h3>Blocked Accounts</h3>
+
+              {listLoading ? (
+                <p className="c">Loading blocked accounts...</p>
+              ) : listError ? (
+                <Err e={listError} />
+              ) : L(bl).length ? (
+                L(bl).map((u) => (
+                  <div key={u.id} className="card row">
+                    <div>
+                      <b>{u.full_name || u.username}</b>
+
+                      <br />
+
+                      <small>
+                        @{u.username} · {u.status}
+                      </small>
+                    </div>
+
+                    <button
+                      className="pill sm"
+                      onClick={async () => {
+                        try {
+                          await api("/blocks/" + u.id, { method: "DELETE" });
+
+                          setBl(L(bl).filter((x) => x.id !== u.id));
+                        } catch (e: any) {
+                          setListError(e.message);
+                        }
+                      }}
+                    >
+                      Unblock
+                    </button>
+                  </div>
+                ))
+              ) : (
+                <p className="c">No blocked accounts.</p>
+              )}
+            </>
+          )}
+
+          <Err e={err} />
+
+          {msg && (
+            <p className="okmsg" role="status">
+              {msg}
+            </p>
+          )}
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+/* ---------- Admin ---------- */
+
+export function Admin() {
+  const [rp, rl] = useLoad("/admin/reports"),
+    [st] = useLoad("/admin/stats");
+
+  const [c, setC] = useState(""),
+    [msg, setMsg] = useState(""),
+    [err, setErr] = useState("");
+
+  const act = (id: string | number, action: string) => {
+    setMsg("");
+
+    setErr("");
+
+    api("/admin/reports/" + id, { method: "POST", body: { action } })
+      .then(() => {
+        setMsg(
+          `Report #${id} ${action === "remove" ? "removed" : "dismissed"}.`,
+        );
+
+        rl();
+      })
+
+      .catch((e: any) => setErr(e?.message || "Action failed"));
+  };
+
+  const addCourse = () => {
+    const title = c.trim();
+
+    if (!title) return;
+
+    setMsg("");
+
+    setErr("");
+
+    api("/admin/courses", { method: "POST", body: { title } })
+      .then(() => {
+        setC("");
+
+        setMsg(`Added course "${title}".`);
+      })
+
+      .catch((e: any) => setErr(e?.message || "Could not add course"));
+  };
+
+  return (
+    <div>
+      <div className="page-hero">
+        <div className="page-hero__info">
+          <h1>Administrator Panel</h1>
+
+          <p>Review moderation reports and add courses to StudyPath.</p>
+        </div>
+
+        <Back />
+      </div>
+
+      {st?.users !== undefined && (
+        <div className="admin-stats">
+          <div className="card admin-stat">
+            <b>{st.users}</b>
+
+            <span>Users</span>
+          </div>
+
+          <div className="card admin-stat">
+            <b>{st.questions}</b>
+
+            <span>Questions</span>
+          </div>
+
+          <div className="card admin-stat">
+            <b>{st.requests}</b>
+
+            <span>Requests</span>
+          </div>
+        </div>
+      )}
+
+      <Err e={err} />
+
+      {msg && (
+        <p className="okmsg" role="status">
+          {msg}
+        </p>
+      )}
+
+      <h2>Moderation Queue</h2>
+
+      {L(rp).length ? (
+        L(rp).map((x) => (
+          <div key={x.id} className="card">
+            <b>
+              {x.kind} #{x.target_id}
+            </b>
+
+            <p style={{ margin: "4px 0 0", opacity: 0.85 }}>{x.reason}</p>
+
+            <div className="admin-actions">
+              <button
+                className="pill danger sm"
+                onClick={() => act(x.id, "remove")}
+              >
+                Remove
+              </button>
+
+              <button
+                className="pill alt sm"
+                onClick={() => act(x.id, "dismiss")}
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        ))
+      ) : (
+        <div className="card c">
+          <p style={{ margin: 0, opacity: 0.8 }}>
+            No pending reports in the moderation queue.
+          </p>
+        </div>
+      )}
+
+      <h2>Add Course</h2>
+
+      <div className="card">
+        <div className="row">
+          <input
+            value={c}
+            placeholder="Course title (e.g. Data Structures & Algorithms)"
+            onChange={(e) => setC(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && addCourse()}
+          />
+
+          <button className="pill" disabled={!c.trim()} onClick={addCourse}>
+            Add
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
