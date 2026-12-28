@@ -83,11 +83,13 @@ export default function AppNav({
   unread,
   dmCount,
   onLogout,
+  onAvatarError,
 }: {
   me: any;
   unread: number;
   dmCount: number;
   onLogout: () => void;
+  onAvatarError?: (failedUrl: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [logoutOpen, setLogoutOpen] = useState(false);
@@ -210,7 +212,7 @@ export default function AppNav({
 
           <Link to="/profile" className="appbar__avatar" title="View profile">
             {me?.avatar_url ? (
-              <img src={me.avatar_url} alt="" />
+              <img src={me.avatar_url} alt="" onError={() => onAvatarError?.(me.avatar_url)} />
             ) : (
               <span>{(me?.username || "S").slice(0, 1).toUpperCase()}</span>
             )}
@@ -275,7 +277,7 @@ export default function AppNav({
           <Link to="/profile" className="appnav__profile">
             <span className="appnav__avatar">
               {me?.avatar_url ? (
-                <img src={me.avatar_url} alt="" />
+                <img src={me.avatar_url} alt="" onError={() => onAvatarError?.(me.avatar_url)} />
               ) : (
                 (me?.username || "S").slice(0, 1).toUpperCase()
               )}

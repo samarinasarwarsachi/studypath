@@ -95,8 +95,12 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
   // ---------- Notifications
   r.get('/notifications', wrap(async (req, res) => {
     res.json(await rows(
-      `select id, type, message as text, is_read as read, created_at, request_id, message_id, question_id, answer_id
-         from notifications where user_id = $1 order by created_at desc, id desc limit 50`, [req.user.id]));
+      `select n.id, n.type, n.message as text, n.is_read as read, n.created_at,
+              n.request_id, n.message_id, n.question_id, n.answer_id,
+              n.actor_id, actor.username as actor_username
+         from notifications n
+         left join users actor on actor.id = n.actor_id
+        where n.user_id = $1 order by n.created_at desc, n.id desc limit 50`, [req.user.id]));
   }));
   r.get('/notifications/unread-count', wrap(async (req, res) => {
     res.json(await one('select count(*)::int as count from notifications where user_id = $1 and not is_read', [req.user.id]));

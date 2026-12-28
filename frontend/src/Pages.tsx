@@ -32,6 +32,7 @@ import {
   Reliability,
   TierBadge,
   getRecentReads,
+  NOTIFICATIONS_READ_EVENT,
   msgOf,
   openMyFile,
   openNoteFile,
@@ -954,9 +955,11 @@ const TIER_MEDAL: Record<string, string> = {
 export function Profile({
   me,
   setMe,
+  onAvatarError,
 }: {
   me: any;
   setMe: (profile: any) => void;
+  onAvatarError?: (failedUrl: string) => void;
 }) {
   const [ed, setEd] = useState(false);
   const [f, setF] = useState<{
@@ -974,6 +977,7 @@ export function Profile({
   const [usernameChecking, setUsernameChecking] = useState(false);
   const [usernameInvalid, setUsernameInvalid] = useState(false);
   const [avatarCropSrc, setAvatarCropSrc] = useState("");
+  const [failedAvatarUrl, setFailedAvatarUrl] = useState("");
   const [avatarCropFile, setAvatarCropFile] = useState<File | null>(null);
   const [avatarZoom, setAvatarZoom] = useState(1);
   const [avatarX, setAvatarX] = useState(50);
@@ -1272,8 +1276,15 @@ export function Profile({
         <div className="card profile-hero">
           <div className="profile-avatar">
             <div className="avbig">
-              {me.avatar_url ? (
-                <img src={me.avatar_url} alt="Profile" />
+              {me.avatar_url && failedAvatarUrl !== me.avatar_url ? (
+                <img
+                  src={me.avatar_url}
+                  alt="Profile"
+                  onError={() => {
+                    setFailedAvatarUrl(me.avatar_url);
+                    onAvatarError?.(me.avatar_url);
+                  }}
+                />
               ) : (
                 <span>
                   {(me.full_name || me.username || "?")
@@ -1682,12 +1693,14 @@ export function Notifications() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    const t = setTimeout(
-      () => api("/notifications/read", { method: "POST" }).catch(() => {}),
-      1500,
-    );
-
-    return () => clearTimeout(t);
+    let active = true;
+    api("/notifications/read", { method: "POST" })
+      .then(() => {
+        window.dispatchEvent(new Event(NOTIFICATIONS_READ_EVENT));
+        if (active) rl();
+      })
+      .catch(() => {});
+    return () => { active = false; };
   }, []);
 
   const list = L(ns);
@@ -1703,6 +1716,7 @@ export function Notifications() {
       await api("/notifications/read", { method: "POST" });
 
       rl();
+      window.dispatchEvent(new Event(NOTIFICATIONS_READ_EVENT));
     } finally {
       setBusy(false);
     }
@@ -1713,6 +1727,7 @@ export function Notifications() {
 
     if (x.question_id) return "/questions/" + x.question_id;
 
+    if ((x.request_id || x.message_id) && x.actor_id) return "/messages/" + x.actor_id;
     if (x.request_id || x.message_id) return "/messages";
 
     return null;
@@ -1735,7 +1750,17 @@ export function Notifications() {
         key={x.id}
         type="button"
         className={`notif-row${unread ? " is-unread" : ""}${target ? " is-clickable" : ""}`}
-        onClick={target ? () => n(target) : undefined}
+        onClick={target ? () => {
+          void api("/notifications/read", { method: "POST", body: { ids: [x.id] } })
+            .catch(() => {})
+            .finally(() => {
+              window.dispatchEvent(new Event(NOTIFICATIONS_READ_EVENT));
+              n(
+                target,
+                x.actor_username ? { state: { name: x.actor_username } } : undefined,
+              );
+            });
+        } : undefined}
         disabled={!target}
       >
         {unread && <span className="notif-row__dot" aria-hidden="true" />}

@@ -19,7 +19,7 @@ import { api, logout, SESSION_CLEARED_EVENT } from "./api";
 import lampImg from "./assets/lamp_final.png";
 import { getSupabaseClient, isSupabaseConfigured } from "./authClient";
 import { applyTheme, getSavedThemeId } from "./themes";
-import { FileViewerHost } from "./shared";
+import { FileViewerHost, NOTIFICATIONS_READ_EVENT } from "./shared";
 import AppNav from "./AppNav";
 import {
   cleanRecoveryUrl as stripRecoveryUrl,
@@ -45,6 +45,9 @@ const P = {
     import("./Pages.tsx").then(({ Notifications }) => ({
       default: Notifications,
     })),
+  ),
+  Chat: lazy(() =>
+    import("./Pages.tsx").then(({ Chat }) => ({ default: Chat })),
   ),
   Courses: lazy(() =>
     import("./Pages.tsx").then(({ Courses }) => ({ default: Courses })),
@@ -232,10 +235,28 @@ function Shell({
   dmCount: number;
 }) {
   const location = useLocation();
+  const avatarRefreshes = useRef(new Set<string>());
   const isEditor = location.pathname.startsWith("/notes/edit/");
   const R = (path: string, el: React.ReactNode) => (
     <Route path={path} element={el} />
   );
+  const refreshAvatar = async (failedUrl: string) => {
+    if (avatarRefreshes.current.has(failedUrl)) return;
+    avatarRefreshes.current.add(failedUrl);
+    try {
+      const profile = await api("/me");
+      if (
+        String(profile?.id) === String(me?.id) &&
+        profile.avatar_url !== failedUrl
+      ) {
+        setMe(profile);
+      }
+    } catch {
+      // Keep the text fallback visible if the profile endpoint is temporarily unavailable.
+    } finally {
+      avatarRefreshes.current.delete(failedUrl);
+    }
+  };
 
   return (
     <div
@@ -244,7 +265,13 @@ function Shell({
       onFocusCapture={preloadRouteFromEvent}
     >
       {!isEditor && (
-        <AppNav me={me} unread={unread} dmCount={dmCount} onLogout={logout} />
+        <AppNav
+          me={me}
+          unread={unread}
+          dmCount={dmCount}
+          onLogout={logout}
+          onAvatarError={refreshAvatar}
+        />
       )}
 
       <main className={isEditor ? undefined : "main"}>
@@ -260,7 +287,10 @@ function Shell({
             <Suspense fallback={<PageLoading />}>
               <Routes>
                 {R("/", <P.Home me={me} />)}
-                {R("/profile", <P.Profile me={me} setMe={setMe} />)}
+                {R(
+                  "/profile",
+                  <P.Profile me={me} setMe={setMe} onAvatarError={refreshAvatar} />,
+                )}
                 {R("/notifications", <P.Notifications />)}
                 {R("/courses", <P.Courses />)}
                 {R("/courses/:id", <P.Course />)}
@@ -275,7 +305,7 @@ function Shell({
 
                 {/* Existing messaging features */}
                 {R("/messages", <Messages me={me} />)}
-                {R("/messages/:uid", <Messages me={me} />)}
+                {R("/messages/:uid", <P.Chat me={me} />)}
                 {R("/chat/:uid", <ChatRedirect />)}
 
                 {/* New AI Assistant from learning branch */}
@@ -682,6 +712,8 @@ export default function App() {
         .then((n: any[]) => setUnread(n.filter((x: any) => !x.read).length))
         .catch(() => {});
 
+    window.addEventListener(NOTIFICATIONS_READ_EVENT, poll);
+
     // Unread chats + message requests waiting for my answer (the badge on the message icon).
     const pollDm = () => {
       const openPartner = window.location.pathname.match(/^\/messages\/([^/]+)/)?.[1] || '';
@@ -707,6 +739,7 @@ export default function App() {
     return () => {
       clearInterval(i);
       window.removeEventListener(CHAT_READ_EVENT, pollDm);
+      window.removeEventListener(NOTIFICATIONS_READ_EVENT, poll);
     };
   }, [authed, me?.id]);
 

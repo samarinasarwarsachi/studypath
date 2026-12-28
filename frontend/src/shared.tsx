@@ -181,6 +181,7 @@ const fileLinkOf = (itemId: number): Promise<FileLink> => {
 };
 export type RecentReadEntry = { id: number; at: number };
 export const RECENT_READS_EVENT = 'sp:recent-reads';
+export const NOTIFICATIONS_READ_EVENT = 'sp:notifications-read';
 
 const recentReadsKey = () => {
   try {
