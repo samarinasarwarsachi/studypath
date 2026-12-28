@@ -22,6 +22,7 @@ import {
 import { GOALS } from "./content";
 import Landing from "./Landing";
 import Lectures from "./Lectures";
+import { CollectionFolders, SaveToFolder } from "./PlaylistFolders";
 import { BookRow, OneRow, PlaylistCards, views } from "./PlaylistRow";
 import lampFinal from "./assets/lamp_final.png";
 import { Icon } from "./icons";
@@ -2777,7 +2778,7 @@ export function Courses() {
         ) : (
           <>
             <h2>My Personal Collection</h2>
-            <PlaylistCards list={L(mine)} />
+            <CollectionFolders full />
           </>
         )}
       </div>
@@ -2937,16 +2938,7 @@ export function Courses() {
 
       {/* 2. My Personal Collection */}
       <h2>My Personal Collection</h2>
-      {L(mine).length ? (
-        <OneRow list={L(mine)} more="/courses?see=saved" />
-      ) : (
-        <div className="card c">
-          <p style={{ margin: 0, color: "var(--ink2)" }}>
-            You haven’t saved any courses yet. Search above or open a course to
-            add it here.
-          </p>
-        </div>
-      )}
+      <CollectionFolders />
 
       {/* 3. Because you saved */}
       <BookRow />
@@ -2970,8 +2962,7 @@ export function Course() {
     [pl, setPl] = useState<any>(null),
     [videoCount, setVideoCount] = useState<number | null>(null),
     [q, setQ] = useState("");
-  const [savedCourses, reloadSaved] = useLoad("/my-courses");
-  const saved = savedCourses ? L(savedCourses).some((c) => String(c.id) === id) : undefined;
+  const [saving, setSaving] = useState(false);
 
   const [qs, rl] = useLoad(
     pl
@@ -2998,6 +2989,8 @@ export function Course() {
     const q: Record<string, string> = {};
     if (next.topic) q.topic = next.topic;
     if (next.playlist) q.playlist = String(next.playlist);
+    setCourseMsg("");
+    setSaving(false);
     setParams(q, { replace: true });
   };
   // Placeholder search links are hidden once real playlists exist.
@@ -3098,19 +3091,6 @@ export function Course() {
     }
   };
 
-  const toggleCourse = (add: boolean) => {
-    setCourseMsg("");
-
-    api("/my-courses/" + id, {
-      method: add ? "POST" : "DELETE",
-    })
-      .then(() => {
-        setCourseMsg(add ? "Added to My Courses." : "Removed from My Courses.");
-        return reloadSaved();
-      })
-      .catch((x: any) => setEr(x.message));
-  };
-
     const related = L(d?.related);
   const questions = L(qs).filter((x) => x.snippet !== undefined);
   const totalVideos = videoCount ?? selected?.lesson_count ?? null;
@@ -3119,7 +3099,7 @@ export function Course() {
     <div className="courses-page">
       <div className="page-hero">
         <div className="page-hero__info">
-          <h1>{d?.course?.title || "Course"}</h1>
+          <h1>{open ? selected.title : d?.course?.title || "Course"}</h1>
           <p>
             {open
               ? totalVideos !== null
@@ -3131,14 +3111,9 @@ export function Course() {
         </div>
 
         <div className="page-hero__actions">
-          {saved === false && (
-            <button className="pill sm" onClick={() => toggleCourse(true)}>
-              + My Courses
-            </button>
-          )}
-          {saved && (
-            <button className="pill alt sm" onClick={() => toggleCourse(false)}>
-              Remove
+          {open && (
+            <button className="pill sm" onClick={() => setSaving(true)}>
+              + Add to Collection
             </button>
           )}
         </div>
@@ -3148,6 +3123,12 @@ export function Course() {
         <p className="okmsg" role="status">
           {courseMsg}
         </p>
+      )}
+
+      {saving && open && (
+        <Modal onClose={() => setSaving(false)}>
+          <SaveToFolder playlistId={selected.id} onClose={() => setSaving(false)} onChanged={setCourseMsg} />
+        </Modal>
       )}
 
       <div ref={player} style={{ scrollMarginTop: 90 }}>
@@ -3169,7 +3150,6 @@ export function Course() {
                 Choose another playlist
               </button>
             </div>
-            <h2 className="playlist-title">{selected.title}</h2>
             <Lectures
               key={selected.id}
               playlistId={selected.id}
