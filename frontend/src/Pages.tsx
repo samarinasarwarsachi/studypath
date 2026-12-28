@@ -3,7 +3,7 @@ import type { ThemeDefinition } from "./themes";
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import {
   Link,
-  useParams,
+  useParams, Navigate,
   useNavigate,
   useLocation,
   useSearchParams,
@@ -22,7 +22,7 @@ import {
 import { GOALS } from "./content";
 import Landing from "./Landing";
 import Lectures from "./Lectures";
-import { CollectionFolders, SaveToFolder } from "./PlaylistFolders";
+import { CollectionFolders, CollectionButton } from "./PlaylistFolders";
 import { BookRow, OneRow, PlaylistCards, views } from "./PlaylistRow";
 import lampFinal from "./assets/lamp_final.png";
 import { Icon } from "./icons";
@@ -2766,6 +2766,14 @@ export function Courses() {
     }
   }, [initialQ]);
 
+  // An opened collection folder gets the whole page, like a folder in Books.
+  if (sp.get("collection"))
+    return (
+      <div className="courses-page">
+        <CollectionFolders />
+      </div>
+    );
+
   const see = sp.get("see");
   if (see === "saved" || see === "book")
     return (
@@ -2778,7 +2786,7 @@ export function Courses() {
         ) : (
           <>
             <h2>My Personal Collection</h2>
-            <CollectionFolders full />
+            <CollectionFolders />
           </>
         )}
       </div>
@@ -2924,7 +2932,11 @@ export function Courses() {
         )}
       </section>
 
-      {/* 1. Continue watching */}
+      {/* 1. My Personal Collection */}
+      <h2>My Personal Collection</h2>
+      <CollectionFolders />
+
+      {/* 2. Continue watching */}
       <h2>Continue watching</h2>
       {L(started).length > 0 ? (
         <PlaylistCards list={L(started)} />
@@ -2935,10 +2947,6 @@ export function Courses() {
           </p>
         </div>
       )}
-
-      {/* 2. My Personal Collection */}
-      <h2>My Personal Collection</h2>
-      <CollectionFolders />
 
       {/* 3. Because you saved */}
       <BookRow />
@@ -2962,8 +2970,6 @@ export function Course() {
     [pl, setPl] = useState<any>(null),
     [videoCount, setVideoCount] = useState<number | null>(null),
     [q, setQ] = useState("");
-  const [saving, setSaving] = useState(false);
-
   const [qs, rl] = useLoad(
     pl
       ? `/playlists/${pl}/questions?q=${encodeURIComponent(q)}`
@@ -2990,7 +2996,6 @@ export function Course() {
     if (next.topic) q.topic = next.topic;
     if (next.playlist) q.playlist = String(next.playlist);
     setCourseMsg("");
-    setSaving(false);
     setParams(q, { replace: true });
   };
   // Placeholder search links are hidden once real playlists exist.
@@ -3112,9 +3117,7 @@ export function Course() {
 
         <div className="page-hero__actions">
           {open && (
-            <button className="pill sm" onClick={() => setSaving(true)}>
-              + Add to Collection
-            </button>
+            <CollectionButton key={selected.id} playlistId={selected.id} playlistTitle={selected.title} onChanged={setCourseMsg} />
           )}
         </div>
       </div>
@@ -3123,12 +3126,6 @@ export function Course() {
         <p className="okmsg" role="status">
           {courseMsg}
         </p>
-      )}
-
-      {saving && open && (
-        <Modal onClose={() => setSaving(false)}>
-          <SaveToFolder playlistId={selected.id} onClose={() => setSaving(false)} onChanged={setCourseMsg} />
-        </Modal>
       )}
 
       <div ref={player} style={{ scrollMarginTop: 90 }}>
@@ -3154,6 +3151,8 @@ export function Course() {
               key={selected.id}
               playlistId={selected.id}
               onCount={setVideoCount}
+              video={params.get("video")}
+              question={Number(params.get("question")) || null}
             />
           </>
         )}
@@ -3341,115 +3340,16 @@ export function Course() {
   );
 }
 
+/** Old question links (e.g. notifications) open the lecture where the question was asked. */
 export function Question() {
   const { id } = useParams(),
-    [d, rl] = useLoad("/questions/" + id),
-    [a, setA] = useState("");
-  const [er, setEr] = useState(""),
-    [info, setInfo] = useState(""),
-    [busy, setBusy] = useState(false);
-  const rep = (kind: string, target_id: string | number) => {
-    setEr("");
-    setInfo("");
-    api("/reports", {
-      method: "POST",
-      body: { kind, target_id, reason: "inappropriate" },
-    })
-      .then(() => setInfo("Thanks — this content was reported for review."))
-      .catch((e: any) => setEr(e.message));
-  };
-  const postAnswer = async () => {
-    if (!a.trim()) return;
-    setBusy(true);
-    setEr("");
-    try {
-      await api(`/questions/${id}/answers`, {
-        method: "POST",
-        body: { body: a },
-      });
-      setA("");
-      rl();
-    } catch (e: any) {
-      setEr(e.message);
-    } finally {
-      setBusy(false);
-    }
-  };
-  if (!d?.question) return null;
-  return (
-    <div>
-      <div className="page-hero">
-        <div className="page-hero__info">
-          <h1>{d.question.title}</h1>
-          <p>Asked by {d.question.username}</p>
-        </div>
-        <div className="page-hero__actions">
-          <Back />
-        </div>
-      </div>
-      <Err e={er} />
-      {info && (
-        <p className="okmsg" role="status">
-          {info}
-        </p>
-      )}
-      <div className="card">
-        <p style={{ margin: 0 }}>{d.question.body}</p>
-        <div className="qa-meta">
-          <span>Question by {d.question.username}</span>
-          <button
-            className="pill alt sm"
-            onClick={() => rep("question", Number(id))}
-          >
-            Report
-          </button>
-        </div>
-      </div>
-      <h2>Answers ({L(d.answers).length})</h2>
-      {L(d.answers).length ? (
-        L(d.answers).map((x: any) => (
-          <div key={x.id} className="card">
-            <p style={{ margin: 0 }}>{x.body}</p>
-            <div className="qa-meta">
-              <span>Answered by {x.username}</span>
-              <button
-                className="pill alt sm"
-                onClick={() => rep("answer", x.id)}
-              >
-                Report
-              </button>
-            </div>
-          </div>
-        ))
-      ) : (
-        <div className="card c">
-          <p style={{ margin: 0, color: "var(--ink2)" }}>
-            No answers yet. Share yours below!
-          </p>
-        </div>
-      )}
-      <div className="card" style={{ marginTop: 18 }}>
-        <h3 style={{ marginTop: 0 }}>Your Answer</h3>
-        <textarea
-          rows={3}
-          placeholder="Write a clear explanation…"
-          value={a}
-          onChange={(e) => setA(e.target.value)}
-        />
-        <button
-          className="pill"
-          style={{ width: "100%" }}
-          disabled={busy || !a.trim()}
-          onClick={postAnswer}
-        >
-          {busy ? "Submitting…" : "Submit Answer"}
-        </button>
-      </div>
-    </div>
-  );
+    [d] = useLoad("/questions/" + id);
+  const q = d?.question;
+  if (!q) return <p role="status">Opening the question…</p>;
+  const video = q.video_id ? `&video=${encodeURIComponent(q.video_id)}` : "";
+  return <Navigate replace to={`/courses/${q.course_id}?playlist=${q.playlist_id}${video}&question=${q.id}`} />;
 }
 
-/* ---------- Messages ---------- */
 export function Messages() {
   const [tab, setTab] = useState("in"),
     [dir, setDir] = useState("to"),

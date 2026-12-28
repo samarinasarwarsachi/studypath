@@ -130,6 +130,7 @@ export default function discussionRoutes(deps?: Partial<Pick<AppDependencies, 's
     const search = v.str(req.query.q ?? '', { name: 'Search', max: 200 }).trim();
     const status = v.oneOf(req.query.status ?? 'all', ['all', 'answered', 'unanswered'], 'status');
     const admin = req.user.role === 'admin';
+    const focus = req.query.focus ? v.id(req.query.focus) : null;
     const rawQuestions = await rows(
       `select q.id, q.body, q.created_at, u.username, q.author_id = $4 as mine, (q.author_id = $4 or $5) as can_delete,
               (select count(*)::int from question_votes qv where qv.question_id = q.id and qv.vote = 1) as likes,
@@ -149,8 +150,10 @@ export default function discussionRoutes(deps?: Partial<Pick<AppDependencies, 's
                    else q.playlist_id in (select id from playlists where course_id = (select course_id from playlists where id = $1))
                     and (t.text ilike $6 or to_tsvector('english', t.text) @@ websearch_to_tsquery('english', $3)) end
           and ($7 = 'all' or ($7 = 'answered') = exists (select 1 from answers where question_id = q.id and not is_removed))
-        order by this_lecture desc, q.id desc limit 50`,
-      [playlistId, videoId, search, req.user.id, admin, v.like(search), status]);
+        -- A linked question first, then most thumbs up (when searching, this lecture's matches first).
+        order by (q.id = $8::bigint) desc nulls last, ($3 <> '' and q.playlist_id = $1 and q.video_id = $2) desc nulls last,
+                 likes desc, q.id desc limit 50`,
+      [playlistId, videoId, search, req.user.id, admin, v.like(search), status, focus]);
     const rawAnswers = await rows(
       `select a.id, a.question_id, a.body, a.created_at, u.username, a.author_id = $2 as mine,
               (a.author_id = $2 or $3) as can_delete,

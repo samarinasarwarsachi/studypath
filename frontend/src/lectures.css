@@ -462,3 +462,5 @@
   text-align: center;
 }
 .courses-search-status { margin: 8px 2px; color: var(--ink2); font-size: 14px; }
+/* The question opened from a notification */
+.talk__thread.is-focused { background: color-mix(in srgb, var(--pill) 10%, transparent); border-radius: 12px; }

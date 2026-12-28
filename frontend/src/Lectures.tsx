@@ -20,9 +20,14 @@ const loadYouTube = () =>
 export default function Lectures({
   playlistId,
   onCount,
+  video,
+  question,
 }: {
   playlistId: number;
   onCount?: (count: number) => void;
+  /** Opened from a link: show this lecture and this question. */
+  video?: string | null;
+  question?: number | null;
 }) {
   const [list, setList] = useState<Lecture[] | null>(null);
   const [current, setCurrent] = useState<string | null>(null);
@@ -38,12 +43,16 @@ export default function Lectures({
       .then((r: any) => {
         if (!active) return;
         setList(r.lectures);
-        setCurrent(r.resume);
+        setCurrent(r.lectures.some((l: Lecture) => l.video_id === video) ? video! : r.resume);
         onCount?.(Array.isArray(r.lectures) ? r.lectures.length : 0);
       })
       .catch((e: any) => active && setError(e.message));
     return () => { active = false; };
   }, [playlistId, onCount]);
+
+  useEffect(() => {
+    if (video && items.current.some((l) => l.video_id === video)) setCurrent(video);
+  }, [video]);
 
   const save = (videoId: string, change: { completed?: boolean; position_seconds?: number }) => {
     setList((old) => old && old.map((l) => (l.video_id === videoId ? { ...l, ...change } : l)));
@@ -94,7 +103,6 @@ export default function Lectures({
   if (!list.length) return <p>No playable lectures in this playlist. Choose another one.</p>;
 
   const index = list.findIndex((l) => l.video_id === current);
-  const done = list.filter((l) => l.completed).length;
   const lecture = list[index];
 
   return (
@@ -102,10 +110,6 @@ export default function Lectures({
             {/* Left column: transparent box aligned to video + title + buttons on the right */}
       <div className="lectures__side">
         <div className="lectures__side-box">
-          <div className="lectures__side-head">
-            <b>{done} of {list.length} completed ({Math.round((done / list.length) * 100)}%)</b>
-            <progress value={done} max={list.length} aria-label="Playlist progress" />
-          </div>
           <ol>
             {list.map((l, idx) => (
               <li key={l.video_id}>
@@ -146,7 +150,7 @@ export default function Lectures({
 
       {current && (
         <div className="lectures__talk">
-          <Discussion key={current} playlistId={playlistId} videoId={current} />
+          <Discussion key={current} playlistId={playlistId} videoId={current} focus={question} />
         </div>
       )}
       <small className="lectures__legal">

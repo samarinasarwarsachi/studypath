@@ -91,7 +91,8 @@ const q = await tx(async t => {
   r.get('/questions/:id', wrap(async (req, res) => {
     const id = v.id(req.params.id);
     const question = await one(
-      `select q.id, q.playlist_id, q.title, q.body, q.created_at, q.updated_at, q.author_id, u.username,
+      `select q.id, q.playlist_id, q.video_id,
+              (select course_id from playlists p where p.id = q.playlist_id) as course_id, q.title, q.body, q.created_at, q.updated_at, q.author_id, u.username,
               f.id as file_id, f.storage_key, f.storage_provider,
               coalesce(fr.display_name, f.original_name) as original_name,
               coalesce(fr.mime_type, f.mime_type) as mime_type
@@ -127,13 +128,12 @@ const q = await tx(async t => {
     const out = await tx(async t => {
       const q = await t.one('select author_id from questions where id = $1 and not is_removed', [qid]);
       if (!q) notFound('Question');
+      if (q.author_id === req.user.id) bad('You cannot answer your own question');
       const a = await t.one(
         `insert into answers(question_id, author_id, body) values ($1,$2,$3) returning id, body, created_at, author_id`,
         [qid, req.user.id, body]);
-      if (q.author_id !== req.user.id) {
-        await notify(t, { userId: q.author_id, actorId: req.user.id, type: 'new_answer', questionId: qid, answerId: a.id,
-          message: `${req.user.username} answered your question!` });
-      }
+      await notify(t, { userId: q.author_id, actorId: req.user.id, type: 'new_answer', questionId: qid, answerId: a.id,
+        message: `${req.user.username} answered your question!` });
       return a;
     });
     res.status(201).json({ ...out, username: req.user.username });

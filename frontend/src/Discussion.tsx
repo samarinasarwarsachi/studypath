@@ -94,7 +94,8 @@ function Item({
   /** undefined: comment votes kept in this browser; null: no thumbs. */
   votes?: { mine: number; likes: number; set: (vote: number) => Promise<unknown> } | null;
   replyText: string;
-  onReply: () => void;
+  /** Missing: no reply button. */
+  onReply?: () => void;
   smallAvatar?: boolean;
   showStem?: boolean;
   children?: React.ReactNode;
@@ -186,9 +187,11 @@ function Item({
               <ThumbSvg down />
             </button>
             </>)}
-            <button type="button" className="talk__yt-rep" onClick={onReply}>
-              {replyText}
-            </button>
+            {onReply && (
+              <button type="button" className="talk__yt-rep" onClick={onReply}>
+                {replyText}
+              </button>
+            )}
           </div>
         {children}
       </div>
@@ -306,8 +309,9 @@ const childKind: Record<Kind, Kind> = { comment: "comment", question: "answer", 
 
 /** One thread. Comments and Q&A share it, so they look and behave the same. */
 function ThreadNode({
-  kind, node, depth, path, send, activeReply, setActiveReply, answerId, note, onReplyPosted,
+  kind, node, depth, path, send, activeReply, setActiveReply, answerId, note, onReplyPosted, focused = false,
 }: {
+  focused?: boolean;
   kind: Kind;
   node: any;
   depth: number;
@@ -319,7 +323,15 @@ function ThreadNode({
   note?: React.ReactNode;
   onReplyPosted?: () => void;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(focused);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!focused) return;
+    setExpanded(true);
+    // Wait for the player and lists above to take their height.
+    const timer = window.setTimeout(() => box.current?.scrollIntoView({ behavior: "smooth", block: "center" }), 600);
+    return () => window.clearTimeout(timer);
+  }, [focused]);
   const replies = childrenOf(kind, node);
   const count = kind === "comment" && depth === 0 ? countComments(replies) : replies.length;
   const noun = kind === "question" ? "answer" : "reply";
@@ -342,13 +354,13 @@ function ThreadNode({
   const showReplies = replies.length > 0 && (depth > 0 || expanded);
 
   return (
-    <div className="talk__thread">
+    <div ref={box} className={`talk__thread${focused ? " is-focused" : ""}`}>
       <Item
         item={node}
         smallAvatar={depth > 0}
         showStem={replies.length > 0}
         replyText={kind === "question" ? "Answer" : "Reply"}
-        onReply={() => setActiveReply(isReplying ? null : key)}
+        onReply={kind === "question" && node.mine ? undefined : () => setActiveReply(isReplying ? null : key)}
         onEdit={(body) => send(url, "PATCH", { body })}
         onDelete={() => send(kind === "question" ? `/questions/${node.id}` : url, "DELETE")}
         votes={
@@ -457,7 +469,7 @@ function Comments({ videoId }: { videoId: string }) {
   );
 }
 
-function Questions({ playlistId, videoId }: { playlistId: number; videoId: string }) {
+function Questions({ playlistId, videoId, focus }: { playlistId: number; videoId: string; focus?: number | null }) {
   const base = `/playlists/${playlistId}/videos/${encodeURIComponent(videoId)}/questions`;
   const [typed, setTyped] = useState("");
   const [search, setSearch] = useState("");
@@ -468,7 +480,7 @@ function Questions({ playlistId, videoId }: { playlistId: number; videoId: strin
     const timer = window.setTimeout(() => setSearch(typed.trim()), 300);
     return () => window.clearTimeout(timer);
   }, [typed]);
-  const { list, error, send } = useList(`${base}?q=${encodeURIComponent(search)}&status=${status}`);
+  const { list, error, send } = useList(`${base}?q=${encodeURIComponent(search)}&status=${status}${focus ? `&focus=${focus}` : ""}`);
   return (
     <div className="talk__panel">
       <h3>Q&amp;A</h3>
@@ -515,7 +527,7 @@ function Questions({ playlistId, videoId }: { playlistId: number; videoId: strin
           </p>
         )}
         {list.map((q) => (
-          <ThreadNode key={q.id} kind="question" node={q} depth={0} path={base} send={send}
+          <ThreadNode key={q.id} kind="question" node={q} depth={0} focused={Number(q.id) === focus} path={base} send={send}
             activeReply={activeReply} setActiveReply={setActiveReply}
             note={search && !q.this_lecture ? <small>From another lecture in this course</small> : null} />
         ))}
@@ -524,11 +536,11 @@ function Questions({ playlistId, videoId }: { playlistId: number; videoId: strin
   );
 }
 
-export default function Discussion({ playlistId, videoId }: { playlistId: number; videoId: string }) {
+export default function Discussion({ playlistId, videoId, focus }: { playlistId: number; videoId: string; focus?: number | null }) {
   return (
     <div className="talk">
       <Comments videoId={videoId} />
-      <Questions playlistId={playlistId} videoId={videoId} />
+      <Questions playlistId={playlistId} videoId={videoId} focus={focus} />
     </div>
   );
 }
