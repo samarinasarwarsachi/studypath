@@ -305,7 +305,8 @@ function Shell({
 
                 {/* Existing messaging features */}
                 {R("/messages", <Messages me={me} />)}
-                {R("/messages/:uid", <P.Chat me={me} />)}
+                {R("/messages/:uid", <Messages me={me} />)}
+                {R("/notifications/chat/:uid", <P.Chat me={me} />)}
                 {R("/chat/:uid", <ChatRedirect />)}
 
                 {/* New AI Assistant from learning branch */}
