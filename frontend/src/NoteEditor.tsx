@@ -39,6 +39,8 @@ import NoteToolbar from "./NoteToolbar";
 import NoteSideTools from "./NoteSideTools";
 import NoteTableSideTools from "./NoteTableSideTools";
 import { api } from "./api";
+import { Pagination, PAGE } from "./notePagination";
+import { savePdf, openNotePdf } from "./notePdf";
 import { validateMultipartFile } from "./api";
 import { openNoteFile, prefetchNoteFile, viewFile } from "./shared";
 import { MultipartUploadStatus, useMultipartUpload } from "./MultipartUploadControl";
@@ -295,6 +297,12 @@ export default function NoteEditor() {
   const [imgError, setImgError] = useState("");
   const multipart = useMultipartUpload();
 
+  // ── pages + PDF ───────────────────────────────────────────────────────────
+  const [pages, setPages] = useState(1);
+  const pagesRef = useRef(1);
+  const pdfStale = useRef(false);
+  const [pdfBusy, setPdfBusy] = useState(false);
+
   // ── Tiptap editor ─────────────────────────────────────────────────────────
   const editor = useEditor({
     extensions: [
@@ -323,6 +331,9 @@ export default function NoteEditor() {
       TableCell,
       // Custom image node: stores data-file-id, supports resize + bubble menu
       NoteImage.configure({ allowBase64: false }),
+      Pagination.configure({
+        onPages: (n) => { pagesRef.current = n; setPages(n); },
+      }),
     ],
     content: "",
     editable: !isLocked,
@@ -471,6 +482,7 @@ export default function NoteEditor() {
   }, [id, editor]);
 
   const markDirty = useCallback(() => {
+    pdfStale.current = true;
     setIsDirty(true);
     setSaveStatus("idle");
 
@@ -756,7 +768,39 @@ export default function NoteEditor() {
     }
   }, [location.state, navigate, note?.collection_id]);
 
+  const makePdf = async () => {
+    if (!id || !paperRef.current) return false;
+    if (!(await doSave())) return false;
+    setPdfBusy(true);
+    setImgError("");
+    try {
+      editorRef.current?.commands.blur();
+      await savePdf(id, paperRef.current, pagesRef.current);
+      pdfStale.current = false;
+      return true;
+    } catch (error) {
+      setImgError(error instanceof Error ? error.message : "Could not create the PDF");
+      return false;
+    } finally {
+      setPdfBusy(false);
+    }
+  };
+
+  const readPdf = async () => {
+    if (await makePdf()) await openNotePdf(id!, titleRef.current);
+  };
+
+  // "Read" pressed in the list before a fresh PDF existed
+  const autoRead = useRef(Boolean((location.state as { autoRead?: boolean } | null)?.autoRead));
+  useEffect(() => {
+    if (loading || !editor || !autoRead.current) return;
+    const timer = setTimeout(() => { autoRead.current = false; void readPdf(); }, 1500);
+    return () => clearTimeout(timer);
+  }, [loading, editor]);
+
   const goBack = async () => {
+    if (pdfBusy) return;
+    if (pdfStale.current && !note?.file_url && !(await makePdf())) return;
     if (isDirty) {
       if (saveTimer.current) {
         clearTimeout(saveTimer.current);
@@ -960,6 +1004,10 @@ export default function NoteEditor() {
           )}
         </button>
 
+        <button type="button" className="ne-lock-btn" onClick={readPdf} disabled={pdfBusy}>
+          {pdfBusy ? "Saving PDF…" : "Read"}
+        </button>
+
         {saveStatus !== "idle" && (
           <span
             className={`ne-save-status ${saveStatus}`}
@@ -1016,9 +1064,19 @@ export default function NoteEditor() {
           </div>
           <div
             ref={paperRef}
-            className={`ne-paper ${isLocked ? "is-locked" : ""}`}
-            style={paperStyle(note?.paper ?? "plain", note?.color ?? "white")}
+            className={`ne-paper ne-sheet ${isLocked ? "is-locked" : ""}`}
+            style={{ minHeight: pages * (PAGE.height + PAGE.gap) - PAGE.gap }}
           >
+            {Array.from({ length: pages }, (_, i) => (
+              <div
+                key={i}
+                className="ne-page-bg"
+                style={{
+                  top: i * (PAGE.height + PAGE.gap),
+                  ...paperStyle(note?.paper ?? "plain", note?.color ?? "white"),
+                }}
+              />
+            ))}
             <EditorContent editor={editor} />
           </div>
         </div>

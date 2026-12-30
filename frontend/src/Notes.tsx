@@ -1,3 +1,4 @@
+import { openNotePdf } from './notePdf';
 // PATH: StudyPath/frontend/src/Notes.tsx
 import React, { useMemo, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
@@ -761,6 +762,7 @@ function NoteCard({
   where,
   onOpenFolder,
   onOpen,
+  onRead,
   onFav,
   onRename,
   onMove,
@@ -770,6 +772,7 @@ function NoteCard({
   where: string;
   onOpenFolder?: () => void;
   onOpen: () => void;
+  onRead: () => void;
   onFav: () => void;
   onRename: () => void;
   onMove: () => void;
@@ -842,6 +845,12 @@ function NoteCard({
           {!isPdf && n.preview && (
             <p className="nt-card-preview">{n.preview}</p>
           )}
+          {!isPdf && (
+            <div className="nt-modes" onClick={e => e.stopPropagation()}>
+              <button type="button" className="pill sm" onClick={onRead}>Read</button>
+              <button type="button" className="pill alt sm" onClick={onOpen}>Write</button>
+            </div>
+          )}
         </div>
 
         <div className="bk-card__top-actions" onClick={e => e.stopPropagation()}>
@@ -859,9 +868,10 @@ function NoteCard({
             name={n.title}
             actions={[
               {
-                label: isPdf ? (pdfReady ? 'Open & read PDF' : 'File details') : 'Open note',
+                label: isPdf ? (pdfReady ? 'Open & read PDF' : 'File details') : 'Write',
                 onClick: onOpen,
               },
+              ...(isPdf ? [] : [{ label: 'Read', onClick: onRead }]),
               { label: 'Rename', onClick: onRename },
               { label: 'Move to folder', onClick: onMove },
               { label: 'Delete', onClick: onDelete, danger: true },
@@ -879,6 +889,7 @@ function NoteRow({
   showWhere,
   onOpenFolder,
   onOpen,
+  onRead,
   onFav,
   onRename,
   onMove,
@@ -889,6 +900,7 @@ function NoteRow({
   showWhere: boolean;
   onOpenFolder?: () => void;
   onOpen: () => void;
+  onRead: () => void;
   onFav: () => void;
   onRename: () => void;
   onMove: () => void;
@@ -957,9 +969,10 @@ function NoteRow({
             name={n.title}
             actions={[
               {
-                label: isPdf ? (pdfReady ? 'Open & read PDF' : 'File details') : 'Open note',
+                label: isPdf ? (pdfReady ? 'Open & read PDF' : 'File details') : 'Write',
                 onClick: onOpen,
               },
+              ...(isPdf ? [] : [{ label: 'Read', onClick: onRead }]),
               { label: 'Rename', onClick: onRename },
               { label: 'Move to folder', onClick: onMove },
               { label: 'Delete', onClick: onDelete, danger: true },
@@ -1174,6 +1187,17 @@ export function Notes() {
     try {
       await api('/notes/collections/id/' + d.id, { method: 'PATCH', body: { parent_id: targetId } });
       refresh();
+    } catch (e) {
+      setMsg(msgOf(e));
+    }
+  };
+
+  const readNote = async (n: NoteItem) => {
+    setMsg('');
+    try {
+      if (!(await openNotePdf(n.id, n.title))) {
+        navigate('/notes/edit/' + n.id, { state: { autoRead: true } });
+      }
     } catch (e) {
       setMsg(msgOf(e));
     }
@@ -1523,6 +1547,7 @@ export function Notes() {
                       : undefined
                   }
                   onOpen={() => openNote(n)}
+                  onRead={() => void readNote(n)}
                   onFav={() => { void toggleFav(n); }}
                   onRename={() => setRenamingNote(n)}
                   onMove={() => setMovingNote(n)}
@@ -1560,6 +1585,7 @@ export function Notes() {
                           : undefined
                       }
                       onOpen={() => openNote(n)}
+                      onRead={() => void readNote(n)}
                       onFav={() => { void toggleFav(n); }}
                       onRename={() => setRenamingNote(n)}
                       onMove={() => setMovingNote(n)}

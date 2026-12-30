@@ -323,6 +323,35 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
     res.json({ url, name: f.original_name, mime: f.mime_type });
   }));
 
+  // ---------- PDF copy of a written note (Read mode)
+  const pdfUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, files: 1 } });
+  const ownNote = async (noteId: number, userId: any) => {
+    const n = await one(
+      `select n.id from notes n join note_collections c on c.id = n.collection_id
+        where n.id = $1 and c.user_id = $2`, [noteId, userId]);
+    if (!n) notFound('Note');
+  };
+
+  r.put('/notes/:id/pdf', pdfUpload.single('file'), wrap(async (req, res) => {
+    const noteId = v.id(req.params.id);
+    await ownNote(noteId, req.user.id);
+    if (!req.file || req.file.buffer.subarray(0, 5).toString() !== '%PDF-') bad('A PDF file is required');
+    await query(
+      `insert into note_pdfs (note_id, data) values ($1, $2)
+       on conflict (note_id) do update set data = excluded.data, updated_at = now()`,
+      [noteId, encrypt(req.file!.buffer.toString('base64'), req.user.id)]);
+    res.json({ ok: true });
+  }));
+
+  r.get('/notes/:id/pdf', wrap(async (req, res) => {
+    const noteId = v.id(req.params.id);
+    await ownNote(noteId, req.user.id);
+    const p = await one(
+      `select p.data, p.updated_at < n.updated_at as stale
+         from note_pdfs p join notes n on n.id = p.note_id where p.note_id = $1`, [noteId]);
+    res.json(p && !p.stale ? { data: decrypt(p.data, req.user.id) } : { data: null });
+  }));
+
   r.get('/notes/:id', wrap(async (req, res) => {
     const note = await one(
       `select n.id, n.collection_id, c.course_code as collection, n.title, n.lecture_no, n.paper, ${COLOR_NAME} as color,

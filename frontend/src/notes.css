@@ -169,3 +169,4 @@
 .nt-row {
   cursor: pointer;
 }
+.nt-modes { display: flex; gap: 8px; margin-top: 8px; }
