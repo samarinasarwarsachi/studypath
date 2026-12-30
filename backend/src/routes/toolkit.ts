@@ -571,15 +571,19 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
 
   /**
    * GET /notes/images/:id/url
-   * Owner-only. Returns a fresh signed URL for an image previously uploaded
-   * via POST /notes/images. Used to refresh expired URLs on note load.
+   * Returns a fresh signed URL for an image owned by the user or referenced
+   * by one of their notes. Used to refresh expired URLs on note load.
    */
   r.get('/notes/images/:id/url', wrap(async (req, res) => {
     const fileId = v.id(req.params.id);
     const row = await one(
       `select f.id, f.storage_key, f.storage_provider, f.original_name, f.mime_type, f.status
          from files f
-        where f.id = $1 and f.owner_id = $2 and f.deleted_at is null`,
+        where f.id = $1 and f.deleted_at is null
+          and (f.owner_id = $2 or exists (
+            select 1 from public.file_references r
+             where r.file_id = f.id and r.user_id = $2 and r.reference_kind = 'note'
+          ))`,
       [fileId, req.user.id]);
     if (!row) notFound('Image');
     if (row.status !== 'ready') return res.json({ state: 'unavailable' });

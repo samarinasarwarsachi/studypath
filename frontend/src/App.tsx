@@ -137,6 +137,20 @@ function preloadRouteFromEvent(event: React.SyntheticEvent<HTMLDivElement>) {
   preloadRoute(new URL(link.href).pathname);
 }
 
+async function fetchProfileWithRetry() {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await api("/me");
+    } catch (error) {
+      const detail = error as { message?: string; status?: number };
+      const isNetworkFailure =
+        error instanceof TypeError || /timed out/i.test(detail?.message ?? "");
+      if (!isNetworkFailure || attempt >= 2) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
+    }
+  }
+}
+
 const PageLoading = () => (
   <div className="page-loading" role="status">
     <span className="page-loading__spinner" aria-hidden="true" />
@@ -684,7 +698,7 @@ export default function App() {
     setProfileLoading(true);
     setProfileError("");
 
-    api("/me")
+    fetchProfileWithRetry()
       .then((profile: any) => {
         if (!active) return;
 
@@ -761,7 +775,7 @@ export default function App() {
     setProfileError("");
 
     try {
-      const profile = await api("/me");
+      const profile = await fetchProfileWithRetry();
       setMe(profile);
       syncUserTheme(profile.theme);
     } catch (error: any) {
