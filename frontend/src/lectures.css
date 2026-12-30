@@ -262,7 +262,7 @@
 /* Scrollable boxed Comments and Q&A feeds (Comments grows to match Q&A's bottom edge) */
 .talk__scroll {
   overflow-y: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior-y: auto;
   padding: 14px 16px;
   border-radius: 18px;
   background: var(--soft);

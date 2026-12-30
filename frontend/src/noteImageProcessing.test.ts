@@ -23,10 +23,23 @@ describe('note image URL resolution', () => {
     expect(noteImageStateMessage('unavailable', 'diagram.png')).toContain('unavailable');
   });
 
-  it('returns an error when fetching the signed URL fails', async () => {
-    await expect(resolveNoteImageUrl(async () => {
+  it('retries transient signed URL failures before returning an error', async () => {
+    const fetchStatus = vi.fn(async () => {
       throw new Error('request failed');
-    })).resolves.toEqual({ state: 'error' });
+    });
+    await expect(resolveNoteImageUrl(fetchStatus, { intervalMs: 0 })).resolves.toEqual({ state: 'error' });
+    expect(fetchStatus).toHaveBeenCalledTimes(3);
+  });
+
+  it('recovers when a later signed URL request succeeds', async () => {
+    const fetchStatus = vi.fn()
+      .mockRejectedValueOnce(new Error('temporary failure'))
+      .mockResolvedValueOnce({ state: 'available' as const, url: '/signed-image' });
+    await expect(resolveNoteImageUrl(fetchStatus, { intervalMs: 0 })).resolves.toEqual({
+      state: 'available',
+      url: '/signed-image',
+    });
+    expect(fetchStatus).toHaveBeenCalledTimes(2);
   });
 
   it('cancels status resolution when the editor is closed', async () => {

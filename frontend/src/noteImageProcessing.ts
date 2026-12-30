@@ -11,8 +11,11 @@ export type NoteImageResolution =
   | { state: 'available'; url: string }
   | { state: Exclude<NoteImageResolutionState, 'available'> };
 
-export const NOTE_IMAGE_POLL_ATTEMPTS = 1;
-export const NOTE_IMAGE_POLL_INTERVAL_MS = 0;
+// Signed-URL requests can briefly fail while the API or storage edge is waking
+// up. Retry those transport errors so a transient hiccup does not hide a saved
+// image for the rest of the editor session.
+export const NOTE_IMAGE_POLL_ATTEMPTS = 3;
+export const NOTE_IMAGE_POLL_INTERVAL_MS = 400;
 
 function waitForRetry(delayMs: number, signal?: AbortSignal): Promise<boolean> {
   if (signal?.aborted) return Promise.resolve(false);
@@ -48,6 +51,11 @@ export async function resolveNoteImageUrl(
     try {
       response = await fetchStatus();
     } catch {
+      if (attempt + 1 < maxAttempts) {
+        const shouldRetry = await waitForRetry(intervalMs, options.signal);
+        if (!shouldRetry) return { state: 'cancelled' };
+        continue;
+      }
       return { state: 'error' };
     }
 
