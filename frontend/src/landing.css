@@ -1,455 +1,1151 @@
 /* =====================================================================
-   LANDING PAGE  (Landing.tsx)  -  design "C: Switch on your study light"
-   Every colour comes from the theme variables in styles.css, so the page
-   re-colours itself in all 6 themes (Ocean, Midnight, Forest, Sunset,
-   Lavender, Obsidian) with no per-theme code.
+   LANDING PAGE  (Landing.tsx)  -  "Switch on your study light"
+   Dynamic, full-viewport, every-device responsive layout + modern
+   GPU-composited animations (Lamp Switch-On sequence, floating dust
+   motes, scroll progress rail, parallax depth, border-glow bento cards).
+   Uses existing theme variables so all 6 themes (Ocean, Dark, Forest,
+   Sunset, Lavender, Obsidian) re-colour automatically.
    ===================================================================== */
 
-/* ---------- page shell fixes ---------- */
-/* "clip" (not "hidden") so the sticky top bar can still stick */
-.authpage {
+/* ---------- Page shell overrides (dynamic viewport, no overflow hacks) ---------- */
+.authpage:has(.lpage) {
+  display: block;
+  min-height: 100vh;
+  min-height: 100svh;
+  min-height: 100dvh;
+  padding: 0;
   overflow-x: clip;
 }
-/* the sign-in card styles on .authin must not box the landing page */
+
 .authin:has(> .lpage) {
+  display: block;
+  width: 100%;
+  max-width: none;
   padding: 0;
   border-radius: 0;
   box-shadow: none;
   background: none;
 }
-.lpage {
-  position: relative;
-  z-index: 1; /* above the drifting background blobs */
-  width: 100%;
-}
-.lpage::after {
-  content: "";
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 40px;
-  z-index: 30;
-  pointer-events: none;
-  background: color-mix(in srgb, var(--bg2) 82%, transparent);
-  backdrop-filter: blur(18px) saturate(150%);
-  -webkit-backdrop-filter: blur(18px) saturate(150%);
-  border-top: 1px solid var(--line);
-}
-.lpage .landing {
-  gap: clamp(48px, 6vw, 84px);
-  padding-bottom: clamp(44px, 6vw, 72px);
-}
 
-/* colour of the lamp light on this page. Same as the theme's light,
-   except Ocean, whose yellow looked off, so Ocean gets a blue light. */
 .lpage {
   --glow: var(--lamp-glow);
+  --topbar-h: clamp(56px, 6.2vh, 64px);
+  --scroll-p: 0;
+  --hero-shift: 0px;
+  --hero-lamp-shift: 0px;
+  --hero-fade: 1;
+  --container-max: 1360px;
+  --pad-x: clamp(16px, 4vw, 48px);
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 100vh;
+  min-height: 100svh;
+  min-height: 100dvh;
+  overflow-x: clip;
+  isolation: isolate;
 }
+
+/* Keep Ocean's crisp cool-teal lamp light */
 :root:not([data-theme]) .lpage,
 [data-theme="ocean"] .lpage {
-  --glow: rgba(48, 160, 200, 0.85);
+  --glow: rgba(48, 160, 200, 0.88);
 }
+
 :root:not([data-theme]) .authpage::after,
 [data-theme="ocean"] .authpage::after {
   background: radial-gradient(circle, rgba(48, 160, 200, 0.7), transparent 70%);
-  opacity: 0.2;
+  opacity: 0.18;
 }
 
-/* ---------- top bar ---------- */
+.lmain {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+
+/* ---------- Sticky top bar + scroll progress rail ---------- */
 .lnav {
   position: sticky;
   top: 0;
   z-index: 60;
-  background: color-mix(in srgb, var(--bg1) 82%, transparent);
-  backdrop-filter: blur(20px) saturate(160%);
-  -webkit-backdrop-filter: blur(20px) saturate(160%);
-  border-bottom: 1px solid var(--line);
+  width: 100%;
+  padding-top: env(safe-area-inset-top, 0px);
+  background: color-mix(in srgb, var(--bg1) 66%, transparent);
+  backdrop-filter: blur(18px) saturate(155%);
+  -webkit-backdrop-filter: blur(18px) saturate(155%);
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  transition: background 0.28s ease, border-color 0.28s ease, box-shadow 0.28s ease;
 }
+
+.lnav.is-scrolled {
+  background: color-mix(in srgb, var(--bg1) 88%, transparent);
+  border-bottom-color: var(--line);
+  box-shadow: 0 8px 28px rgba(0, 30, 50, 0.08);
+}
+
 .lnav__inner {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: clamp(10px, 2vw, 20px);
   width: 100%;
-  height: var(--topbar-h, 57px);
-  padding: 0 clamp(12px, 3vw, 28px);
+  max-width: calc(var(--container-max) + var(--pad-x) * 2);
+  min-height: var(--topbar-h);
+  margin-inline: auto;
+  padding-inline: max(var(--pad-x), env(safe-area-inset-left, 0px)) max(var(--pad-x), env(safe-area-inset-right, 0px));
 }
+
 .lnav__brand {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
-  padding: 0;
+  gap: clamp(8px, 1.4vw, 11px);
+  min-width: 0;
+  padding: 6px 4px;
   border: 0;
   background: none;
   color: var(--ink);
   font: inherit;
-  font-size: 18px;
+  font-size: clamp(1rem, 1.5vw, 1.15rem);
   font-weight: 900;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.025em;
+  white-space: nowrap;
   cursor: pointer;
+  touch-action: manipulation;
+  transition: opacity 0.18s ease, transform 0.2s var(--ease);
 }
+
+.lnav__brand:hover {
+  opacity: 0.88;
+}
+
 .lnav__logo {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: none;
+  transition: transform 0.35s var(--ease);
 }
+
+.lnav__brand:hover .lnav__logo {
+  transform: rotate(-6deg) scale(1.06);
+}
+
 .lnav__logo img {
-  width: 28px;
+  width: clamp(24px, 2.4vw, 29px);
   height: auto;
   display: block;
 }
+
+.lnav__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+/* Luminous scroll reading progress bar */
+.lnav__progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  transform-origin: left center;
+  transform: scaleX(var(--scroll-p, 0));
+  background: linear-gradient(90deg, var(--pill), var(--glow));
+  opacity: 0.92;
+  pointer-events: none;
+  will-change: transform;
+}
+
 .lbtn {
-  height: 36px;
-  padding: 0 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 0 clamp(14px, 2vw, 20px);
   border-radius: 999px;
   font: inherit;
-  font-size: 13.5px;
+  font-size: clamp(0.8rem, 1.1vw, 0.86rem);
   font-weight: 700;
+  white-space: nowrap;
   cursor: pointer;
-  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+  touch-action: manipulation;
+  transition:
+    transform 0.2s var(--ease),
+    background 0.18s ease,
+    border-color 0.18s ease,
+    box-shadow 0.2s ease;
 }
+
 .lbtn--soft {
   border: 1px solid var(--sp-accent-mid);
   background: var(--sp-bubble);
   color: var(--ink);
 }
+
 .lbtn--soft:hover {
   transform: translateY(-1px);
   background: var(--soft-hover);
   border-color: var(--sp-accent-strong);
-  box-shadow: 0 4px 12px rgba(0, 60, 90, 0.12);
+  box-shadow: 0 4px 14px rgba(0, 60, 90, 0.14);
 }
 
-/* ---------- hero ---------- */
+.lbtn--soft:active {
+  transform: scale(0.96);
+}
+
+/* ---------- Hero section (dynamically fits EVERY screen size & aspect ratio) ---------- */
 .lhero {
   position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: clamp(18px, 3vh, 32px) 0 clamp(40px, 6vh, 64px);
+  justify-content: center;
+  width: 100%;
+  min-height: calc(100svh - var(--topbar-h));
+  min-height: calc(100dvh - var(--topbar-h));
+  padding-block: clamp(20px, 4.5dvh, 52px) clamp(38px, 6dvh, 68px);
+  padding-inline: max(var(--pad-x), env(safe-area-inset-left, 0px)) max(var(--pad-x), env(safe-area-inset-right, 0px));
   text-align: center;
+  overflow: clip;
 }
-/* the beam of light falling from the lamp */
+
+/* Backdrop container holding light cone, aura & floating motes */
+.lhero__backdrop {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: clip;
+  z-index: 0;
+}
+
+/* Volumetric study lamp beam that sweeps downward on load */
 .lhero__cone {
   position: absolute;
   top: 0;
   left: 50%;
-  width: min(780px, 96vw);
-  height: min(540px, 76vh);
+  width: min(920px, 112%);
+  height: 100%;
   transform: translateX(-50%);
-  clip-path: polygon(41% 0, 59% 0, 100% 100%, 0 100%);
-  background: linear-gradient(180deg, var(--glow) 0%, transparent 90%);
-  opacity: 0.34;
-  pointer-events: none;
-  animation: lcone 5s ease-in-out infinite;
+  transform-origin: top center;
+  clip-path: polygon(43% 0, 57% 0, 96% 100%, 4% 100%);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--glow) 92%, #fff) 0%,
+    color-mix(in srgb, var(--glow) 55%, transparent) 38%,
+    transparent 96%
+  );
+  opacity: 0.36;
+  will-change: transform, opacity, clip-path;
+  transition: opacity 0.55s var(--ease), transform 0.65s var(--ease);
+  animation:
+    lcone-switch-on 0.95s cubic-bezier(0.22, 1, 0.36, 1) backwards,
+    lcone-breathe 6.5s ease-in-out 1s infinite;
 }
-@keyframes lcone {
-  0%, 100% { opacity: 0.28; }
+
+/* Soft ambient circular glow right around the lampshade */
+.lhero__aura {
+  position: absolute;
+  top: clamp(24px, 10dvh, 96px);
+  left: 50%;
+  width: clamp(260px, 42vw, 560px);
+  aspect-ratio: 1;
+  transform: translateX(-50%);
+  border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--glow) 52%, transparent) 0%, transparent 68%);
+  opacity: 0.45;
+  filter: blur(24px);
+  transition: opacity 0.55s var(--ease), transform 0.65s var(--ease);
+}
+
+/* Subtle lamp-dimmed state when the user toggles the study lamp OFF */
+.lpage.is-lamp-off .lhero__cone {
+  opacity: 0.03;
+  animation: none;
+  transform: translateX(-50%) scaleY(0.88);
+}
+
+.lpage.is-lamp-off .lhero__aura {
+  opacity: 0.05;
+  transform: translateX(-50%) scale(0.76);
+}
+
+.lpage.is-lamp-off .lhero__motes {
+  opacity: 0;
+}
+
+.lpage.is-lamp-off .lhero__lamp {
+  filter: grayscale(0.45) brightness(0.78) drop-shadow(0 12px 18px rgba(0, 0, 0, 0.2));
+}
+
+/* Floating dust motes drifting inside the cone */
+.lhero__motes {
+  position: absolute;
+  inset: 0;
+  max-width: 780px;
+  margin-inline: auto;
+  transition: opacity 0.6s ease;
+}
+
+.lhero__mote {
+  position: absolute;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--glow) 55%, #fff);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--glow) 60%, #fff);
+  opacity: 0;
+  will-change: transform, opacity;
+  animation: lmote-float var(--dur, 10s) ease-in-out var(--delay, 0s) infinite;
+}
+
+@keyframes lcone-switch-on {
+  0% {
+    opacity: 0;
+    clip-path: polygon(48% 0, 52% 0, 54% 0, 46% 0);
+  }
+  28% {
+    opacity: 0.48;
+    clip-path: polygon(43% 0, 57% 0, 96% 100%, 4% 100%);
+  }
+  44% {
+    opacity: 0.22;
+  }
+  65% {
+    opacity: 0.4;
+  }
+  100% {
+    opacity: 0.36;
+    clip-path: polygon(43% 0, 57% 0, 96% 100%, 4% 100%);
+  }
+}
+
+@keyframes lcone-breathe {
+  0%, 100% { opacity: 0.3; }
   50% { opacity: 0.42; }
 }
+
+@keyframes lmote-float {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.7);
+  }
+  20%, 75% {
+    opacity: 0.58;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--drift, 14px), -42px, 0) scale(1.1);
+  }
+}
+
+/* Foreground hero content with smooth scroll parallax */
+.lhero__content {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  max-width: min(920px, 100%);
+  transform: translate3d(0, var(--hero-shift, 0px), 0);
+  opacity: var(--hero-fade, 1);
+  will-change: transform, opacity;
+}
+
+/* Interactive Lamp Button */
+.lhero__lampBtn {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 6px;
+  border: 0;
+  border-radius: 28px;
+  background: none;
+  cursor: pointer;
+  touch-action: manipulation;
+  transform: translate3d(0, calc(var(--hero-lamp-shift, 0px) * -0.5), 0);
+  animation: llamp-enter 0.8s var(--ease) backwards;
+}
+
+.lhero__lampBtn:focus-visible {
+  outline: 2px solid var(--pill);
+  outline-offset: 6px;
+}
+
+.lhero__lampRing {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 82%;
+  aspect-ratio: 1;
+  transform: translate(-50%, -56%) scale(0.92);
+  border-radius: 50%;
+  border: 1.5px solid color-mix(in srgb, var(--glow) 60%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  transition: transform 0.35s var(--ease), opacity 0.35s ease;
+}
+
+.lhero__lampBtn:hover .lhero__lampRing {
+  opacity: 0.7;
+  transform: translate(-50%, -56%) scale(1.06);
+}
+
 .lhero__lamp {
   position: relative;
   z-index: 1;
-  width: clamp(104px, 12vw, 150px);
+  width: clamp(92px, 12vw, 152px);
   height: auto;
-  filter: drop-shadow(0 0 22px color-mix(in srgb, var(--glow) 55%, transparent))
-    drop-shadow(0 10px 16px rgba(0, 0, 0, 0.18));
-}
-.lhero__title {
-  position: relative;
   display: block;
-  max-width: 11em;
-  margin: clamp(18px, 3vh, 30px) 0 0;
+  filter:
+    drop-shadow(0 0 26px color-mix(in srgb, var(--glow) 56%, transparent))
+    drop-shadow(0 12px 20px rgba(0, 0, 0, 0.16));
+  transition: transform 0.35s var(--ease), filter 0.45s ease;
+  animation: llamp-float 5.5s ease-in-out 0.9s infinite;
+}
+
+.lhero__lampBtn:hover .lhero__lamp {
+  transform: translateY(-3px) scale(1.03);
+}
+
+.lhero__lampBtn:active .lhero__lamp {
+  transform: scale(0.96);
+}
+
+.lhero__lampHint {
+  position: relative;
+  z-index: 2;
+  margin-top: 6px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
+  background: color-mix(in srgb, var(--bg1) 74%, transparent);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: var(--ink2);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  opacity: 0;
+  transform: translateY(-4px);
+  pointer-events: none;
+  transition: opacity 0.25s ease, transform 0.25s var(--ease);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .lhero__lampBtn:hover .lhero__lampHint,
+  .lhero__lampBtn:focus-visible .lhero__lampHint {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.lpage.is-lamp-off .lhero__lampHint {
+  opacity: 0.92;
+  transform: translateY(0);
+}
+
+@keyframes llamp-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -28px, 0) scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes llamp-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-6px); }
+}
+
+/* Staggered hero typography & CTA entrance */
+.lhero__anim {
+  animation: lhero-rise 0.78s var(--ease) backwards;
+  animation-delay: var(--d, 0s);
+}
+
+@keyframes lhero-rise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 26px, 0) scale(0.985);
+    filter: blur(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: blur(0);
+  }
+}
+
+.lhero__title {
+  margin: clamp(8px, 2dvh, 22px) 0 0;
+  max-width: 11.5em;
   color: var(--ink);
-  font-size: clamp(2.6rem, 7.4vw, 5.6rem);
+  font-size: clamp(2.15rem, 6.8vw, 5.45rem);
   font-weight: 900;
-  line-height: 1;
-  letter-spacing: -0.03em;
+  line-height: 1.02;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+  overflow-wrap: break-word;
+}
+
+.lhero__lead {
+  max-width: 33rem;
+  margin: clamp(14px, 2.2dvh, 22px) auto 0;
+  color: var(--ink);
+  opacity: 0.88;
+  font-size: clamp(0.95rem, 1.55vw, 1.18rem);
+  font-weight: 500;
+  line-height: 1.6;
   text-wrap: balance;
 }
-.lhero__lead {
-  position: relative;
-  max-width: 30rem;
-  margin: 22px auto 0;
-  color: var(--ink);
-  font-size: clamp(1rem, 1.5vw, 1.2rem);
-  font-weight: 500;
-  line-height: 1.55;
-}
+
 .lhero__cta {
-  position: relative;
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 14px;
-  margin-top: 28px;
-}
-.lhero__cta .pill {
-  padding: 16px 40px;
-  font-size: 16px;
-  font-weight: 700;
-}
-.pill.lsoft {
-  border: 1px solid var(--line);
-  background: var(--mbox);
-  color: var(--ink);
-  box-shadow: none;
-}
-.pill.lsoft:hover:not(:disabled) {
-  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.14);
+  align-items: center;
+  gap: clamp(10px, 1.6vw, 16px);
+  width: 100%;
+  max-width: 440px;
+  margin-top: clamp(20px, 3dvh, 32px);
 }
 
-/* ---------- cards (features AND courses share this style) ---------- */
+.lhero__cta .pill {
+  min-width: 156px;
+  padding: clamp(13px, 1.6vw, 16px) clamp(26px, 3.2vw, 40px);
+  font-size: clamp(0.95rem, 1.25vw, 1.02rem);
+  font-weight: 700;
+  touch-action: manipulation;
+}
+
+/* Shimmer sweep on primary Sign Up CTA (industry-favourite polish) */
+.lcta-primary {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.lcta-primary::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    115deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.34) 48%,
+    transparent 76%
+  );
+  transform: translateX(-125%) skewX(-18deg);
+  transition: transform 0.65s var(--ease);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.lcta-primary > span {
+  position: relative;
+  z-index: 1;
+}
+
+.lcta-primary:hover::before {
+  transform: translateX(135%) skewX(-18deg);
+}
+
+.pill.lsoft {
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--mbox) 88%, #fff);
+  color: var(--ink);
+  box-shadow: 0 4px 14px rgba(0, 40, 70, 0.06);
+}
+
+.pill.lsoft:hover:not(:disabled) {
+  background: var(--soft-hover);
+  border-color: var(--sp-accent-mid);
+  box-shadow: 0 10px 22px rgba(0, 40, 70, 0.14);
+}
+
+/* Gentle scroll-down cue anchored cleanly near bottom of hero */
+.lhero__scrollCue {
+  position: absolute;
+  bottom: clamp(10px, 2.2dvh, 22px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--bg1) 55%, transparent);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: var(--ink2);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+  animation: lcue-bounce 2.4s ease-in-out infinite;
+}
+
+.lhero__scrollCue:hover {
+  background: var(--soft-hover);
+  border-color: var(--sp-accent-mid);
+  color: var(--ink);
+}
+
+.lhero__scrollCue svg {
+  width: 19px;
+  height: 19px;
+}
+
+@keyframes lcue-bounce {
+  0%, 100% { transform: translate(-50%, 0); opacity: 0.72; }
+  50% { transform: translate(-50%, 5px); opacity: 1; }
+}
+
+/* ---------- Shared section container & animated heading ---------- */
+.lfeatures__inner,
+.lcourses__inner {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: var(--container-max);
+  margin-inline: auto;
+}
+
+.lsechead {
+  margin-bottom: clamp(22px, 3vw, 38px);
+  text-align: center;
+}
+
+.lsechead h2 {
+  display: inline-block;
+  margin: 0;
+  color: var(--ink);
+  font-size: clamp(1.55rem, 3.2vw, 2.45rem);
+  font-weight: 900;
+  letter-spacing: -0.025em;
+  line-height: 1.15;
+}
+
+.lsechead h2::after {
+  content: "";
+  display: block;
+  width: 78px;
+  height: 5px;
+  margin: 14px auto 0;
+  border-radius: 99px;
+  background: linear-gradient(90deg, var(--pill), var(--glow));
+  transform: scaleX(0);
+  transform-origin: center;
+  transition: transform 0.75s var(--ease) 0.16s;
+}
+
+.lsechead.in h2::after {
+  transform: scaleX(1);
+}
+
+/* Override generic reveal animation with crisp modern scale-up cascade */
+.lpage .reveal:not(.in) > * {
+  opacity: 0;
+  transform: translate3d(0, 22px, 0) scale(0.97);
+}
+
+.lpage .reveal.in > * {
+  animation: lcard-reveal 0.72s var(--ease) backwards;
+  animation-delay: calc(var(--i, 0) * 65ms);
+}
+
+@keyframes lcard-reveal {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 24px, 0) scale(0.965);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+/* ---------- Card grid (3 -> 2 -> 1 cleanly across all widths) ---------- */
 .lgrid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: clamp(14px, 1.6vw, 22px);
+  gap: clamp(14px, 1.8vw, 24px);
+  align-items: stretch;
 }
+
+/* ---------- Bento Cards (Linear / Raycast spotlight + border rim glow) ---------- */
 .lcardx {
-  --spot: rgba(255, 255, 255, 0.3);
+  --spot: rgba(255, 255, 255, 0.28);
   position: relative;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  min-height: 150px;
+  height: 100%;
+  min-height: clamp(144px, 15vw, 174px);
+  min-width: 0;
   margin: 0;
-  padding: 22px 24px;
+  padding: clamp(20px, 2.2vw, 28px);
   border: 1px solid var(--card-border);
-  border-radius: 26px;
-  /* same colour as the Sign Up button */
-  background: linear-gradient(145deg, color-mix(in srgb, var(--pill) 82%, #fff), var(--pill));
+  border-radius: clamp(20px, 2.2vw, 26px);
+  background: linear-gradient(145deg, color-mix(in srgb, var(--pill) 84%, #fff), var(--pill));
   box-shadow: var(--sh);
   color: var(--tx);
   font: inherit;
   text-align: left;
+  overflow: hidden;
+  isolation: isolate;
+  touch-action: manipulation;
+  transition:
+    transform 0.45s var(--ease),
+    box-shadow 0.35s var(--ease),
+    background 0.25s ease,
+    border-color 0.25s ease;
 }
+
+/* Ambient grid-tracked border rim sheen */
+.lcardx > .lcardx__border {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.5px;
+  pointer-events: none;
+  z-index: 2;
+  background: radial-gradient(
+    260px circle at var(--bx, -400px) var(--by, -400px),
+    rgba(255, 255, 255, 0.72),
+    transparent 65%
+  );
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: 0;
+  transition: opacity 0.35s ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .lgrid:hover .lcardx__border {
+    opacity: 0.9;
+  }
+
+  .lcardx.tilt {
+    transform: perspective(900px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)) translateY(var(--lift, 0px));
+  }
+
+  .lcardx.tilt:hover {
+    --lift: -6px;
+    transition:
+      transform 0.14s ease-out,
+      box-shadow 0.35s var(--ease),
+      background 0.25s ease,
+      border-color 0.25s ease;
+    box-shadow: 0 22px 42px rgba(0, 40, 65, 0.22);
+  }
+}
+
+/* Disable sticky hover tilt on touch screens, provide crisp tap response */
+@media (hover: none), (pointer: coarse) {
+  .lcardx.tilt,
+  .lcardx.tilt:hover {
+    transform: none;
+  }
+
+  .lcardx:active {
+    transform: scale(0.985);
+  }
+
+  .lcardx.spot::after {
+    display: none;
+  }
+}
+
 button.lcardx {
   cursor: pointer;
 }
+
 .lcardx:focus-visible {
   outline: 2px solid var(--ink);
   outline-offset: 3px;
 }
+
 .lcardx__icon {
   display: grid;
   place-items: center;
-  width: 42px;
-  height: 42px;
-  margin-bottom: 26px;
+  flex: none;
+  width: clamp(40px, 3.6vw, 46px);
+  height: clamp(40px, 3.6vw, 46px);
+  margin-bottom: clamp(18px, 2.2vw, 26px);
   border-radius: 13px;
   background: rgba(255, 255, 255, 0.2);
-  font-size: 21px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  font-size: clamp(19px, 1.8vw, 22px);
   line-height: 1;
+  transition: transform 0.35s var(--ease), background 0.25s ease;
 }
+
+.lcardx:hover .lcardx__icon {
+  transform: scale(1.09) translateY(-2px);
+  background: rgba(255, 255, 255, 0.28);
+}
+
 .lcardx__icon svg {
   width: 21px;
   height: 21px;
   display: block;
 }
+
 .lcardx__title {
   margin: 0;
-  font-size: clamp(1.05rem, 1.5vw, 1.3rem);
+  font-size: clamp(1.05rem, 1.45vw, 1.28rem);
   font-weight: 700;
-  line-height: 1.25;
+  line-height: 1.28;
+  overflow-wrap: break-word;
 }
+
 .lcardx__text {
-  margin: 4px 0 0;
-  font-size: 0.9rem;
+  margin: 6px 0 0;
+  font-size: clamp(0.86rem, 1.05vw, 0.93rem);
   font-weight: 500;
-  line-height: 1.4;
+  line-height: 1.48;
   opacity: 0.92;
 }
-.lcardx__go {
+
+.lcardx--course .lcardx__text {
+  padding-right: 42px;
+}
+
+.lcardx > .lcardx__go {
   position: absolute;
-  right: 22px;
-  bottom: 20px;
-  font-size: 20px;
+  right: clamp(16px, 2vw, 22px);
+  bottom: clamp(16px, 2vw, 20px);
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.14);
+  font-size: 18px;
   font-style: normal;
-  opacity: 0.85;
-  transition: transform 0.25s var(--ease);
+  line-height: 1;
+  opacity: 0.92;
+  transition: transform 0.28s var(--ease), background 0.25s ease;
 }
+
 .lcardx--course:hover .lcardx__go {
-  transform: translateX(5px);
+  transform: translateX(4px);
+  background: rgba(255, 255, 255, 0.26);
 }
 
-/* ---------- popular courses heading ---------- */
-.lsechead {
-  margin-bottom: clamp(18px, 2.4vw, 28px);
-  text-align: center;
-}
-.lsechead h2 {
-  display: block;
-  margin: 0;
-  color: var(--ink);
-  font-size: clamp(1.6rem, 3vw, 2.3rem);
-  font-weight: 900;
-  letter-spacing: -0.02em;
-}
-.lsechead h2::after {
-  content: "";
-  display: block;
-  width: 76px;
-  height: 5px;
-  margin: 14px auto 0;
-  border-radius: 9px;
-  background: linear-gradient(90deg, var(--pill), var(--glow));
-}
-
-/* ---------- full-bleed "Explore With Us" band (inverted cards) ---------- */
+/* ---------- Full-bleed "Explore With Us" band (no 100vw overflow!) ---------- */
 .lfeatures {
   position: relative;
-  overflow: hidden;
-  width: 100vw;
-  margin-left: calc(50% - 50vw);
-  margin-right: calc(50% - 50vw);
-  padding: clamp(44px, 6vw, 76px) clamp(16px, 3.5vw, 54px);
+  width: 100%;
+  overflow: clip;
+  scroll-margin-top: var(--topbar-h);
+  padding-block: clamp(52px, 7.5vw, 96px);
+  padding-inline: max(var(--pad-x), env(safe-area-inset-left, 0px)) max(var(--pad-x), env(safe-area-inset-right, 0px));
   background: linear-gradient(135deg, var(--tile), var(--tile2));
   border-top: 1px solid rgba(255, 255, 255, 0.18);
   border-bottom: 1px solid rgba(255, 255, 255, 0.18);
   color: var(--tx);
 }
-.lfeatures::after {
-  content: "";
+
+.lfeatures__orb {
   position: absolute;
-  right: -70px;
-  top: -70px;
-  width: clamp(220px, 28vw, 380px);
+  right: clamp(-140px, -6vw, -50px);
+  top: clamp(-120px, -6vw, -40px);
+  width: clamp(220px, 32vw, 440px);
   aspect-ratio: 1;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.08);
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.04) 60%, transparent 72%);
   pointer-events: none;
+  animation: lorb-drift 14s ease-in-out infinite alternate;
 }
-.lfeatures .lsechead,
-.lfeatures .lgrid {
-  position: relative;
-  z-index: 1;
-  max-width: 1332px;
-  margin-left: auto;
-  margin-right: auto;
+
+@keyframes lorb-drift {
+  from { transform: translate3d(0, 0, 0) scale(1); }
+  to { transform: translate3d(-24px, 20px, 0) scale(1.08); }
 }
+
 .lfeatures .lsechead h2 {
   color: var(--tx);
 }
+
 .lfeatures .lsechead h2::after {
-  background: rgba(255, 255, 255, 0.85);
-}
-.lfeatures .lcardx {
-  background: rgba(255, 255, 255, 0.14);
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.16);
-  color: var(--tx);
-}
-.lfeatures .lcardx:hover {
-  background: rgba(255, 255, 255, 0.21);
-  border-color: rgba(255, 255, 255, 0.42);
-}
-.lfeatures .lcardx__icon {
-  background: rgba(255, 255, 255, 0.22);
-  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.88);
 }
 
-/* ---------- footer ---------- */
-.lfooter {
-  border-top: 1px solid var(--line);
-  background: color-mix(in srgb, var(--bg2) 50%, transparent);
-  padding: clamp(32px, 4.5vw, 48px) clamp(16px, 3.5vw, 54px) 76px;
+.lfeatures .lcardx {
+  background: rgba(255, 255, 255, 0.13);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.14);
+  color: var(--tx);
 }
+
+.lfeatures .lcardx:hover {
+  background: rgba(255, 255, 255, 0.2);
+  border-color: rgba(255, 255, 255, 0.44);
+}
+
+.lfeatures .lcardx__icon {
+  background: rgba(255, 255, 255, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+}
+
+.lfeatures .lcardx__text {
+  padding-right: 0;
+}
+
+/* ---------- Popular Courses section ---------- */
+.lcourses {
+  position: relative;
+  width: 100%;
+  padding-block: clamp(52px, 7.5vw, 96px) clamp(56px, 8vw, 96px);
+  padding-inline: max(var(--pad-x), env(safe-area-inset-left, 0px)) max(var(--pad-x), env(safe-area-inset-right, 0px));
+}
+
+/* ---------- Footer (clean, safe-area aware, no awkward fixed bottom overlay) ---------- */
+.lfooter {
+  width: 100%;
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg2) 56%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  padding-top: clamp(28px, 4.2vw, 48px);
+  padding-bottom: max(clamp(28px, 4.2vw, 48px), calc(20px + env(safe-area-inset-bottom, 0px)));
+  padding-inline: max(var(--pad-x), env(safe-area-inset-left, 0px)) max(var(--pad-x), env(safe-area-inset-right, 0px));
+}
+
 .lfooter__inner {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 32px;
-  max-width: 1332px;
-  margin: 0 auto;
+  gap: clamp(20px, 4vw, 40px);
+  width: 100%;
+  max-width: var(--container-max);
+  margin-inline: auto;
 }
+
 .lfooter__brand {
-  max-width: 340px;
+  max-width: 360px;
 }
+
 .lfooter__brand strong {
   display: block;
   color: var(--ink);
-  font-size: 20px;
+  font-size: clamp(1.1rem, 1.8vw, 1.28rem);
   font-weight: 900;
   letter-spacing: -0.02em;
 }
+
 .lfooter__brand p {
   margin: 8px 0 0;
   color: var(--ink2);
-  font-size: 13.5px;
+  font-size: clamp(0.84rem, 1.1vw, 0.9rem);
   line-height: 1.55;
 }
-.lfooter__col h2 {
-  margin: 0 0 12px;
-  color: var(--ink);
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
+
 .lfooter__links {
   display: grid;
-  grid-template-columns: repeat(2, minmax(140px, auto));
-  gap: 10px 36px;
+  grid-template-columns: repeat(2, minmax(132px, auto));
+  gap: 10px clamp(20px, 3vw, 42px);
 }
+
 .lfooter__links button {
-  padding: 0;
+  padding: 4px 0;
   border: 0;
   background: none;
   color: var(--ink2);
   font: inherit;
-  font-size: 13.5px;
+  font-size: clamp(0.84rem, 1.1vw, 0.9rem);
   font-weight: 600;
   text-align: left;
   cursor: pointer;
-  transition: color 0.15s ease, transform 0.15s ease;
+  touch-action: manipulation;
+  transition: color 0.16s ease, transform 0.18s var(--ease);
 }
+
 .lfooter__links button:hover {
   color: var(--ink);
-  transform: translateX(2px);
+  transform: translateX(3px);
 }
+
+/* ---------- Info modal (safe-area + dynamic height) ---------- */
+.linfo-modal {
+  padding: max(16px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) max(16px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+}
+
+.linfo-modal .am__panel {
+  max-height: min(88dvh, 720px);
+}
+
 .linfo__body p {
   margin: 0 0 12px;
   color: var(--ink);
-  font-size: 14px;
-  line-height: 1.6;
+  font-size: clamp(0.9rem, 1.2vw, 0.95rem);
+  line-height: 1.62;
 }
+
 .linfo__body p:last-child {
   margin-bottom: 0;
 }
-@media (max-width: 700px) {
+
+/* =====================================================================
+   Responsive breakpoints covering EVERY device shape
+   (ultrawide, laptop, tablet, large phone, small phone, short landscape)
+   ===================================================================== */
+
+/* Tablets & narrow laptops */
+@media (max-width: 1024px) {
+  .lgrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Standard & small tablets / large phones */
+@media (max-width: 720px) {
   .lfooter__inner {
     flex-direction: column;
-    gap: 24px;
+    gap: 22px;
   }
+
   .lfooter__links {
+    width: 100%;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px 20px;
   }
 }
 
-/* ---------- small screens ---------- */
-@media (max-width: 900px) {
-  .lgrid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-@media (max-width: 560px) {
+/* Phones */
+@media (max-width: 600px) {
   .lgrid {
     grid-template-columns: 1fr;
   }
+
   .lcardx {
-    min-height: 128px;
+    min-height: 124px;
     padding: 18px 20px;
   }
+
   .lcardx__icon {
-    margin-bottom: 18px;
+    margin-bottom: 14px;
   }
+
+  .lhero__cta {
+    max-width: 340px;
+  }
+
   .lhero__cta .pill {
-    flex: 1;
-    padding: 15px 20px;
+    flex: 1 1 140px;
+    min-width: 0;
+    padding: 14px 20px;
+  }
+
+  .lhero__scrollCue {
+    width: 34px;
+    height: 34px;
+  }
+}
+
+/* Extra-small phones (iPhone SE, narrow foldables) */
+@media (max-width: 380px) {
+  .lhero__cta {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .lhero__cta .pill {
+    width: 100%;
+    flex: none;
+  }
+
+  .lfooter__links {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Short landscape viewports (phones turned sideways, compact laptops) */
+@media (max-height: 580px) {
+  .lhero {
+    min-height: auto;
+    padding-block: 16px 32px;
+  }
+
+  .lhero__lamp {
+    width: clamp(68px, 14vh, 96px);
+  }
+
+  .lhero__lampHint,
+  .lhero__scrollCue {
+    display: none;
+  }
+
+  .lhero__title {
+    font-size: clamp(1.9rem, 5.5vw, 3.2rem);
+    margin-top: 8px;
+  }
+
+  .lhero__lead {
+    margin-top: 10px;
+    font-size: 0.92rem;
+  }
+
+  .lhero__cta {
+    margin-top: 16px;
+  }
+}
+
+/* Ultrawide & large desktop polish */
+@media (min-width: 1800px) {
+  .lpage {
+    --container-max: 1480px;
+  }
+
+  .lhero__cone {
+    width: min(1160px, 80%);
+  }
+}
+
+/* Reduced motion accessibility */
+@media (prefers-reduced-motion: reduce) {
+  .lhero__cone,
+  .lhero__lamp,
+  .lhero__lampBtn,
+  .lhero__anim,
+  .lhero__mote,
+  .lhero__scrollCue,
+  .lfeatures__orb,
+  .lpage .reveal.in > * {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+    filter: none !important;
+  }
+
+  .lsechead h2::after {
+    transform: scaleX(1) !important;
+    transition: none !important;
+  }
+
+  .lhero__content,
+  .lhero__lampBtn {
+    transform: none !important;
+    opacity: 1 !important;
+  }
+
+  .lcardx > .lcardx__border {
+    display: none !important;
   }
 }
