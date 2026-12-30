@@ -710,8 +710,8 @@ function NotePicker({
         Choose a PDF from this device
       </button>
       <small className="c fd-hint">
-        Or pick one of your notes. A written note is sent as text. An uploaded
-        PDF note is sent as the PDF. Your original note is not changed.
+        Or pick one of your notes. It is sent as a PDF. Your original note is
+        not changed.
       </small>
       <input
         value={q}
@@ -1764,6 +1764,14 @@ function Thread({
   const shareNote = async (n: any) => {
     setErr("");
     try {
+      // A written note needs an up-to-date PDF. If there is none, the editor makes it and comes back.
+      if (!n.has_file) {
+        const { data } = await api<{ data: string | null }>(`/notes/${n.id}/pdf`);
+        if (!data) {
+          nav(`/notes/edit/${n.id}`, { state: { autoPdf: true, from: `/messages/${uid}` } });
+          return;
+        }
+      }
       await api(`/messages/${uid}/share-note`, {
         method: "POST",
         body: { note_id: n.id, body: text.trim(), ...(replyTo ? { reply_to_id: replyTo.id } : {}) },

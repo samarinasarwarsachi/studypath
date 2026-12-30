@@ -15,6 +15,11 @@ const HIGHLIGHT_COLORS = [
   '#e9d5ff', '#fed7aa', '#cffafe', '#f1f5f9',
 ];
 
+const penCursor = (color: string) => {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" stroke="#222" stroke-width="1.5" stroke-linejoin="round"><path fill="${color}" d="M3 21l1-5L15 5l4 4L8 20z"/><path fill="#555" d="M15 5l2-2 4 4-2 2z"/></svg>`;
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}") 3 21, text`;
+};
+
 export default function NoteSideTools({ editor }: NoteSideToolsProps) {
   const [, forceUpdate] = useState({});
   useEffect(() => {
@@ -27,6 +32,41 @@ export default function NoteSideTools({ editor }: NoteSideToolsProps) {
       editor.off('selectionUpdate', onTx);
     };
   }, [editor]);
+
+  // Highlighter pen: pick a colour, then every selection gets highlighted
+  const [pen, setPen] = useState<string | null>(null);
+  useEffect(() => {
+    if (!editor || !pen) return;
+    const dom = editor.view.dom;
+    let started = false; // true if the drag began inside the note
+    const down = (e: PointerEvent) => { started = dom.contains(e.target as Node); };
+    const up = () => {
+      if (!started) return;
+      started = false;
+      window.setTimeout(() => { // wait until the editor has the final selection
+        if (editor.isDestroyed || !editor.isEditable) return;
+        const { empty, to } = editor.state.selection;
+        if (!empty) editor.chain().setHighlight({ color: pen }).setTextSelection(to).run();
+      }, 10);
+    };
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') setPen(null); };
+    dom.style.cursor = penCursor(pen);
+    document.addEventListener('pointerdown', down);
+    document.addEventListener('pointerup', up);
+    document.addEventListener('keydown', key);
+    return () => {
+      dom.style.cursor = '';
+      document.removeEventListener('pointerdown', down);
+      document.removeEventListener('pointerup', up);
+      document.removeEventListener('keydown', key);
+    };
+  }, [editor, pen]);
+
+  const pickPen = (color: string) => {
+    if (pen === color) { setPen(null); return; }
+    setPen(color);
+    if (!editor?.state.selection.empty) editor?.chain().focus().setHighlight({ color }).run();
+  };
 
   if (!editor) return null;
 
@@ -78,10 +118,11 @@ export default function NoteSideTools({ editor }: NoteSideToolsProps) {
             <button
               key={c}
               type="button"
-              disabled={editor.state.selection.empty}
-              className={`ne-side-swatch ${editor.isActive('highlight', { color: c }) ? 'active' : ''}`}
+              className={`ne-side-swatch ${pen === c ? 'active' : ''}`}
               style={{ backgroundColor: c }}
-              onClick={() => editor.chain().focus().setHighlight({ color: c }).run()}
+              onMouseDown={e => e.preventDefault()}
+              onClick={() => pickPen(c)}
+              aria-pressed={pen === c}
               aria-label={`Highlight ${c}`}
               title={c}
             />
@@ -90,7 +131,7 @@ export default function NoteSideTools({ editor }: NoteSideToolsProps) {
         <button
           type="button"
           className="ne-side-clear-btn"
-          onClick={() => editor.chain().focus().unsetHighlight().run()}
+          onClick={() => { setPen(null); editor.chain().focus().unsetHighlight().run(); }}
           aria-label="Clear highlight"
         >
           Clear highlight

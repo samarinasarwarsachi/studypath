@@ -299,6 +299,10 @@ export default function NoteEditor() {
 
   // ── pages + PDF ───────────────────────────────────────────────────────────
   const [pages, setPages] = useState(1);
+  const [uploading, setUploading] = useState(0);
+  const [scrollPage, setScrollPage] = useState<number | null>(null);
+  const pageTimer = useRef<number>(undefined);
+  useEffect(() => () => window.clearTimeout(pageTimer.current), []);
   const pagesRef = useRef(1);
   const pdfStale = useRef(false);
   const [pdfBusy, setPdfBusy] = useState(false);
@@ -559,6 +563,7 @@ export default function NoteEditor() {
       );
       if (!imageFiles.length) return;
       setImgError("");
+      setUploading((n) => n + 1);
 
       for (const file of imageFiles) {
         try {
@@ -651,9 +656,22 @@ export default function NoteEditor() {
           setImgError(err?.message || `Failed to upload "${file.name}"`);
         }
       }
+      setUploading((n) => n - 1);
     },
-    [markDirty, multipart.upload, startImageUrlRefresh],
+    [isLocked, markDirty, multipart.upload, startImageUrlRefresh],
   );
+
+  // "3 / 10" badge while scrolling
+  const showPageNumber = (e: React.UIEvent<HTMLDivElement>) => {
+    const paper = paperRef.current?.getBoundingClientRect();
+    if (!paper?.height) return;
+    const body = e.currentTarget.getBoundingClientRect();
+    const middle = body.top + body.height / 2 - paper.top;
+    const page = Math.floor((middle / paper.height) * pagesRef.current) + 1;
+    setScrollPage(Math.min(pagesRef.current, Math.max(1, page)));
+    window.clearTimeout(pageTimer.current);
+    pageTimer.current = window.setTimeout(() => setScrollPage(null), 1200);
+  };
 
   // ── drag-and-drop images onto the paper ───────────────────────────────────
   const paperRef = useRef<HTMLDivElement>(null);
@@ -663,6 +681,7 @@ export default function NoteEditor() {
     if (!el) return;
 
     const onDragOver = (e: DragEvent) => {
+      if (isLocked) return;
       const hasImage = [...(e.dataTransfer?.items ?? [])].some(
         (i) => i.kind === "file" && i.type.startsWith("image/"),
       );
@@ -684,6 +703,10 @@ export default function NoteEditor() {
       );
       if (!files.length) return;
       e.preventDefault();
+      // put the image where it was dropped, not where the cursor was
+      const view = editorRef.current?.view;
+      const hit = view?.posAtCoords({ left: e.clientX, top: e.clientY });
+      if (hit) editorRef.current?.commands.setTextSelection(hit.pos);
       handleImageFiles(files);
     };
 
@@ -695,7 +718,7 @@ export default function NoteEditor() {
       el.removeEventListener("dragleave", onDragLeave);
       el.removeEventListener("drop", onDrop);
     };
-  }, [handleImageFiles]);
+  }, [handleImageFiles, loading, isLocked]); // the paper exists only after loading
 
   // ── clipboard paste of images ─────────────────────────────────────────────
   useEffect(() => {
@@ -795,6 +818,18 @@ export default function NoteEditor() {
   useEffect(() => {
     if (loading || !editor || !autoRead.current) return;
     const timer = setTimeout(() => { autoRead.current = false; void readPdf(); }, 1500);
+    return () => clearTimeout(timer);
+  }, [loading, editor]);
+
+  // Sharing from a DM: make the PDF, then return to the chat
+  const autoPdf = useRef(Boolean((location.state as { autoPdf?: boolean } | null)?.autoPdf));
+  useEffect(() => {
+    if (loading || !editor || !autoPdf.current) return;
+    const timer = setTimeout(async () => {
+      autoPdf.current = false;
+      const from = (location.state as { from?: string } | null)?.from;
+      if ((await makePdf()) && from) navigate(from, { replace: true });
+    }, 1500);
     return () => clearTimeout(timer);
   }, [loading, editor]);
 
@@ -1054,7 +1089,17 @@ export default function NoteEditor() {
       />
 
             {/* Editor body — also the drag-drop target */}
-      <div className="ne-body">
+      {uploading > 0 && (
+        <div className="ne-upload-toast" role="status">
+          <span className="ne-spinner" aria-hidden="true" />
+          Uploading image…
+        </div>
+      )}
+      {scrollPage !== null && (
+        <div className="ne-page-badge">{scrollPage} / {pages}</div>
+      )}
+
+      <div className="ne-body" onScroll={showPageNumber}>
         <div className="ne-layout">
           <div className="ne-tools-dock">
             <div className={isLocked ? "ne-locked-tools ne-side-wrap" : "ne-side-wrap"}>

@@ -303,12 +303,18 @@
   transition: background 0.15s ease, color 0.15s ease;
   font-family: inherit;
 }
-.ne-tool-btn:hover:not(:disabled) {
-  background: var(--soft-hover);
-}
 .ne-tool-btn.active {
   background: var(--pill);
   color: var(--tx, #fff);
+}
+/* hover only for real mice, so it does not stick after a tap */
+@media (hover: hover) {
+  .ne-tool-btn:not(.active):hover:not(:disabled) {
+    background: color-mix(in srgb, var(--pill) 14%, transparent);
+  }
+  .ne-tool-btn.active:hover:not(:disabled) {
+    filter: brightness(1.1);
+  }
 }
 .ne-tool-btn:disabled {
   opacity: 0.35;
@@ -1355,3 +1361,18 @@
 .ne-page-bg { position: absolute; left: 0; width: 794px; height: 1123px; box-shadow: 0 1px 8px rgba(0,0,0,.18); }
 .ne-sheet > div:not(.ne-page-bg) { position: relative; }
 .ne-page-spacer { display: block; width: 100%; }
+
+/* upload spinner + page number */
+.ne-upload-toast, .ne-page-badge {
+  position: fixed; z-index: 50; background: #222; color: #fff;
+  border-radius: 999px; padding: 8px 16px; font-size: 13px; font-weight: 700;
+  pointer-events: none; box-shadow: 0 4px 14px rgba(0,0,0,.25);
+}
+.ne-upload-toast { left: 50%; bottom: 24px; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; }
+.ne-page-badge { right: 22px; top: 50%; }
+.ne-spinner {
+  width: 16px; height: 16px; border-radius: 50%;
+  border: 2px solid rgba(255,255,255,.3); border-top-color: #fff;
+  animation: ne-spin .7s linear infinite;
+}
+@keyframes ne-spin { to { transform: rotate(360deg); } }
