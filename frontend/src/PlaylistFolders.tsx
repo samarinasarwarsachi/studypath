@@ -1,12 +1,12 @@
 // Student-named folders of saved playlists: the "Add to Collection" dialog and the collection list.
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api } from "./api";
-import { Card } from "./PlaylistRow";
+import { Card, Dots } from "./PlaylistRow";
 import { Icon } from "./icons";
 import { Modal } from "./shared";
 import { FolderGlyph } from "./Folders";
-import { Dropdown } from "./Dropdown";
+import { ActionMenu, Dropdown } from "./Dropdown";
 import "./books.css";
 import "./playlist-folders.css";
 
@@ -27,10 +27,13 @@ function useFolders() {
 /** Body of the dialog; the page wraps it in its usual Modal. */
 export function SaveToFolder({
   playlistId,
+  search,
   onClose,
   onChanged,
 }: {
   playlistId: number;
+  /** Opened from a search: saved under this name, with only its matching videos. */
+  search?: string | null;
   onClose: () => void;
   onChanged: (message: string) => void;
 }) {
@@ -39,7 +42,12 @@ export function SaveToFolder({
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const holds = (f: Folder) => f.playlists.some((p) => Number(p.id) === Number(playlistId));
+  const inside = (f: Folder) => f.playlists.find((p) => Number(p.id) === Number(playlistId));
+  // The whole playlist can be replaced by the one from this search.
+  const holds = (f: Folder) => !!inside(f) && !(search && !inside(f).search);
+  const label = (f: Folder) =>
+    holds(f) ? `${f.name} (already saved${inside(f).search ? ` as “${inside(f).search}”` : ""})`
+      : inside(f) ? `${f.name} (replaces the whole playlist)` : f.name;
   const picked = folders?.find((f) => f.id === choice);
   const ready = choice === NEW ? !!name.trim() : !!picked && !holds(picked);
 
@@ -60,7 +68,7 @@ export function SaveToFolder({
         await load();
         setChoice(folder.id);
       }
-      await api(`/playlist-folders/${folder.id}/playlists/${playlistId}`, { method: "PUT" });
+      await api(`/playlist-folders/${folder.id}/playlists/${playlistId}`, { method: "PUT", body: { search: search || undefined } });
       onChanged(`Saved to “${folder.name}”.`);
       onClose();
     } catch (x: any) {
@@ -80,7 +88,7 @@ export function SaveToFolder({
         disabled={!folders || busy}
         value={choice === null ? "" : String(choice)}
         options={[
-          ...(folders ?? []).map((f) => ({ value: String(f.id), label: holds(f) ? `${f.name} (already saved)` : f.name })),
+          ...(folders ?? []).map((f) => ({ value: String(f.id), label: label(f) })),
           { value: NEW, label: "+ Create new folder" },
         ]}
         onChange={(value) => pick(value === NEW ? NEW : Number(value))}
@@ -112,10 +120,12 @@ export function SaveToFolder({
 export function CollectionButton({
   playlistId,
   playlistTitle,
+  search,
   onChanged,
 }: {
   playlistId: number;
   playlistTitle: string;
+  search?: string | null;
   onChanged: (message: string) => void;
 }) {
   const { folders, error, setError, load } = useFolders();
@@ -125,7 +135,8 @@ export function CollectionButton({
   if (error && !folders) return <p className="err">{error}</p>;
   if (!folders) return null;
 
-  const savedIn = folders.filter((f) => f.playlists.some((p) => Number(p.id) === Number(playlistId)));
+  const name = (search ?? "").toLowerCase();
+  const savedIn = folders.filter((f) => f.playlists.some((p) => Number(p.id) === Number(playlistId) && (p.search ?? "").toLowerCase() === name));
   const names = savedIn.map((f) => `“${f.name}”`).join(", ");
   const close = () => { setDialog(null); setError(""); };
 
@@ -153,6 +164,7 @@ export function CollectionButton({
         <Modal onClose={close} label="Save to Courses">
           <SaveToFolder
             playlistId={playlistId}
+            search={search}
             onClose={close}
             onChanged={(message) => { void load(); onChanged(message); }}
           />
@@ -184,6 +196,8 @@ function FolderView({ folder, reload, onBack, onExplore }: { folder: Folder; rel
   const [filter, setFilter] = useState<"all" | "fav">("all");
   const [sort, setSort] = useState("added");
   const [error, setError] = useState("");
+  const [removing, setRemoving] = useState<any>(null);
+  const [busy, setBusy] = useState(false);
 
   const all = folder.playlists;
   const favourites = all.filter((p) => p.is_favorite);
@@ -198,6 +212,20 @@ function FolderView({ folder, reload, onBack, onExplore }: { folder: Folder; rel
     api(`/playlist-folders/${folder.id}/playlists/${p.id}`, { method: "PATCH", body: { favorite: !p.is_favorite } })
       .then(() => { setError(""); return reload(); })
       .catch((e: any) => setError(e.message));
+
+  const closeRemove = () => { setRemoving(null); setError(""); };
+  const remove = async () => {
+    setBusy(true);
+    try {
+      await api(`/playlist-folders/${folder.id}/playlists/${removing.id}`, { method: "DELETE" });
+      await reload();
+      closeRemove();
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
     <>
@@ -233,7 +261,7 @@ function FolderView({ folder, reload, onBack, onExplore }: { folder: Folder; rel
         </div>
       </div>
 
-      {error && <p className="err" role="alert">{error}</p>}
+      {error && !removing && <p className="err" role="alert">{error}</p>}
       {shown.length ? (
         <div className="book-row">
           {shown.map((p) => (
@@ -243,40 +271,53 @@ function FolderView({ folder, reload, onBack, onExplore }: { folder: Folder; rel
                 aria-label={p.is_favorite ? "Remove from favourites" : "Add to favourites"} onClick={() => void star(p)}>
                 {p.is_favorite ? "★" : "☆"}
               </button>
+              <div className="collection-card__menu">
+                <ActionMenu name={p.title} actions={[{ label: "Remove", danger: true, onClick: () => setRemoving(p) }]} />
+              </div>
             </div>
           ))}
         </div>
       ) : (
         <p>{needle ? "No matching playlists." : filter === "fav" ? "No favourites yet." : "No playlists in this folder."}</p>
       )}
+
+      {removing && (
+        <Modal onClose={closeRemove} label="Remove from folder">
+          <h3>Remove from “{folder.name}”?</h3>
+          <p>“{removing.title}” will be removed from this folder.</p>
+          {error && <p className="err" role="alert">{error}</p>}
+          <button type="button" className="pill sm" disabled={busy} onClick={() => void remove()}>Yes</button>{" "}
+          <button type="button" className="pill alt sm" disabled={busy} onClick={closeRemove}>No</button>
+        </Modal>
+      )}
     </>
   );
 }
 
-/** Playlists matching the folder's name, each with a button to add it to this folder. */
+// Already loaded lists, so coming back to a folder does not load them again.
+const explored = new Map<string, { playlists: any[]; at: number }>();
+const EXPLORED_MS = 30 * 60 * 1000;
+
+/** Playlists that fit the folder, each with a button to add it. The server chooses them from its name or its content. */
 function ExploreFolder({ folder, reload, onBack }: { folder: Folder; reload: () => Promise<unknown>; onBack: () => void }) {
-  const [text, setText] = useState(folder.name);
-  const [term, setTerm] = useState(folder.name);
-  const [found, setFound] = useState<any[] | null>(null);
+  const key = `${folder.id}|${folder.name}`;
+  const loaded = explored.get(key);
+  const [found, setFound] = useState<any[] | null>(loaded && Date.now() - loaded.at < EXPLORED_MS ? loaded.playlists : null);
+  const [ready, setReady] = useState(true);
   const [error, setError] = useState("");
   const [adding, setAdding] = useState<number | null>(null);
-  const asked = useRef("");
 
   useEffect(() => {
-    // Ask once per term: a new subject uses one of the student's daily searches.
-    if (asked.current === term) return;
-    asked.current = term;
-    setFound(null);
-    setError("");
-    (async () => {
-      const r = await api<{ courseId: number; topic?: string | null }>("/courses/discover", { method: "POST", body: { q: term } });
-      const course = await api<{ playlists?: any[] }>("/courses/" + r.courseId);
-      const list = (course.playlists ?? [])
-        .filter((p) => !p.unavailable && p.youtube_playlist_id && (r.topic ? p.topics?.includes(r.topic) : p.is_main !== false))
-        .map((p) => ({ ...p, course_id: r.courseId }));
-      if (asked.current === term) setFound(list);
-    })().catch((e: any) => { if (asked.current === term) { setError(e.message); setFound([]); } });
-  }, [term]);
+    if (found) return;
+    let active = true;
+    api<{ ready: boolean; playlists: any[] }>(`/playlist-folders/${folder.id}/explore`)
+      .then((r) => {
+        if (r.playlists.length) explored.set(key, { playlists: r.playlists, at: Date.now() });
+        if (active) { setReady(r.ready); setFound(r.playlists); }
+      })
+      .catch((e: any) => { if (active) { setError(e.message); setFound([]); } });
+    return () => { active = false; };
+  }, [key]);
 
   const add = async (p: any) => {
     setAdding(p.id);
@@ -297,22 +338,14 @@ function ExploreFolder({ folder, reload, onBack }: { folder: Folder; reload: () 
         <div className="fd-hero__lead">
           <button type="button" className="fd-hero__back" onClick={onBack}>← Back</button>
           <div className="page-hero__info">
-            <h1>Explore more courses</h1>
-            <p>Add playlists to “{folder.name}”</p>
+            <h1>{folder.name}</h1>
           </div>
         </div>
       </div>
 
-      <form className="bk-toolbar" onSubmit={(e) => { e.preventDefault(); if (text.trim()) setTerm(text.trim()); }}>
-        <div className="search bk-search">
-          <input aria-label="Subject" value={text} onChange={(e) => setText(e.target.value)} />
-          <span aria-hidden="true"><Icon n="search" s={17} /></span>
-        </div>
-      </form>
-
       {error && <p className="err" role="alert">{error}</p>}
       {!found ? (
-        <p role="status">Finding playlists for “{term}”…</p>
+        <p role="status">Finding playlists<Dots /></p>
       ) : (
         <div className="book-row">
           {found.map((p) => {
@@ -326,7 +359,13 @@ function ExploreFolder({ folder, reload, onBack }: { folder: Folder; reload: () 
               </div>
             );
           })}
-          {!found.length && !error && <p>No playlists found for “{term}”.</p>}
+          {!found.length && !error && (
+            <p>
+              {!ready ? "No playlists to show yet. Please try again later."
+                : folder.playlists.length ? "No more playlists found for this folder."
+                  : "Save a playlist in this folder first, and similar ones will appear here."}
+            </p>
+          )}
         </div>
       )}
     </>
@@ -368,7 +407,7 @@ export function CollectionFolders({ oneRow = false }: { oneRow?: boolean }) {
     );
 
   if (error) return titled(<p className="err">{error}</p>);
-  if (!folders) return titled(<p role="status">Loading your collection…</p>);
+  if (!folders) return titled(<p role="status">Loading your collection<Dots /></p>);
 
   if (!folders.length)
     return titled(

@@ -4,6 +4,7 @@ import { wrap, notFound, bad, HttpError } from '../middleware/errors.js';
 import * as v from '../middleware/validate.js';
 import { limit, byUser } from '../middleware/limits.js';
 import { PLAYLISTS_PER_SUBJECT, bookSubject, discoverSubject, ensureVideos, normalizeSubject, refreshCourse } from '../services/youtube.js';
+import { onlyMatching, searchCourses } from '../services/course-search.js';
 
 export default function courseRoutes() {
   const r = Router();
@@ -24,25 +25,32 @@ export default function courseRoutes() {
       [q, v.like(q), max, v.like(normalizeSubject(q) || q), max > 6]));
   }));
 
-  // Most watched on StudyPath first, then by YouTube views.
-  r.get('/popular-playlists', wrap(async (_req, res) => {
+  // Every saved playlist once: most watched on StudyPath first, then by YouTube views. ?all=1 lists them all.
+  r.get('/popular-playlists', wrap(async (req, res) => {
     res.json(await rows(
-      `select p.id, p.course_id, p.title, p.thumbnail_url, p.view_count, cr.name as creator
-         from playlists p
-         join courses c on c.id = p.course_id
-         join creators cr on cr.id = p.creator_id
-        where c.is_active and p.youtube_playlist_id is not null and not p.unavailable
-        order by (select count(distinct user_id) from video_progress vp where vp.playlist_id = p.id) desc,
-                 p.view_count desc nulls last, p.id
-        limit 8`));
+      `select * from (
+         select distinct on (p.youtube_playlist_id)
+                p.id, p.course_id, p.title, p.thumbnail_url, p.view_count, cr.name as creator, coalesce(w.watchers, 0)::int as watchers
+           from playlists p
+           join courses c on c.id = p.course_id
+           join creators cr on cr.id = p.creator_id
+           left join (select playlist_id, count(distinct user_id) as watchers from video_progress group by playlist_id) w on w.playlist_id = p.id
+          where c.is_active and p.youtube_playlist_id is not null and not p.unavailable and p.title <> 'YouTube playlist'
+          order by p.youtube_playlist_id, w.watchers desc nulls last, p.view_count desc nulls last, p.id
+       ) s order by watchers desc, view_count desc nulls last, id
+       limit $1`, [req.query.all ? null : 24]));
   }));
 
   // Playlists for the subject of the student's most recently saved book.
+  // ?within=seconds: only a book added that recently, so the row follows the current visit.
   r.get('/book-playlists', limit({ max: 120, key: byUser }), wrap(async (req, res) => {
+    const seconds = Number(req.query.within);
+    const within = req.query.within && Number.isFinite(seconds) ? Math.min(Math.max(Math.ceil(seconds), 0), 31_536_000) : null;
     const book = await one(
       `select coalesce(ur.custom_title, r.title) as title
          from user_resources ur join resources r on r.id = ur.resource_id
-        where ur.user_id = $1 and r.type = 'book' order by ur.added_at desc limit 1`, [req.user.id]);
+        where ur.user_id = $1 and r.type = 'book' and ($2::int is null or ur.added_at > now() - make_interval(secs => $2))
+        order by ur.added_at desc limit 1`, [req.user.id, within]);
     if (!book) return res.json({ book: null, playlists: [] });
     let courseId: number, topic: string | null;
     try {
@@ -74,6 +82,12 @@ export default function courseRoutes() {
     res.json(await discoverSubject(q, req.user.id));
   }));
 
+  // The Courses search box: only playlists and videos that match the (corrected) text.
+  r.post('/courses/search', limit({ max: 60, key: byUser }), wrap(async (req, res) => {
+    const q = v.str(req.body?.q, { name: 'Search', min: 1, max: 80 });
+    res.json(await searchCourses(q, req.body?.exact === true, req.user.id));
+  }));
+
   // Playlists (with creator) and related topics for one course. FR-10, FR-11.
   r.get('/courses/:id', wrap(async (req, res) => {
     const id = v.id(req.params.id);
@@ -103,12 +117,15 @@ export default function courseRoutes() {
     if (!playlist) notFound('Playlist');
     if (!playlist.youtube_playlist_id || playlist.unavailable) return res.json({ lectures: [], resume: null });
     await ensureVideos(playlist);
-    const lectures = await rows(
+    const search = v.str(req.query.search ?? '', { name: 'search', max: 80 });
+    const all = rows(
       `select pv.video_id, pv.title, coalesce(vp.completed, false) as completed,
               coalesce(vp.position_seconds, 0) as position_seconds, vp.updated_at
          from playlist_videos pv
          left join video_progress vp on vp.playlist_id = pv.playlist_id and vp.video_id = pv.video_id and vp.user_id = $2
         where pv.playlist_id = $1 order by pv.position`, [id, req.user.id]);
+    // Opened from a search: only its matching videos.
+    const lectures: any[] = search ? await onlyMatching(all, id, search, req.user.id) : await all;
     // Continue with the last lecture watched; if it is finished, the next unfinished one.
     let last = -1;
     lectures.forEach((l, i) => { if (l.updated_at && (last < 0 || l.updated_at > lectures[last].updated_at)) last = i; });

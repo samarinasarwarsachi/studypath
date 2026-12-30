@@ -13,6 +13,7 @@ import { isStudyPathStorageObjectKey } from '../storage/validation.js';
 import { prepareStorageAccountCleanup } from '../services/storage-account-cleanup.js';
 
 import { purgeStaleYouTubeData } from '../services/youtube.js';
+import { purgeCourseSearches } from '../services/course-search.js';
 
 import { checkPendingQuestions } from '../services/question-check.js';
 
@@ -738,6 +739,7 @@ export function startJobs() {
   every(24 * 60 * 60 * 1000, 'ai-prune', pruneAiTables);
   every(5 * 60 * 1000, 'question-check', checkPendingQuestions);
   every(24 * 60 * 60 * 1000, 'youtube-purge', purgeStaleYouTubeData);
+  every(24 * 60 * 60 * 1000, 'course-search-purge', purgeCourseSearches);
   every(60 * 1000, 'expired-storage-upload', cleanupExpiredMultipartUploads);
   every(60 * 1000, 'cancelled-storage-upload', abortCancelledMultipartUploads);
   every(60 * 1000, 'storage-deletion', processNormalDeletions);

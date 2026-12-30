@@ -112,6 +112,19 @@ export const config = Object.freeze({
     model: env.COURSE_AI_MODEL || 'gemini-3.5-flash-lite',
   }),
 
+  // Courses search: spelling and study check (Groq free tier).
+  groq: Object.freeze({
+    key: env.GROQ_API_KEY || '',
+    model: env.GROQ_MODEL || 'openai/gpt-oss-20b',
+  }),
+
+  // YouTube allows 100 searches a day for the whole app.
+  courseSearch: Object.freeze({
+    dailySearches: num(env.YOUTUBE_DAILY_SEARCHES, 90),
+    preloadPerDay: num(env.YOUTUBE_PRELOAD_DAILY, 20),
+    uncheckedPerUser: num(env.SEARCH_UNCHECKED_USER_DAILY, 3),
+  }),
+
   youtube: Object.freeze({
     apiKey: env.YOUTUBE_API_KEY || '',
     userDailySearches: num(env.YOUTUBE_USER_DAILY_SEARCHES, 15),

@@ -11,21 +11,21 @@ const EXPIRED = `interval '30 days'`; // delete copied data after this
 const PLACEHOLDER = 'YouTube';
 export const PLAYLISTS_PER_SUBJECT = 12; // the most viewed among the relevant results
 
-const ALIASES: Record<string, string> = {
+export const ALIASES: Record<string, string> = {
   dsa: 'data structures and algorithms', os: 'operating systems',
   dbms: 'database management systems', cn: 'computer networks',
   ai: 'artificial intelligence', ml: 'machine learning',
   oop: 'object oriented programming', toc: 'theory of computation',
   coa: 'computer organization and architecture', se: 'software engineering',
 };
-const clean = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}+#. ]+/gu, ' ').replace(/\s+/g, ' ').trim();
+export const clean = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}+#. ]+/gu, ' ').replace(/\s+/g, ' ').trim();
 export const normalizeSubject = (s: string) => { const c = clean(s); return ALIASES[c] ?? c; };
 const slugFor = (s: string) => slugify(s.replace(/\+/g, ' plus ').replace(/#/g, ' sharp '));
 const titleCase = (s: string) => s.split(' ')
   .map((w, i) => (i && ['and', 'of', 'the', 'in', 'to', 'for'].includes(w) ? w : w.charAt(0).toUpperCase() + w.slice(1)))
   .join(' ');
 
-async function youtube(resource: string, params: Record<string, string>): Promise<any> {
+export async function youtube(resource: string, params: Record<string, string>): Promise<any> {
   if (!config.youtube.apiKey) throw new HttpError(503, 'YouTube search is not set up yet', 'YOUTUBE_NOT_CONFIGURED');
   const url = `https://www.googleapis.com/youtube/v3/${resource}?${new URLSearchParams(params)}`;
   let res: Response;
@@ -67,7 +67,7 @@ export async function askAi(system: string, text: string): Promise<string | null
 }
 
 /** The course a new search belongs to. null: not a study subject. Without the AI, itself. */
-async function mainCourse(subject: string): Promise<string | null> {
+export async function mainCourse(subject: string): Promise<string | null> {
   const reply = await askAi('You file study searches into university courses. Reply with only the name of the main course the text belongs to, in at most five words, using the standard course name (for "agile model" reply "software engineering"). If the text is itself a whole course or a skill, repeat it. Reply only NONE if it is not something to study.', subject);
   if (!reply) return subject;
   if (/^none\b/i.test(reply)) return null;
@@ -112,7 +112,7 @@ async function updateViews(courseId: number) {
 
 const thumb = (s: any): string | null => s?.thumbnails?.medium?.url ?? s?.thumbnails?.default?.url ?? null;
 
-async function playlistDetails(ids: string[]) {
+export async function playlistDetails(ids: string[]) {
   const data = await youtube('playlists', { part: 'snippet,contentDetails', id: ids.join(','), maxResults: '50' });
   return (data.items ?? []).map((p: any) => ({
     id: p.id as string,
@@ -157,7 +157,7 @@ export async function discoverSubject(raw: string, userId: string): Promise<Foun
   return job;
 }
 
-function findCourse(subject: string, typed = subject) {
+export function findCourse(subject: string, typed = subject) {
   const names = [subject, typed, ...Object.keys(ALIASES).filter(k => ALIASES[k] === subject)];
   return one(
     `select c.id, c.is_active from courses c
@@ -167,7 +167,7 @@ function findCourse(subject: string, typed = subject) {
     [subject, names.map(slugFor), names]);
 }
 
-const unavailable = (course: any) => {
+export const unavailable = (course: any) => {
   if (course && !course.is_active) throw new HttpError(404, 'This course is not available');
 };
 
@@ -200,7 +200,7 @@ async function discover(subject: string, typed: string, userId: string): Promise
   }
 }
 
-const createCourse = async (name: string, userId: string): Promise<number> => (await one(
+export const createCourse = async (name: string, userId: string): Promise<number> => (await one(
   `insert into courses(title, slug, created_by) values ($1,$2,$3)
    on conflict (slug) do update set slug = excluded.slug returning id`,
   [titleCase(name).slice(0, 150), slugFor(name), userId])).id;
@@ -246,7 +246,7 @@ async function searchAndSave(subject: string, course: any, userId: string): Prom
   return remember(subject, courseId, topic);
 }
 
-async function remember(subject: string, courseId: number, topic: string | null = null): Promise<Found> {
+export async function remember(subject: string, courseId: number, topic: string | null = null): Promise<Found> {
   await query(
     `insert into subject_searches(subject, course_id, is_topic) values ($1,$2,$3)
      on conflict (subject) do update set course_id = excluded.course_id, is_topic = excluded.is_topic`,
@@ -289,26 +289,33 @@ export async function refreshCourse(courseId: number) {
 }
 
 async function fetchVideos(youtubeId: string) {
-  const items: { id: string; title: string }[] = [];
+  const pages: Promise<{ id: string; title: string }[]>[] = [];
   let pageToken = '';
   for (let page = 0; page < 4; page++) { // up to 200 lectures
     const data = await youtube('playlistItems', {
       part: 'snippet', playlistId: youtubeId, maxResults: '50', ...(pageToken && { pageToken }),
+      fields: 'nextPageToken,items/snippet(title,resourceId/videoId)',
     });
     const batch = (data.items ?? [])
       .map((i: any) => ({ id: i.snippet?.resourceId?.videoId as string, title: String(i.snippet?.title ?? '') }))
       .filter((v: any) => v.id);
     if (batch.length) {
-      const status = await youtube('videos', { part: 'status', id: batch.map((v: any) => v.id).join(',') });
-      const playable = new Set((status.items ?? [])
-        .filter((v: any) => v.status?.embeddable && v.status?.privacyStatus !== 'private')
-        .map((v: any) => v.id));
-      items.push(...batch.filter((v: any) => playable.has(v.id)));
+      // Checked while the next page is already loading.
+      const page = youtube('videos', {
+        part: 'status', id: batch.map((v: any) => v.id).join(','), fields: 'items(id,status(embeddable,privacyStatus))',
+      }).then(status => {
+        const playable = new Set((status.items ?? [])
+          .filter((v: any) => v.status?.embeddable && v.status?.privacyStatus !== 'private')
+          .map((v: any) => v.id));
+        return batch.filter((v: any) => playable.has(v.id));
+      });
+      page.catch(() => {}); // reported by Promise.all below
+      pages.push(page);
     }
     pageToken = data.nextPageToken ?? '';
     if (!pageToken) break;
   }
-  return [...new Map(items.map(v => [v.id, v])).values()];
+  return [...new Map((await Promise.all(pages)).flat().map(v => [v.id, v])).values()];
 }
 
 export async function ensureVideos(playlist: { id: number; youtube_playlist_id: string; fresh: boolean }) {

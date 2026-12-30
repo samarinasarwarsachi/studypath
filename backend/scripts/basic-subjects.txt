@@ -1,0 +1,26 @@
+# Subjects loaded by "npm run courses:preload". One per line; lines starting with # are ignored.
+Data Structures and Algorithms
+Operating Systems
+Database Management Systems
+Computer Networks
+Object Oriented Programming
+Software Engineering
+Theory of Computation
+Compiler Design
+Computer Organization and Architecture
+Artificial Intelligence
+Machine Learning
+Web Development
+Python Programming
+Java Programming
+C Programming
+Discrete Mathematics
+Linear Algebra
+Calculus
+Probability and Statistics
+Digital Logic Design
+Physics
+Chemistry
+Biology
+Microeconomics
+Accounting

@@ -1,6 +1,6 @@
 import { THEMES, applyTheme, getSavedThemeId } from "./themes";
 import type { ThemeDefinition } from "./themes";
-import React, { useState, useEffect, useRef, useMemo } from "react";
+import React, { useState, useEffect, useLayoutEffect, useRef, useMemo } from "react";
 import {
   Link,
   useParams, Navigate,
@@ -23,9 +23,10 @@ import { GOALS } from "./content";
 import Landing from "./Landing";
 import Lectures from "./Lectures";
 import { CollectionFolders, CollectionButton } from "./PlaylistFolders";
-import { BookRow, OneRow, PlaylistCards, views } from "./PlaylistRow";
+import { BookRow, Dots, OneRow, PlaylistCards, TwoRows, views } from "./PlaylistRow";
 import lampFinal from "./assets/lamp_final.png";
 import { Icon } from "./icons";
+import { addRecentSearch, getRecentSearches, removeRecentSearch } from "./recentSearches";
 import {
   Okay,
   RECENT_READS_EVENT,
@@ -2651,9 +2652,25 @@ export function Items({ kind }: { kind: "book" | "paper" }) {
   );
 }
 
+function AllPopular() {
+  const [all] = useLoad("/popular-playlists?all=1");
+  return (
+    <>
+      <h2>Popular playlists</h2>
+      {all ? <PlaylistCards list={L(all)} /> : <p role="status">Loading playlists<Dots /></p>}
+    </>
+  );
+}
+
+// Results already loaded: going back to them, or repeating a search, does not load them again.
+type CourseResults = { search: string; corrected_from: string | null; ready: boolean; playlists: any[]; showAll?: boolean; at: number };
+const courseResults = new Map<string, CourseResults>();
+const COURSE_RESULTS_MS = 30 * 60 * 1000;
+
 export function Courses() {
-  const [sp] = useSearchParams();
+  const [sp, setSp] = useSearchParams();
   const initialQ = sp.get("q") || "";
+  const initialExact = sp.get("exact") === "1";
   const [q, setQ] = useState(initialQ);
   const [suggestOpen, setSuggestOpen] = useState(false);
   const [activeIdx, setActiveIdx] = useState(-1);
@@ -2661,11 +2678,15 @@ export function Courses() {
   const [searchedTerm, setSearchedTerm] = useState("");
   const [searchBusy, setSearchBusy] = useState(false);
   const [searchPlaylists, setSearchPlaylists] = useState<any[]>([]);
-  const [searchTarget, setSearchTarget] = useState("");
   const [findError, setFindError] = useState("");
+  const [correctedFrom, setCorrectedFrom] = useState("");
+  const [searchReady, setSearchReady] = useState(true);
+  const [showAllFound, setShowAllFound] = useState(false);
 
   const searchWrapRef = useRef<HTMLDivElement>(null);
   const searchSeqRef = useRef(0);
+  const searchedUrlRef = useRef("");
+  const [recent, setRecent] = useState<string[]>(getRecentSearches);
 
   const [allCourses] = useLoad("/courses?all=1");
   const [mine] = useLoad("/my-playlists");
@@ -2694,7 +2715,7 @@ export function Courses() {
       pushTitle(p.course_title);
       pushTitle(p.title);
     });
-    L(popular).forEach((p: any) => pushTitle(p.title));
+    L(popular).slice(0, 8).forEach((p: any) => pushTitle(p.title));
 
     return pool
       .filter((t) => t.toLowerCase().includes(needle))
@@ -2707,6 +2728,17 @@ export function Courses() {
       .slice(0, 7);
   }, [q, allCourses, started, mine, popular]);
 
+  // Previous searches come first, like on YouTube; an empty bar shows only them.
+  const options = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    const past = recent.filter((t) => t.toLowerCase().includes(needle)).slice(0, needle ? 5 : 8);
+    const seen = new Set(past.map((t) => t.toLowerCase()));
+    return [
+      ...past.map((text) => ({ text, past: true })),
+      ...suggestions.filter((t) => !seen.has(t.toLowerCase())).map((text) => ({ text, past: false })),
+    ].slice(0, 8);
+  }, [q, recent, suggestions]);
+
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
       if (searchWrapRef.current && !searchWrapRef.current.contains(e.target as Node)) {
@@ -2718,41 +2750,48 @@ export function Courses() {
     return () => document.removeEventListener("mousedown", onDown);
   }, []);
 
-  const runCourseSearch = async (raw: string) => {
+  const runCourseSearch = async (raw: string, exact = false) => {
     const term = raw.trim();
     if (!term) return;
     const seq = ++searchSeqRef.current;
+    // The address keeps the search, so Back from a playlist returns to these results.
+    const key = `${term}|${exact}`;
+    searchedUrlRef.current = key;
+    if (sp.get("q") !== term || (sp.get("exact") === "1") !== exact) setSp(exact ? { q: term, exact: "1" } : { q: term }, { replace: true });
 
     setSuggestOpen(false);
     setActiveIdx(-1);
+    setFindError("");
+    const show = (r: CourseResults) => {
+      setSearchedTerm(r.search);
+      setCorrectedFrom(r.corrected_from || "");
+      setSearchReady(r.ready);
+      setSearchPlaylists(L(r.playlists));
+      setShowAllFound(!!r.showAll);
+      addRecentSearch(r.search);
+      setRecent(getRecentSearches());
+    };
+    const loaded = courseResults.get(key);
+    if (loaded && Date.now() - loaded.at < COURSE_RESULTS_MS) {
+      setSearchBusy(false);
+      show(loaded);
+      return;
+    }
     setSearchedTerm(term);
     setSearchBusy(true);
-    setFindError("");
     setSearchPlaylists([]);
-    setSearchTarget("");
+    setCorrectedFrom("");
+    setSearchReady(true);
+    setShowAllFound(false);
 
     try {
-      const r = await api<{ courseId: number; topic?: string | null }>("/courses/discover", {
+      const r = await api<CourseResults>("/courses/search", {
         method: "POST",
-        body: { q: term },
+        body: { q: term, exact },
       });
+      if (r.ready) courseResults.set(key, { ...r, at: Date.now() });
       if (seq !== searchSeqRef.current) return;
-
-      const targetUrl = `/courses/${r.courseId}${r.topic ? "?topic=" + encodeURIComponent(r.topic) : ""}`;
-      setSearchTarget(targetUrl);
-
-      const details = await api<{ playlists?: any[] }>("/courses/" + r.courseId);
-      if (seq !== searchSeqRef.current) return;
-
-      const list = L(details?.playlists)
-        .filter(
-          (p: any) =>
-            !p.unavailable &&
-            p.youtube_playlist_id &&
-            (r.topic ? p.topics?.includes(r.topic) : p.is_main !== false),
-        )
-        .map((p: any) => ({ ...p, course_id: r.courseId }));
-      setSearchPlaylists(list);
+      show(r);
     } catch (x: any) {
       if (seq === searchSeqRef.current) {
         setFindError(x?.message || "Search failed");
@@ -2764,11 +2803,25 @@ export function Courses() {
     }
   };
 
-  useEffect(() => {
-    if (initialQ.trim()) {
-      void runCourseSearch(initialQ);
+  const clearSearch = () => {
+    searchSeqRef.current++;
+    searchedUrlRef.current = "";
+    setSp({}, { replace: true });
+    setSearchBusy(false);
+    setSearchedTerm("");
+    setSearchPlaylists([]);
+    setCorrectedFrom("");
+    setFindError("");
+  };
+
+  // Before the first paint, so results that are already loaded appear at once.
+  useLayoutEffect(() => {
+    const term = initialQ.trim();
+    if (term && searchedUrlRef.current !== `${term}|${initialExact}`) {
+      setQ(initialQ);
+      void runCourseSearch(initialQ, initialExact);
     }
-  }, [initialQ]);
+  }, [initialQ, initialExact]);
 
   // An opened collection folder gets the whole page, like a folder in Books.
   if (sp.get("collection"))
@@ -2779,7 +2832,7 @@ export function Courses() {
     );
 
   const see = sp.get("see");
-  if (see === "saved" || see === "book")
+  if (see === "saved" || see === "book" || see === "popular")
     return (
       <div className="courses-page">
         <Link className="pill alt sm" to="/courses">
@@ -2787,6 +2840,8 @@ export function Courses() {
         </Link>
         {see === "book" ? (
           <BookRow full />
+        ) : see === "popular" ? (
+          <AllPopular />
         ) : (
           <>
             <h2>My Personal Collection</h2>
@@ -2819,7 +2874,7 @@ export function Courses() {
             value={q}
             placeholder="Type any subject, for example compiler design"
             aria-label="Search courses and subjects"
-            aria-expanded={suggestOpen && suggestions.length > 0}
+            aria-expanded={suggestOpen && options.length > 0}
             aria-autocomplete="list"
             onFocus={() => setSuggestOpen(true)}
             onChange={(e) => {
@@ -2827,27 +2882,22 @@ export function Courses() {
               setQ(val);
               setActiveIdx(-1);
               setSuggestOpen(true);
-              if (!val.trim()) {
-                setSearchedTerm("");
-                setSearchPlaylists([]);
-                setSearchTarget("");
-                setFindError("");
-              }
+              if (!val.trim()) clearSearch();
             }}
             onKeyDown={(e) => {
-              if (!suggestOpen || suggestions.length === 0) return;
+              if (!suggestOpen || options.length === 0) return;
               if (e.key === "ArrowDown") {
                 e.preventDefault();
-                setActiveIdx((i) => (i + 1) % suggestions.length);
+                setActiveIdx((i) => (i + 1) % options.length);
               } else if (e.key === "ArrowUp") {
                 e.preventDefault();
-                setActiveIdx((i) => (i <= 0 ? suggestions.length - 1 : i - 1));
+                setActiveIdx((i) => (i <= 0 ? options.length - 1 : i - 1));
               } else if (e.key === "Escape") {
                 setSuggestOpen(false);
                 setActiveIdx(-1);
               } else if (e.key === "Enter" && activeIdx >= 0) {
                 e.preventDefault();
-                const chosen = suggestions[activeIdx];
+                const chosen = options[activeIdx].text;
                 setQ(chosen);
                 void runCourseSearch(chosen);
               }
@@ -2862,10 +2912,7 @@ export function Courses() {
                 setQ("");
                 setActiveIdx(-1);
                 setSuggestOpen(false);
-                setSearchedTerm("");
-                setSearchPlaylists([]);
-                setSearchTarget("");
-                setFindError("");
+                clearSearch();
               }}
             >
               ×
@@ -2874,24 +2921,38 @@ export function Courses() {
           <span>🔍</span>
         </form>
 
-        {suggestOpen && q.trim() && suggestions.length > 0 && (
+        {suggestOpen && options.length > 0 && (
           <div className="courses-suggest" role="listbox" aria-label="Course suggestions">
-            {suggestions.map((text, idx) => (
-              <button
-                key={text}
-                type="button"
-                role="option"
-                aria-selected={idx === activeIdx}
-                className={`courses-suggest__item${idx === activeIdx ? " is-active" : ""}`}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => {
-                  setQ(text);
-                  void runCourseSearch(text);
-                }}
-              >
-                <Icon n="search" s={15} />
-                <span>{text}</span>
-              </button>
+            {options.map(({ text, past }, idx) => (
+              <div key={text} className="courses-suggest__row" onMouseDown={(e) => e.preventDefault()}>
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={idx === activeIdx}
+                  className={`courses-suggest__item${idx === activeIdx ? " is-active" : ""}`}
+                  onClick={() => {
+                    setQ(text);
+                    void runCourseSearch(text);
+                  }}
+                >
+                  <Icon n={past ? "clock" : "search"} s={15} />
+                  <span>{text}</span>
+                </button>
+                {past && (
+                  <button
+                    type="button"
+                    className="search-clear"
+                    aria-label={`Remove ${text} from your recent searches`}
+                    onClick={() => {
+                      removeRecentSearch(text);
+                      setRecent(getRecentSearches());
+                      setActiveIdx(-1);
+                    }}
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
             ))}
           </div>
         )}
@@ -2909,27 +2970,41 @@ export function Courses() {
         ) : (
           <>
             <div className="courses-sec-head">
-              <h2>Search results for “{searchedTerm}”</h2>
-              {searchTarget && (
-                <Link className="pill alt sm" to={searchTarget}>
-                  See more
-                </Link>
+              <h2>{correctedFrom ? "Showing results for" : "Search results for"} “{searchedTerm}”</h2>
+              {searchPlaylists.length > 1 && (
+                <button type="button" className="pill alt sm" onClick={() => {
+                  const loaded = courseResults.get(searchedUrlRef.current);
+                  if (loaded) loaded.showAll = !showAllFound;
+                  setShowAllFound(!showAllFound);
+                }}>
+                  {showAllFound ? "See less" : "See more"}
+                </button>
               )}
             </div>
+            {correctedFrom && (
+              <p className="courses-search-status">
+                Search instead for{" "}
+                <button type="button" className="pill alt sm" onClick={() => void runCourseSearch(correctedFrom, true)}>
+                  {correctedFrom}
+                </button>
+              </p>
+            )}
             <Err e={findError} />
             {searchBusy ? (
               <p className="courses-search-status" role="status">
-                Finding playlists for “{searchedTerm}”…
+                Finding playlists for “{searchedTerm}”<Dots />
               </p>
             ) : searchPlaylists.length > 0 ? (
-              <OneRow
-                list={searchPlaylists}
-                more={searchTarget || "/courses"}
-                hideMore
-              />
+              showAllFound ? (
+                <PlaylistCards list={searchPlaylists} />
+              ) : (
+                <OneRow list={searchPlaylists} more="/courses" hideMore />
+              )
             ) : !findError ? (
               <p className="courses-search-empty">
-                No playlists found for “{searchedTerm}”.
+                {searchReady
+                  ? `No playlists found for “${searchedTerm}”.`
+                  : `No saved playlists for “${searchedTerm}” yet. Please try again later.`}
               </p>
             ) : null}
           </>
@@ -2957,8 +3032,13 @@ export function Courses() {
       {/* 4. Popular playlists */}
       {L(popular).length > 0 && (
         <>
-          <h2>Popular playlists</h2>
-          <PlaylistCards list={L(popular)} />
+          <div className="courses-sec-head">
+            <h2>Popular playlists</h2>
+            <Link className="pill alt sm" to="/courses?see=popular">
+              See all
+            </Link>
+          </div>
+          <TwoRows list={L(popular)} />
         </>
       )}
     </div>
@@ -2992,6 +3072,11 @@ export function Course() {
 
   // The folder shows the course's own playlists; each topic searched inside it has its own list.
   const topic = params.get("topic");
+  // Opened from a search: the heading is the search text and only its matching videos are listed.
+  const search = params.get("search");
+  // The clicked card already describes the playlist, so its videos load without waiting for the course.
+  const clicked = useLocation().state?.playlist;
+  const waiting = String(d?.course?.id) !== id && clicked && clicked.id === Number(params.get("playlist"));
   const topics = [...new Set<string>(L(d?.playlists).flatMap((p) => p.topics ?? []))].sort();
   const hasVideos = L(d?.playlists).some((p) => p.youtube_playlist_id && p.is_main);
   const show = (next: { topic?: string | null; playlist?: number }) => {
@@ -3003,7 +3088,9 @@ export function Course() {
   };
   // Placeholder search links are hidden once real playlists exist.
   // The 12 most viewed, plus any the student has watched or has open.
-  const playlists = L(d?.playlists)
+  const playlists = (waiting
+    ? [{ ...clicked, title: clicked.playlist_title || clicked.title, youtube_playlist_id: clicked.youtube_playlist_id || "clicked" }]
+    : L(d?.playlists))
     .filter((p) => !hasVideos || !/youtube\.com\/results/.test(p.url))
     .filter((p) => (topic ? p.topics?.includes(topic) : p.is_main !== false) || p.id === Number(params.get("playlist")))
     .filter((p, i) => i < 12 || p.watched_at || p.id === Number(params.get("playlist")));
@@ -3030,7 +3117,7 @@ export function Course() {
   // An older course with fewer playlists is topped up once, in the background.
   const toppedUp = useRef("");
   useEffect(() => {
-    if (String(d?.course?.id) !== id || !d.needs_more || !hasVideos || toppedUp.current === id) return;
+    if (String(d?.course?.id) !== id || !d.needs_more || !hasVideos || search || toppedUp.current === id) return;
     toppedUp.current = id!;
     api("/courses/discover", { method: "POST", body: { q: d.course.title } }).then(reload).catch(() => {});
   }, [d, id]);
@@ -3038,7 +3125,7 @@ export function Course() {
   // A course that has no playlists yet gets them as soon as it is opened.
   const searched = useRef("");
   useEffect(() => {
-    if (String(d?.course?.id) !== id || hasVideos || searched.current === id) return;
+    if (String(d?.course?.id) !== id || hasVideos || search || searched.current === id) return;
     searched.current = id!;
     findPlaylists();
   }, [d, id]);
@@ -3113,7 +3200,7 @@ export function Course() {
             </button>
           )}
           <div className="page-hero__info">
-            <h1>{open ? selected.title : d?.course?.title || "Course"}</h1>
+            <h1>{open ? search || selected.title : d?.course?.title || "Course"}</h1>
             <p>
               {open
                 ? totalVideos !== null
@@ -3122,12 +3209,13 @@ export function Course() {
                 : d?.course?.description ||
                   "Select a playlist to explore Q&A and related study topics."}
             </p>
+            {open && search && <p>From the YouTube playlist “{selected.title}” by {selected.creator}</p>}
           </div>
         </div>
 
         <div className="page-hero__actions">
           {open && (
-            <CollectionButton key={selected.id} playlistId={selected.id} playlistTitle={selected.title} onChanged={setCourseMsg} />
+            <CollectionButton key={selected.id} playlistId={selected.id} playlistTitle={search || selected.title} search={search} onChanged={setCourseMsg} />
           )}
         </div>
       </div>
@@ -3145,7 +3233,7 @@ export function Course() {
               <button
                 type="button"
                 className="pill alt sm"
-                onClick={() => show({ topic })}
+                onClick={() => search ? navigate(`/courses?q=${encodeURIComponent(search)}&exact=1`) : show({ topic })}
               >
                 Choose another playlist
               </button>
@@ -3154,6 +3242,7 @@ export function Course() {
               key={selected.id}
               playlistId={selected.id}
               onCount={setVideoCount}
+              search={search}
               video={params.get("video")}
               question={Number(params.get("question")) || null}
               comment={Number(params.get("comment")) || null}
@@ -3181,7 +3270,7 @@ export function Course() {
 
       {d?.course && !hasVideos && (
         <button className="pill sm" disabled={finding} onClick={findPlaylists}>
-          {finding ? "Finding playlists…" : "Find playlists on YouTube"}
+          {finding ? <>Finding playlists<Dots /></> : "Find playlists on YouTube"}
         </button>
       )}
 
