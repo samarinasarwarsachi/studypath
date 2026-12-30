@@ -153,7 +153,18 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
       }
       return { ...rest, preview };
     });
-    res.json(list);
+    const thumbs = await rows(
+      'select note_id, thumb from note_pdfs where thumb is not null and note_id = any($1::bigint[])',
+      [list.map((n: any) => n.id)]);
+    const byId = new Map(thumbs.map((t: any) => [String(t.note_id), t.thumb]));
+    res.json(list.map((n: any) => {
+      let thumb = null;
+      try {
+        const saved = byId.get(String(n.id));
+        if (saved) thumb = decrypt(saved, req.user.id);
+      } catch { /* show the text preview instead */ }
+      return { ...n, thumb };
+    }));
   }));
 
   r.get('/notes/collections', wrap(async (req, res) => {
@@ -336,10 +347,13 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
     const noteId = v.id(req.params.id);
     await ownNote(noteId, req.user.id);
     if (!req.file || req.file.buffer.subarray(0, 5).toString() !== '%PDF-') bad('A PDF file is required');
+    const thumb = String(req.body?.thumb ?? '');
     await query(
-      `insert into note_pdfs (note_id, data) values ($1, $2)
-       on conflict (note_id) do update set data = excluded.data, updated_at = now()`,
-      [noteId, encrypt(req.file!.buffer.toString('base64'), req.user.id)]);
+      `insert into note_pdfs (note_id, data, thumb) values ($1, $2, $3)
+       on conflict (note_id) do update
+         set data = excluded.data, thumb = excluded.thumb, updated_at = now()`,
+      [noteId, encrypt(req.file!.buffer.toString('base64'), req.user.id),
+       thumb.startsWith('data:image/jpeg;base64,') ? encrypt(thumb, req.user.id) : null]);
     res.json({ ok: true });
   }));
 

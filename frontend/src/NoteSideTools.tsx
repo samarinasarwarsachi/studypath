@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import type { Editor } from '@tiptap/react';
 
 export interface NoteSideToolsProps {
@@ -68,76 +69,59 @@ export default function NoteSideTools({ editor }: NoteSideToolsProps) {
     if (!editor?.state.selection.empty) editor?.chain().focus().setHighlight({ color }).run();
   };
 
+  const [menu, setMenu] = useState<{ kind: 'text' | 'mark'; x: number; y: number } | null>(null);
+  const timer = useRef<number>(undefined);
+  const keep = () => window.clearTimeout(timer.current);
+  const closeSoon = () => { timer.current = window.setTimeout(() => setMenu(null), 250); };
+  const show = (kind: 'text' | 'mark', el: HTMLElement) => {
+    keep();
+    if (!editor?.isEditable) return;
+    const r = el.getBoundingClientRect();
+    setMenu({ kind, x: Math.max(8, Math.min(r.left, window.innerWidth - 196)), y: r.bottom + 4 });
+  };
+
   if (!editor) return null;
 
   const activeColor = editor.getAttributes('textStyle').color;
+  const icon = (kind: 'text' | 'mark', label: string, glyph: string, bar: string) => (
+    <button type="button" className="ne-tool-btn ne-color-btn" aria-label={label} title={label}
+      disabled={!editor.isEditable} onMouseDown={e => e.preventDefault()}
+      onMouseEnter={e => show(kind, e.currentTarget)} onMouseLeave={closeSoon}
+      onClick={e => show(kind, e.currentTarget)}>
+      <span>{glyph}</span>
+      <i style={{ background: bar }} />
+    </button>
+  );
+  const isText = menu?.kind === 'text';
+
   return (
-    <aside className="ne-side-tools" aria-label="Text styling panel">
-      {/* Text Colour */}
-      <div className="ne-side-card">
-        <div className="ne-side-card-head">
-          <span className="ne-side-card-title">Text Colour</span>
-          {activeColor && (
-            <span
-              className="ne-side-swatch-indicator"
-              style={{ backgroundColor: activeColor }}
-              title={`Current: ${activeColor}`}
-            />
-          )}
-        </div>
-        <div className="ne-side-palette-grid">
-          {TEXT_COLORS.map(c => (
-            <button
-              key={c}
-              type="button"
-              className={`ne-side-swatch ${activeColor === c ? 'active' : ''}`}
-              style={{ backgroundColor: c }}
-              onClick={() => editor.chain().focus().setColor(c).run()}
-              aria-label={`Text color ${c}`}
-              title={c}
-            />
-          ))}
-        </div>
-        <button
-          type="button"
-          className="ne-side-clear-btn"
-          onClick={() => editor.chain().focus().unsetColor().run()}
-          aria-label="Clear text colour"
-        >
-          Clear colour
-        </button>
-      </div>
-
-      {/* Highlight Colour */}
-      <div className="ne-side-card">
-        <div className="ne-side-card-head">
-          <span className="ne-side-card-title">Highlight</span>
-        </div>
-        <div className="ne-side-palette-grid">
-          {HIGHLIGHT_COLORS.map(c => (
-            <button
-              key={c}
-              type="button"
-              className={`ne-side-swatch ${pen === c ? 'active' : ''}`}
-              style={{ backgroundColor: c }}
-              onMouseDown={e => e.preventDefault()}
-              onClick={() => pickPen(c)}
-              aria-pressed={pen === c}
-              aria-label={`Highlight ${c}`}
-              title={c}
-            />
-          ))}
-        </div>
-        <button
-          type="button"
-          className="ne-side-clear-btn"
-          onClick={() => { setPen(null); editor.chain().focus().unsetHighlight().run(); }}
-          aria-label="Clear highlight"
-        >
-          Clear highlight
-        </button>
-      </div>
-
-    </aside>
+    <>
+      {icon('text', 'Text colour', 'A', activeColor || '#000')}
+      {icon('mark', 'Highlight colour', '\u{1F58D}', pen || 'transparent')}
+      {menu && createPortal(
+        <div className="ne-color-pop" style={{ left: menu.x, top: menu.y }}
+          onMouseEnter={keep} onMouseLeave={closeSoon} onMouseDown={e => e.preventDefault()}>
+          <button type="button" className="ne-color-none"
+            onClick={() => {
+              if (isText) editor.chain().focus().unsetColor().run();
+              else { setPen(null); editor.chain().focus().unsetHighlight().run(); }
+              setMenu(null);
+            }}>
+            {isText ? 'Default colour' : 'No highlight'}
+          </button>
+          <div className="ne-color-grid">
+            {(isText ? TEXT_COLORS : HIGHLIGHT_COLORS).map(color => (
+              <button key={color} type="button" title={color} aria-label={color}
+                className={(isText ? activeColor : pen) === color ? 'active' : ''}
+                style={{ background: color }}
+                onClick={() => {
+                  if (isText) editor.chain().focus().setColor(color).run();
+                  else pickPen(color);
+                  setMenu(null);
+                }} />
+            ))}
+          </div>
+        </div>, document.body)}
+    </>
   );
 }

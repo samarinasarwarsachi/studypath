@@ -1,13 +1,18 @@
 import React, { useState, useEffect, useRef } from 'react';
 import type { Editor } from '@tiptap/react';
+import TablePicker from './TablePicker';
+import NoteSideTools from './NoteSideTools';
+import { Dropdown } from './Dropdown';
 
 export interface NoteToolbarProps {
   editor: Editor | null;
   /** Called with image File objects chosen by the user (file picker, drag, paste). */
   onImageUpload?: (files: File[]) => void;
+  zoom: number;
+  onZoom: (step: number) => void;
 }
 
-export default function NoteToolbar({ editor, onImageUpload }: NoteToolbarProps) {
+export default function NoteToolbar({ editor, onImageUpload, zoom, onZoom }: NoteToolbarProps) {
   const [, forceUpdate] = useState({});
   const [fontSizeInput, setFontSizeInput] = useState<string>('16');
   const imgInputRef = useRef<HTMLInputElement>(null);
@@ -132,18 +137,18 @@ export default function NoteToolbar({ editor, onImageUpload }: NoteToolbarProps)
         <div className="ne-toolbar-sep" role="separator" />
 
         {/* Block dropdown */}
-        <select
-          className="ne-toolbar-select"
+        <Dropdown
+          variant="pill"
+          label="Block type"
           value={currentBlock}
-          onChange={handleBlockChange}
-          aria-label="Block type"
-          title="Block type"
-        >
-          <option value="p">Normal</option>
-          <option value="h1">Heading 1</option>
-          <option value="h2">Heading 2</option>
-          <option value="h3">Heading 3</option>
-        </select>
+          onChange={v => handleBlockChange({ target: { value: v } } as React.ChangeEvent<HTMLSelectElement>)}
+          options={[
+            { value: 'p', label: 'Normal' },
+            { value: 'h1', label: 'Heading 1' },
+            { value: 'h2', label: 'Heading 2' },
+            { value: 'h3', label: 'Heading 3' },
+          ]}
+        />
 
         <div className="ne-toolbar-sep" role="separator" />
 
@@ -438,25 +443,13 @@ export default function NoteToolbar({ editor, onImageUpload }: NoteToolbarProps)
           </svg>
         </button>
 
-        {/* Table (inserts 3x3 table with header row) */}
-        <button
-          type="button"
-          className={`ne-tool-btn ${editor.isActive('table') ? 'active' : ''}`}
-          onClick={() => {
-            editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run();
-          }}
-          aria-label="Insert table"
-          title="Insert 3x3 table with header row"
-          aria-pressed={editor.isActive('table')}
-        >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <rect x="3" y="3" width="18" height="18" rx="2" />
-            <path d="M3 9h18" />
-            <path d="M3 15h18" />
-            <path d="M9 3v18" />
-            <path d="M15 3v18" />
-          </svg>
-        </button>
+        <TablePicker editor={editor} />
+        <NoteSideTools editor={editor} />
+        <div className="ne-zoom">
+          <button type="button" onClick={() => onZoom(-0.1)} aria-label="Zoom out" title="Zoom out">−</button>
+          <span>{Math.round(zoom * 100)}%</span>
+          <button type="button" onClick={() => onZoom(0.1)} aria-label="Zoom in" title="Zoom in">+</button>
+        </div>
 
         <div className="ne-toolbar-sep" role="separator" />
 

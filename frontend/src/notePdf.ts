@@ -7,16 +7,26 @@ import { PAGE } from "./notePagination";
 
 export async function savePdf(noteId: string | number, sheet: HTMLElement, pages: number) {
   const pdf = new jsPDF({ unit: "pt", format: "a4" });
+  let thumb = "";
   for (let i = 0; i < pages; i++) {
     const canvas = await html2canvas(sheet, {
-      scale: 1.5, useCORS: true, backgroundColor: "#ffffff",
+      scale: 1.5, useCORS: true,
+      onclone: (_doc, el) => { el.style.zoom = "1"; }, // PDF is always 100% backgroundColor: "#ffffff",
       y: i * (PAGE.height + PAGE.gap), width: PAGE.width, height: PAGE.height,
     });
+    if (!i) {
+      const small = document.createElement("canvas");
+      small.width = 320;
+      small.height = Math.round((320 * PAGE.height) / PAGE.width);
+      small.getContext("2d")!.drawImage(canvas, 0, 0, small.width, small.height);
+      thumb = small.toDataURL("image/jpeg", 0.75);
+    }
     if (i) pdf.addPage();
     pdf.addImage(canvas.toDataURL("image/jpeg", 0.85), "JPEG", 0, 0, 595.28, 841.89);
   }
   const form = new FormData();
   form.append("file", pdf.output("blob"), "note.pdf");
+  form.append("thumb", thumb);
   await api(`/notes/${noteId}/pdf`, { method: "PUT", form });
 }
 

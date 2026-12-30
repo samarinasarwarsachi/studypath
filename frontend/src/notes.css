@@ -170,3 +170,5 @@
   cursor: pointer;
 }
 .nt-modes { display: flex; gap: 8px; margin-top: 8px; }
+.nt-thumb { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; object-position: top;
+  margin-top: 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }

@@ -31,12 +31,11 @@ import TaskList from "@tiptap/extension-task-list";
 import TaskItem from "@tiptap/extension-task-item";
 import { Table } from "@tiptap/extension-table";
 import TableRow from "@tiptap/extension-table-row";
-import TableHeader from "@tiptap/extension-table-header";
-import TableCell from "@tiptap/extension-table-cell";
+import NoteTableMenu, { ShadedCell, ShadedHeader } from "./NoteTableMenu";
 import { Extension } from "@tiptap/core";
 import { NoteImage } from "./NoteImageExtension";
 import NoteToolbar from "./NoteToolbar";
-import NoteSideTools from "./NoteSideTools";
+import { TableResize } from "./tableResize";
 import NoteTableSideTools from "./NoteTableSideTools";
 import { api } from "./api";
 import { Pagination, PAGE } from "./notePagination";
@@ -305,6 +304,12 @@ export default function NoteEditor() {
   useEffect(() => () => window.clearTimeout(pageTimer.current), []);
   const pagesRef = useRef(1);
   const pdfStale = useRef(false);
+  const [zoom, setZoom] = useState(() => Number(localStorage.getItem("ne-zoom")) || 1);
+  const changeZoom = (step: number) => {
+    const next = Math.min(2, Math.max(0.5, Math.round((zoom + step) * 10) / 10));
+    localStorage.setItem("ne-zoom", String(next));
+    setZoom(next);
+  };
   const [pdfBusy, setPdfBusy] = useState(false);
 
   // ── Tiptap editor ─────────────────────────────────────────────────────────
@@ -331,8 +336,9 @@ export default function NoteEditor() {
       TaskItem.configure({ nested: true }),
       Table.configure({ resizable: true }),
       TableRow,
-      TableHeader,
-      TableCell,
+      ShadedHeader,
+      ShadedCell,
+      TableResize,
       // Custom image node: stores data-file-id, supports resize + bubble menu
       NoteImage.configure({ allowBase64: false }),
       Pagination.configure({
@@ -1061,6 +1067,8 @@ export default function NoteEditor() {
       <div className={isLocked ? "ne-locked-tools" : ""}>
         <NoteToolbar
           editor={editor}
+          zoom={zoom}
+          onZoom={changeZoom}
           onImageUpload={isLocked ? undefined : handleImageFiles}
         />
       </div>
@@ -1102,15 +1110,13 @@ export default function NoteEditor() {
       <div className="ne-body" onScroll={showPageNumber}>
         <div className="ne-layout">
           <div className="ne-tools-dock">
-            <div className={isLocked ? "ne-locked-tools ne-side-wrap" : "ne-side-wrap"}>
-              <NoteSideTools editor={editor} />
-            </div>
             {!isLocked && <NoteTableSideTools editor={editor} />}
+            {editor && !isLocked && <NoteTableMenu editor={editor} />}
           </div>
           <div
             ref={paperRef}
             className={`ne-paper ne-sheet ${isLocked ? "is-locked" : ""}`}
-            style={{ minHeight: pages * (PAGE.height + PAGE.gap) - PAGE.gap }}
+            style={{ zoom, minHeight: pages * (PAGE.height + PAGE.gap) - PAGE.gap }}
           >
             {Array.from({ length: pages }, (_, i) => (
               <div
