@@ -571,8 +571,8 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
 
   /**
    * GET /notes/images/:id/url
-   * Returns a fresh signed URL for an image owned by the user or referenced
-   * by one of their notes. Used to refresh expired URLs on note load.
+   * Returns a fresh signed URL for an image owned by or referenced by the
+   * signed-in user. Used to refresh expired URLs on note load.
    */
   r.get('/notes/images/:id/url', wrap(async (req, res) => {
     const fileId = v.id(req.params.id);
@@ -582,7 +582,7 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
         where f.id = $1 and f.deleted_at is null
           and (f.owner_id = $2 or exists (
             select 1 from public.file_references r
-             where r.file_id = f.id and r.user_id = $2 and r.reference_kind = 'note'
+             where r.file_id = f.id and r.user_id = $2
           ))`,
       [fileId, req.user.id]);
     // Older note HTML can retain the ID of a duplicate file that was merged
@@ -601,7 +601,7 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
               and f.id <> $3 and f.status = 'ready' and f.deleted_at is null
               and (f.owner_id = $4 or exists (
                 select 1 from public.file_references r
-                 where r.file_id = f.id and r.user_id = $4 and r.reference_kind = 'note'
+                 where r.file_id = f.id and r.user_id = $4
               ))
             limit 1`,
           [historical.sha256, historical.size_bytes, fileId, req.user.id]);

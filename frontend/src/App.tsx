@@ -293,7 +293,7 @@ function Shell({
         {isEditor ? (
           <Suspense fallback={<PageLoading />}>
             <Routes>
-              {R("/notes/edit/:id", <NoteEditor />)}
+              {R("/notes/edit/:id", <NoteEditor avatarFileId={me?.avatar_file_id ?? null} />)}
               {R("*", <Navigate to="/notes" />)}
             </Routes>
           </Suspense>
