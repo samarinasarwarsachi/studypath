@@ -576,7 +576,7 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
    */
   r.get('/notes/images/:id/url', wrap(async (req, res) => {
     const fileId = v.id(req.params.id);
-    const row = await one(
+    let row = await one(
       `select f.id, f.storage_key, f.storage_provider, f.original_name, f.mime_type, f.status
          from files f
         where f.id = $1 and f.deleted_at is null
@@ -585,6 +585,28 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
              where r.file_id = f.id and r.user_id = $2 and r.reference_kind = 'note'
           ))`,
       [fileId, req.user.id]);
+    // Older note HTML can retain the ID of a duplicate file that was merged
+    // during storage deduplication. Resolve that historical ID by content to
+    // the live canonical file, but only when the user can access that file.
+    if (!row) {
+      const historical = await one(
+        `select sha256, size_bytes from files
+          where id = $1 and sha256 is not null`,
+        [fileId]);
+      if (historical) {
+        row = await one(
+          `select f.id, f.storage_key, f.storage_provider, f.original_name, f.mime_type, f.status
+             from files f
+            where f.sha256 = $1 and f.size_bytes = $2
+              and f.id <> $3 and f.status = 'ready' and f.deleted_at is null
+              and (f.owner_id = $4 or exists (
+                select 1 from public.file_references r
+                 where r.file_id = f.id and r.user_id = $4 and r.reference_kind = 'note'
+              ))
+            limit 1`,
+          [historical.sha256, historical.size_bytes, fileId, req.user.id]);
+      }
+    }
     if (!row) notFound('Image');
     if (row.status !== 'ready') return res.json({ state: 'unavailable' });
     const url = await createFileDeliveryUrl(row, req.user.id, storage);
