@@ -1,16 +1,20 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "./api";
+import { visitSeconds } from "./visit";
 import "./lectures.css";
 
 export const views = (n: any) =>
   n ? new Intl.NumberFormat("en", { notation: "compact" }).format(Number(n)) + " views on first lecture" : "";
 
+/** Loading dots that appear one by one: . .. ... */
+export const Dots = () => <span className="loading-dots" aria-hidden="true"><i>.</i><i>.</i><i>.</i></span>;
+
 export function Card({ p }: { p: any }) {
   // A saved course without a playlist yet still gets a card.
   return (
-    <Link className="card" to={p.id ? `/courses/${p.course_id}?playlist=${p.id}` : `/courses/${p.course_id}`}>
-      {p.thumbnail_url && <img src={p.thumbnail_url} alt="" />}
+    <Link className="card" to={p.id ? `/courses/${p.course_id}?playlist=${p.id}${p.search ? "&search=" + encodeURIComponent(p.search) : ""}` : `/courses/${p.course_id}`} state={p.id ? { playlist: p } : undefined}>
+      {p.thumbnail_url && <img src={p.thumbnail_url} alt="" loading="lazy" />}
       <b>{p.title || p.course_title}</b>
       <small>{p.creator}</small>
       <small>{views(p.view_count)}</small>
@@ -22,6 +26,21 @@ const cards = (list: any[]) => list.map((p) => <Card key={p.id || "course-" + p.
 
 export function PlaylistCards({ list }: { list: any[] }) {
   return <div className="book-row">{cards(list)}</div>;
+}
+
+/** The first two lines of cards, for any screen width. */
+export function TwoRows({ list }: { list: any[] }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [columns, setColumns] = useState(1);
+  useLayoutEffect(() => {
+    if (!box.current) return;
+    const measure = () => box.current && setColumns(getComputedStyle(box.current).gridTemplateColumns.split(" ").length);
+    measure();
+    const watcher = new ResizeObserver(measure);
+    watcher.observe(box.current);
+    return () => watcher.disconnect();
+  }, []);
+  return <div className="book-row" ref={box}>{cards(list.slice(0, columns * 2))}</div>;
 }
 
 /** As many cards as fit on one line, optionally with a trailing link. */
@@ -62,14 +81,14 @@ export function OneRow({
   );
 }
 
-/** Always asks the server again: on opening the page and on returning to the tab. */
+/** Only for a book added during this visit. Always asks the server again: on opening the page and on returning to the tab. */
 export function BookRow({ full = false }: { full?: boolean }) {
   const [data, setData] = useState<any>(null);
   useEffect(() => {
     let gone = false, timer: number | undefined, busy = false;
     const load = (retries: number) => {
       busy = true;
-      api("/book-playlists")
+      api(`/book-playlists?within=${visitSeconds()}`)
         .then((r: any) => { busy = false; if (!gone) setData(r); })
         .catch(() => {
           busy = false;
@@ -85,9 +104,9 @@ export function BookRow({ full = false }: { full?: boolean }) {
     return () => { gone = true; window.clearTimeout(timer); document.removeEventListener("visibilitychange", back); };
   }, []);
 
-  if (!data) return <p role="status">Looking for playlists about your latest book…</p>;
+  if (!data) return full ? <p role="status">Looking for playlists about your latest book<Dots /></p> : null;
   if (data.message) return <p>Playlists for “{data.book}” are not available: {data.message}</p>;
-  if (!data.playlists?.length) return null;
+  if (!data.playlists?.length) return full ? <p>Add a book to see playlists about it here.</p> : null;
   return (
     <>
       <div className="courses-sec-head">

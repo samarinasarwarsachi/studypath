@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import Discussion from "./Discussion";
+import { Dots } from "./PlaylistRow";
 import "./lectures.css";
 
 type Lecture = { video_id: string; title: string; completed: boolean; position_seconds: number };
@@ -20,12 +21,15 @@ const loadYouTube = () =>
 export default function Lectures({
   playlistId,
   onCount,
+  search,
   video,
   question,
   comment,
 }: {
   playlistId: number;
   onCount?: (count: number) => void;
+  /** Opened from a search: list only its matching videos. */
+  search?: string | null;
   /** Opened from a link: show this lecture and this question. */
   video?: string | null;
   question?: number | null;
@@ -42,7 +46,8 @@ export default function Lectures({
   useEffect(() => {
     let active = true;
     setList(null); setCurrent(null); setError("");
-    api(`/playlists/${playlistId}/lectures`)
+    void loadYouTube().catch(() => {}); // the player loads together with the list
+    api(`/playlists/${playlistId}/lectures${search ? "?search=" + encodeURIComponent(search) : ""}`)
       .then((r: any) => {
         if (!active) return;
         setList(r.lectures);
@@ -51,7 +56,7 @@ export default function Lectures({
       })
       .catch((e: any) => active && setError(e.message));
     return () => { active = false; };
-  }, [playlistId, onCount]);
+  }, [playlistId, onCount, search]);
 
   useEffect(() => {
     if (video && items.current.some((l) => l.video_id === video)) setCurrent(video);
@@ -102,7 +107,7 @@ export default function Lectures({
   }, [current, playlistId]);
 
   if (error && !list) return <p className="err">{error}</p>;
-  if (!list) return <p role="status">Loading lectures…</p>;
+  if (!list) return <p role="status">Loading lectures<Dots /></p>;
   if (!list.length) return <p>No playable lectures in this playlist. Choose another one.</p>;
 
   const index = list.findIndex((l) => l.video_id === current);
