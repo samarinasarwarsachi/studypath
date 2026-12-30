@@ -68,7 +68,7 @@ export default function meRoutes({ auth, storage }: Pick<AppDependencies, 'auth'
       avatar_mime_type,
       ...data
     } = row;
-    return { ...data, avatar_url };
+    return { ...data, avatar_file_id, avatar_url };
   };
 
   r.get('/me', wrap(async (req, res) => {

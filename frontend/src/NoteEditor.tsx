@@ -6,6 +6,7 @@
  *  • Sticky Toolbar with all formatting controls
  *  • Tiptap StarterKit + Underline + TextStyle + Color + Highlight + TextAlign
  *    + FontSize + Placeholder + Link + TaskList + Table + NoteImage
+ *  • Can insert the current profile photo by attaching its existing file record
  *  • Image upload: toolbar file picker, drag-and-drop onto paper, clipboard paste
  *    – Shows inline "Uploading…" placeholder; error toast on failure
  *    – Stores <img data-file-id="N"> in content; signed URLs are refreshed on load
@@ -161,6 +162,16 @@ async function uploadImage(
   });
 }
 
+/** Reuse an already-uploaded image and let the API add this user's Note reference. */
+async function attachExistingImage(
+  fileId: number | string,
+): Promise<{ id: number; url: string | null; state: "available" | "unavailable" }> {
+  return api<{ id: number; url: string | null; state: "available" | "unavailable" }>("/notes/images", {
+    method: "POST",
+    body: { file_id: fileId },
+  });
+}
+
 async function refreshImageUrl(
   editor: NonNullable<ReturnType<typeof useEditor>>,
   fileId: string,
@@ -237,7 +248,7 @@ function Skeleton() {
 
 // ─── Main component ───────────────────────────────────────────────────────────
 
-export default function NoteEditor() {
+export default function NoteEditor({ avatarFileId = null }: { avatarFileId?: number | string | null }) {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const location = useLocation();
@@ -643,6 +654,48 @@ export default function NoteEditor() {
     [markDirty, multipart.upload, startImageUrlRefresh],
   );
 
+  const handleInsertProfilePhoto = useCallback(async () => {
+    if (isLocked || !avatarFileId) return;
+    const ed = editorRef.current;
+    if (!ed) return;
+    setImgError("");
+    ed.chain().focus().insertContent('<p><em class="ne-img-uploading">Adding profile photo…</em></p>').run();
+
+    const removePlaceholder = (target: NonNullable<typeof editorRef.current>) => {
+      const { tr, doc } = target.state;
+      doc.descendants((node, pos) => {
+        if (node.type.name === "paragraph" && node.firstChild?.text === "Adding profile photo…") {
+          tr.delete(pos, pos + node.nodeSize);
+        }
+      });
+      target.view.dispatch(tr);
+    };
+
+    try {
+      const { id: fileId, url } = await attachExistingImage(avatarFileId);
+      const activeEditor = editorRef.current;
+      if (!activeEditor || activeEditor.isDestroyed) return;
+      removePlaceholder(activeEditor);
+      activeEditor.chain().focus().insertContent({
+        type: "noteImage",
+        attrs: {
+          src: url || null,
+          alt: "Profile photo",
+          "data-file-id": fileId,
+          align: "left",
+          width: null,
+          scanState: url ? "available" : "unavailable",
+        },
+      }).run();
+      markDirty();
+      if (!url) startImageUrlRefresh(activeEditor, String(fileId));
+    } catch (error) {
+      const activeEditor = editorRef.current;
+      if (activeEditor && !activeEditor.isDestroyed) removePlaceholder(activeEditor);
+      setImgError(error instanceof Error ? error.message : "Could not add your profile photo");
+    }
+  }, [avatarFileId, isLocked, markDirty, startImageUrlRefresh]);
+
   // ── drag-and-drop images onto the paper ───────────────────────────────────
   const paperRef = useRef<HTMLDivElement>(null);
 
@@ -979,6 +1032,7 @@ export default function NoteEditor() {
         <NoteToolbar
           editor={editor}
           onImageUpload={isLocked ? undefined : handleImageFiles}
+          onInsertProfilePhoto={isLocked || !avatarFileId ? undefined : handleInsertProfilePhoto}
         />
       </div>
 
