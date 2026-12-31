@@ -17,7 +17,7 @@ type Prefs = {
 };
 
 const MODES: { id: TeachingMode; label: string; hint: string }[] = [
-  { id: 'learn', label: 'Learn', hint: 'Full explanation with examples' },
+  { id: 'learn', label: 'Learn', hint: 'Detailed explanations with examples' },
   { id: 'hint', label: 'Hint', hint: 'Progressive hints, no instant answer' },
   { id: 'code', label: 'Code', hint: 'Explain code line by line' },
   { id: 'practice', label: 'Practice', hint: 'One question at a time' },
@@ -52,7 +52,8 @@ const SUGGESTIONS = [
 
 const Icon = ({ name, size = 18 }: { name: string; size?: number }) => {
   const paths: Record<string, React.ReactNode> = {
-    menu: <><path d="M4 6h16M4 12h16M4 18h16" /></>,
+    menu: <g strokeWidth="2"><rect x="3" y="3" width="18" height="18" rx="4" /><path d="M9 3v18" /></g>,
+    chevron: <><path d="m6 9 6 6 6-6" /></>,
     plus: <><path d="M12 5v14M5 12h14" /></>,
     search: <><circle cx="11" cy="11" r="7" /><path d="m20 20-4-4" /></>,
     more: <><circle cx="5" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /></>,
@@ -64,6 +65,50 @@ const Icon = ({ name, size = 18 }: { name: string; size?: number }) => {
     assistant: <><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z" /><path d="M19 16l.7 1.8 1.8.7-1.8.7L19 21l-.7-1.8-1.8-.7 1.8-.7z" /></>,};
   return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{paths[name]}</svg>;
 };
+
+/** Greeting for the student's local time. */
+function greetingFor(hour: number) {
+  if (hour >= 5 && hour < 12) return 'Good morning';
+  if (hour >= 12 && hour < 17) return 'Good afternoon';
+  if (hour >= 17 && hour < 22) return 'Good evening';
+  return 'Studying late';
+}
+
+/** Checked every minute, so the greeting changes by itself while the page stays open. */
+function Greeting({ me }: { me: any }) {
+  const [greeting, setGreeting] = useState(() => greetingFor(new Date().getHours()));
+  useEffect(() => {
+    const timer = setInterval(() => setGreeting(greetingFor(new Date().getHours())), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+  const name = String(me?.full_name || me?.username || '').trim().split(/\s+/)[0];
+  return <h1>{greeting}{name && `, ${name}`}{greeting === 'Studying late' && '?'}</h1>;
+}
+
+/** True while the on-screen keyboard of a phone or tablet covers part of the page. */
+function useMobileKeyboard() {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport || !window.matchMedia?.('(pointer: coarse)').matches) return;
+    let width = window.innerWidth;
+    let full = 0; // the tallest visible area at this width, which is the page without a keyboard
+    const check = () => {
+      if (window.innerWidth !== width) { width = window.innerWidth; full = 0; } // rotated
+      const visible = viewport.height * viewport.scale; // pinch zoom is not a keyboard
+      full = Math.max(full, window.innerHeight, visible);
+      setOpen(full - visible > 150); // more than the browser's own address bar
+    };
+    check();
+    viewport.addEventListener('resize', check);
+    window.addEventListener('resize', check);
+    return () => {
+      viewport.removeEventListener('resize', check);
+      window.removeEventListener('resize', check);
+    };
+  }, []);
+  return open;
+}
 
 function groupFor(dateValue: string): GroupName {
   const date = new Date(dateValue);
@@ -132,10 +177,10 @@ function HistorySidebar({
       {mobileOpen && <button className="assistant-scrim" aria-label="Close chat history" onClick={onCloseMobile} />}
       <aside className={`assistant-sidebar${collapsed ? ' is-collapsed' : ''}${mobileOpen ? ' is-mobile-open' : ''}`}>
         <div className="assistant-sidebar-top">
-                    <div className="assistant-brand">
+                    {!collapsed && <div className="assistant-brand">
             <span className="assistant-brand-mark"><Icon name="assistant" size={20} /></span>
-            {!collapsed && <strong>Your Study Assistant</strong>}
-          </div>
+            <strong>Your Study Assistant</strong>
+          </div>}
           <button className="assistant-icon-button assistant-collapse" onClick={onToggle} aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}>
             <Icon name="menu" />
           </button>
@@ -249,6 +294,32 @@ function ConfirmDialog({ title, message, confirmLabel, onConfirm, onCancel }: {
   </div>, document.body);
 }
 
+/** "Modes" beside the message box: opens the list of teaching modes and shows the selected one. */
+function ModePicker({ mode, disabled, onMode }: { mode: TeachingMode; disabled: boolean; onMode: (mode: TeachingMode) => void }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const current = MODES.find(m => m.id === mode)!;
+  useEffect(() => {
+    if (!open) return;
+    const outside = (event: PointerEvent) => { if (!box.current?.contains(event.target as Node)) setOpen(false); };
+    const escape = (event: globalThis.KeyboardEvent) => { if (event.key === 'Escape') setOpen(false); };
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [open]);
+  return <div className="assistant-modes" ref={box}>
+    <button type="button" className="assistant-mode-prefs" aria-expanded={open} aria-controls="assistant-mode-list" onClick={() => setOpen(value => !value)}>Modes<Icon name="chevron" size={14} /></button>
+    <span className="assistant-mode-hint">{current.label}: {current.hint.charAt(0).toLowerCase() + current.hint.slice(1)}</span>
+    {open && <div id="assistant-mode-list" className="assistant-mode-list" role="radiogroup" aria-label="Teaching mode">
+      {MODES.map(m => <button key={m.id} type="button" role="radio" aria-checked={mode === m.id} title={m.hint} disabled={disabled}
+        className={`assistant-mode-chip${mode === m.id ? ' is-active' : ''}`} onClick={() => { onMode(m.id); setOpen(false); }}>{m.label}</button>)}
+    </div>}
+  </div>;
+}
+
 /** The student's saved learning preferences (explanation level, answer style, reply language). Own row only (server-side). */
 function PreferencesDialog({ onClose }: { onClose: () => void }) {
   const [prefs, setPrefs] = useState<Prefs | null>(null);
@@ -302,6 +373,7 @@ export default function Assistant({ me }: Props) {
   const [slow, setSlow] = useState(false);
   const [mode, setMode] = useState<TeachingMode>('learn');
   const [showPrefs, setShowPrefs] = useState(false);
+  const keyboardOpen = useMobileKeyboard();
   const [showPrivacy, setShowPrivacy] = useState(() => {
   try { return localStorage.getItem('privacyNoticeSeen') !== '1'; } catch { return true; }
 });
@@ -564,7 +636,7 @@ const dismissPrivacy = () => {
         <span className="assistant-quota">{usage
           ? (usage.remaining === 0 && usage.resets_at
               ? `Limit reached. Resets at ${new Date(usage.resets_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-              : `${usage.remaining} of ${usage.limit} questions left today`)
+              : '')
           : usageError || 'AI study partner'}</span>
       </div>
 
@@ -573,7 +645,7 @@ const dismissPrivacy = () => {
         {!loadingChat && chatError && <div className="assistant-state assistant-state-error" role="alert">{chatError}</div>}
         {!loadingChat && !messages.length && !chatError && <div className="assistant-welcome">
                     <span className="assistant-welcome-mark"><Icon name="assistant" size={26} /></span>
-          <h1>What are you studying today?</h1>
+          <Greeting me={me} />
           <p>Ask a question, explore an idea, or make a plan for your next study session.</p>
           <div className="assistant-suggestions">
             {SUGGESTIONS.map(prompt => <button key={prompt} onClick={() => { setInput(prompt); composerRef.current?.focus(); }}>{prompt}<span>↗</span></button>)}
@@ -596,10 +668,9 @@ const dismissPrivacy = () => {
   <span>Don’t share personal information. Chats are processed by Google’s free API and may be reviewed.</span>
   <button type="button" onClick={dismissPrivacy}>Got it</button>
 </div>}
-        <div className="assistant-mode-bar" role="radiogroup" aria-label="Teaching mode">
-          {MODES.map(m => <button key={m.id} type="button" role="radio" aria-checked={mode === m.id} title={m.hint} disabled={sending}
-            className={`assistant-mode-chip${mode === m.id ? ' is-active' : ''}`} onClick={() => setMode(m.id)}>{m.label}</button>)}
-          <span className="assistant-mode-hint">{MODES.find(m => m.id === mode)?.hint}</span>
+        {usage && usage.remaining > 0 && usage.remaining <= 3 && <p className="assistant-usage-warning" role="status">{usage.remaining} {usage.remaining === 1 ? 'text' : 'texts'} left</p>}
+        <div className="assistant-mode-bar">
+          <ModePicker mode={mode} disabled={sending} onMode={setMode} />
           <button type="button" className="assistant-mode-prefs" onClick={() => setShowPrefs(true)}>Preferences</button>
         </div>
         <div className="assistant-composer">
@@ -622,7 +693,7 @@ const dismissPrivacy = () => {
             ? <button className="assistant-send-button" onClick={() => abortRef.current?.abort()} aria-label="Stop generating" title="Stop"><Icon name="close" size={17} /></button>
             : <button className="assistant-send-button" onClick={() => { void send(); }} disabled={!input.trim() || loadingChat || usage?.remaining === 0} aria-label="Send message" title="Send message"><Icon name="send" size={17} /></button>}
         </div>
-        <p className="assistant-disclaimer">StudyPath AI can make mistakes. Check important information. Don’t share personal information: chats are processed by Google’s free API and may be reviewed.</p>
+        {!keyboardOpen && <p className="assistant-disclaimer">StudyPath AI can make mistakes.<span> Don’t share personal information: chats are processed by Google and may be reviewed.</span></p>}
       </footer>
     </main>
 
