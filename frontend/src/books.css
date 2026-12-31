@@ -107,3 +107,5 @@
   .bk-seg button{padding:0 9px;font-size:12px}
   .bk-card__acts{flex-wrap:wrap}
 }
+
+.nt-grid .nt-thumb.bk-nofile { display: grid; place-items: center; color: var(--ink2); font-size: 12px; font-weight: 700; }

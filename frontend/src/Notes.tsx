@@ -29,6 +29,7 @@ import './resources.css';
 import './folders.css';
 import './books.css';
 import './notes.css';
+import PdfCover from './PdfCover';
 
 type NoteFolder = Folder & {
   title?: string;
@@ -758,51 +759,6 @@ function FolderRow({
 }
 
 /* ---------- Note Card (Grid View) & Note Row (List View) ---------- */
-// First page of an uploaded PDF, drawn only when its card scrolls into view
-const pdfCovers = new Map<number, string>();
-
-function PdfCover({ noteId, title }: { noteId: number; title: string }) {
-  const box = React.useRef<HTMLDivElement>(null);
-  const [src, setSrc] = React.useState(pdfCovers.get(noteId) ?? '');
-
-  React.useEffect(() => {
-    if (src || !box.current) return;
-    let gone = false;
-    const draw = async () => {
-      const [pdfjs, file] = await Promise.all([
-        import('pdfjs-dist'),
-        api<{ url: string }>(`/notes/${noteId}/file`),
-      ]);
-      pdfjs.GlobalWorkerOptions.workerSrc =
-        new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).toString();
-      const task = pdfjs.getDocument({ url: file.url, rangeChunkSize: 1 << 18, disableAutoFetch: true, disableStream: true });
-      try {
-        const page = await (await task.promise).getPage(1);
-        const viewport = page.getViewport({ scale: 320 / page.getViewport({ scale: 1 }).width });
-        const canvas = document.createElement('canvas');
-        canvas.width = viewport.width;
-        canvas.height = viewport.height;
-        await page.render({ canvasContext: canvas.getContext('2d')!, viewport }).promise;
-        const image = canvas.toDataURL('image/jpeg', 0.75);
-        pdfCovers.set(noteId, image);
-        if (!gone) setSrc(image);
-      } finally {
-        void task.destroy();
-      }
-    };
-    const watcher = new IntersectionObserver(([entry]) => {
-      if (!entry.isIntersecting) return;
-      watcher.disconnect();
-      draw().catch(e => console.warn('Could not draw the PDF cover', e));
-    });
-    watcher.observe(box.current);
-    return () => { gone = true; watcher.disconnect(); };
-  }, [noteId, src]);
-
-  return src
-    ? <img className="nt-thumb" src={src} alt={`First page of ${title}`} />
-    : <div ref={box} className="nt-thumb" />;
-}
 
 function NoteCard({
   n,
@@ -891,7 +847,7 @@ function NoteCard({
             )}
           </span>
 
-          {pdfReady && <PdfCover noteId={n.id} title={n.title} />}
+          {pdfReady && <PdfCover path={`/notes/${n.id}/file`} title={n.title} />}
           {!isPdf && n.thumb && (
             <img className="nt-thumb" src={n.thumb} alt={`First page of ${n.title}`} />
           )}

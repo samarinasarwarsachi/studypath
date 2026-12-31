@@ -500,7 +500,8 @@ export function BackButton({ br }: { br: Browser }) {
 }
 
 /** Clean header card shown inside a folder, with optional right-side action buttons. */
-export function FolderHero({ br, actions }: { br: Browser; actions?: React.ReactNode }) {
+// plain: no Back / Edit buttons inside the banner (used by the Books page, like Notes)
+export function FolderHero({ br, actions, plain }: { br: Browser; actions?: React.ReactNode; plain?: boolean }) {
   const f = br.curId === null ? undefined : br.map.get(br.curId);
   if (!f) return null;
   const c = br.counts.get(f.id) ?? { items: 0, folders: 0 };
@@ -511,6 +512,7 @@ export function FolderHero({ br, actions }: { br: Browser; actions?: React.React
   return (
     <div className="page-hero fd-hero">
       <div className="fd-hero__lead">
+        {!plain && (
         <button
           type="button"
           className="fd-hero__back"
@@ -520,6 +522,7 @@ export function FolderHero({ br, actions }: { br: Browser; actions?: React.React
         >
           ← Back
         </button>
+        )}
         <span
           className="fd-icon fd-icon--lg"
           style={{ color: accent, background: `color-mix(in srgb, ${accent} 16%, transparent)` }}
@@ -537,7 +540,7 @@ export function FolderHero({ br, actions }: { br: Browser; actions?: React.React
       </div>
       <div className="fd-hero__acts">
         {actions}
-        <button type="button" className="pill sm alt" onClick={() => br.openEdit(f)}>Edit folder</button>
+        {!plain && <button type="button" className="pill sm alt" onClick={() => br.openEdit(f)}>Edit folder</button>}
       </div>
     </div>
   );

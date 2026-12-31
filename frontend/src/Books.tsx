@@ -12,6 +12,8 @@ import { Icon } from './icons';
 import './resources.css';
 import './research.css';
 import './books.css';
+import './notes.css';
+import PdfCover from './PdfCover';
 
 /* Books hub: unified Drive-style folders & files experience.
    - Grid | List view toggle works on BOTH Folders (root & nested) and Files.
@@ -332,14 +334,19 @@ function BookCard({ b, where, onFav, onRead, onDetails, onEdit, onDelete }: {
 }) {
   const ready = b.has_file && b.file_status === 'ready';
   return (
-    <article className="bk-card" {...dragProps({ t: 'item', id: b.id })}>
+    <article
+      className="bk-card nt-card"
+      {...dragProps({ t: 'item', id: b.id })}
+      onMouseEnter={ready ? () => prefetchMyFile(b.id) : undefined}
+      onClick={ready ? () => { void onRead(); } : undefined}
+    >
       <div className="bk-card__top">
         <span className={'bk-card__icon' + (ready ? ' ready' : '')} aria-hidden="true">
           <DocGlyph size={20} />
         </span>
         <div className="bk-card__info">
           {ready ? (
-            <button type="button" className="bk-card__title bk-card__open" title={b.title} onClick={() => { void onRead(); }}>{b.title}</button>
+            <button type="button" className="bk-card__title bk-card__open" title={b.title} onClick={e => { e.stopPropagation(); void onRead(); }}>{b.title}</button>
           ) : (
             <b className="bk-card__title" title={b.title}>{b.title}</b>
           )}
@@ -349,8 +356,18 @@ function BookCard({ b, where, onFav, onRead, onDetails, onEdit, onDelete }: {
               ? <span className="bk-card__where" title={where}>{where}</span>
               : <span>{shortDate(b.added_at)}</span>}
           </span>
+          {ready ? (
+            <>
+              <PdfCover path={`/items/${b.id}/file`} version={String(b.file_id)} title={b.title} />
+              <div className="nt-modes">
+                <button type="button" className="pill sm" onClick={e => { e.stopPropagation(); void onRead(); }}>Read</button>
+              </div>
+            </>
+          ) : (
+            <div className="nt-thumb bk-nofile">No file</div>
+          )}
         </div>
-        <div className="bk-card__top-actions">
+        <div className="bk-card__top-actions" onClick={e => e.stopPropagation()}>
           <button
             type="button"
             className={'bk-star' + (b.is_favorite ? ' on' : '')}
@@ -464,23 +481,39 @@ export function Books(_props: { me?: any }) {
   const unfiled = books.filter(b => b.folder_id === null);
   const atRoot = br.curId === null;
   const inUnsorted = unsortedOpen && atRoot && unfiled.length > 0;
-  const favCount = books.filter(b => b.is_favorite).length;
+  // current folder + everything inside it; null means the whole library
+  const scope = useMemo(() => {
+    if (br.curId === null) return null;
+    const ids = new Set<number>([br.curId]);
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const f of br.folders) {
+        if (f.parent_id !== null && ids.has(f.parent_id) && !ids.has(f.id)) { ids.add(f.id); grew = true; }
+      }
+    }
+    return ids;
+  }, [br.folders, br.curId]);
+  const scopedBooks = books.filter(b =>
+    inUnsorted ? b.folder_id === null : !scope || (b.folder_id !== null && scope.has(b.folder_id)));
+  const favCount = scopedBooks.filter(b => b.is_favorite).length;
 
   const searching = !!(lq.trim() || filter !== 'all');
   const clearFilters = () => { setLq(''); setFilter('all'); };
+  React.useEffect(() => { clearFilters(); }, [br.curId, unsortedOpen]); // a new folder starts with an empty search
   const shown = useMemo(() => {
     const q = lq.trim().toLowerCase();
-    const list = books.filter(b =>
+    const list = scopedBooks.filter(b =>
       (!q || [b.title, b.author].filter(Boolean).join(' ').toLowerCase().includes(q))
       && (filter === 'all' || b.is_favorite));
     return list.sort((a, b) =>
       lsort === 'title' ? a.title.localeCompare(b.title)
         : lsort === 'author' ? (a.author || '\uffff').localeCompare(b.author || '\uffff')
           : new Date(b.added_at).getTime() - new Date(a.added_at).getTime());
-  }, [books, lq, filter, lsort]);
+  }, [books, scope, inUnsorted, lq, filter, lsort]);
 
   const visible = searching ? shown : atRoot && !inUnsorted ? [] : shown.filter(b => (b.folder_id ?? null) === br.curId);
-  const tiles = inUnsorted ? [] : br.visibleFolders(lq, searching);
+  const tiles = inUnsorted ? [] : br.visibleFolders(lq, searching)
+    .filter(f => !searching || !scope || (f.id !== br.curId && scope.has(f.id)));
 
   const patch = async (b: Book, body: Record<string, unknown>) => {
     try { await api('/items/' + b.id, { method: 'PATCH', body }); setMsg(''); rl(); } catch (e) { setMsg(msgOf(e)); }
@@ -488,7 +521,7 @@ export function Books(_props: { me?: any }) {
   const remove = async (b: Book) => {
     try { if (await deleteItem(b)) { setMsg(''); br.refresh(); } } catch (e) { setMsg(msgOf(e)); }
   };
-  const chipCount = (id: Filter) => (loading ? '–' : id === 'all' ? books.length : favCount);
+  const chipCount = (id: Filter) => (loading ? '–' : id === 'all' ? scopedBooks.length : favCount);
 
   const inFolder = br.curId !== null && !searching;
   const folderIsEmpty = inFolder && !loading && visible.length === 0 && tiles.length === 0;
@@ -543,19 +576,9 @@ export function Books(_props: { me?: any }) {
       onDragOver={e => { if (Array.from(e.dataTransfer.types).includes('Files')) e.preventDefault(); }}
       onDrop={onFileDrop}
     >
-      {/* Unified Header with primary actions on the right */}
-      {inUnsorted && !searching ? (
+      {inUnsorted ? (
         <div className="page-hero fd-hero">
           <div className="fd-hero__lead">
-            <button
-              type="button"
-              className="fd-hero__back"
-              aria-label="Back to folders"
-              title="Back to folders"
-              onClick={() => setUnsortedOpen(false)}
-            >
-              ← Back
-            </button>
             <span className="fd-icon fd-icon--lg fd-icon--muted" aria-hidden="true">
               <FolderGlyph size={24} />
             </span>
@@ -564,25 +587,20 @@ export function Books(_props: { me?: any }) {
               <p>{unfiled.length} book{unfiled.length === 1 ? '' : 's'} without a folder · Open Details to move into a folder.</p>
             </div>
           </div>
-          <div className="fd-hero__acts" />
         </div>
-      ) : br.curId === null || searching ? (
-        <div className="bk-head">
-          <div>
-            <h1>Books</h1>
-            <p>Organise subjects into folders, then open a folder to add and read your PDFs.</p>
-          </div>
-          <div className="bk-head__acts">
-            {!inUnsorted && <button className="pill" onClick={br.openNew}>+ New folder</button>}
-          </div>
+      ) : br.curId === null ? (
+        <div className="page-head">
+          <h1>Books</h1>
+          <p>Organise subjects into folders, then open a folder to add and read your PDFs.</p>
         </div>
       ) : (
         <FolderHero
           br={br}
+          plain
           actions={
             <>
-              <button type="button" className="pill sm" onClick={() => setAdding(true)}>+ Add book</button>
-              <button type="button" className="pill sm alt" onClick={br.openNew}>+ New folder</button>
+              <button type="button" className="pill sm" onClick={() => setAdding(true)}>Add book</button>
+              <button type="button" className="pill sm alt" onClick={br.openNew}>Create Subfolder</button>
             </>
           }
         />
@@ -592,12 +610,24 @@ export function Books(_props: { me?: any }) {
       <Okay text={notice} />
 
       {/* Clean aligned 40px toolbar */}
-      <div className="bk-toolbar">
+      <div className="bk-toolbar nt-toolbar">
+        {(br.curId !== null || inUnsorted) && (
+          <button
+            type="button"
+            className="pill sm nt-back-btn"
+            onClick={() => {
+              if (inUnsorted) setUnsortedOpen(false);
+              else br.open(br.trail.length > 1 ? br.trail[br.trail.length - 2].id : null);
+            }}
+          >
+            Back
+          </button>
+        )}
         <div className="search bk-search">
           <input
             aria-label="Filter your books"
             value={lq}
-            placeholder="Search folders and books…"
+            placeholder={br.curId === null && !inUnsorted ? 'Search all folders and books…' : 'Search in this folder…'}
             onChange={e => setLq(e.target.value)}
           />
           {lq ? (
@@ -640,12 +670,16 @@ export function Books(_props: { me?: any }) {
             </button>
           </div>
         </div>
+
+        {br.curId === null && !inUnsorted && !searching && (
+          <button type="button" className="pill nt-new-folder" onClick={br.openNew}>Create New Folder</button>
+        )}
       </div>
 
       {/* Breadcrumbs */}
       {searching ? (
         <div className="fd-search" role="status">
-          Search results across all folders · <button className="x" onClick={clearFilters}>Clear</button>
+          {br.curId === null && !inUnsorted ? 'Search results across all folders' : 'Search results in this folder'} · <button className="x" onClick={clearFilters}>Clear</button>
         </div>
       ) : inUnsorted ? (
         <div className="fd-crumbs">
@@ -653,7 +687,7 @@ export function Books(_props: { me?: any }) {
           <span aria-hidden="true">›</span>
           <button className="fd-crumb cur">Unsorted</button>
         </div>
-      ) : (
+      ) : br.curId !== null && (
         <Crumbs br={br} />
       )}
 
@@ -667,6 +701,7 @@ export function Books(_props: { me?: any }) {
         br={br}
         list={tiles}
         view={view}
+        sectionLabel={br.curId === null ? 'Folders' : 'Subfolders'}
         extra={!searching && atRoot && !inUnsorted && unfiled.length > 0 && (
           <div className="fd-tile fd-tile--muted">
             <button
@@ -737,14 +772,14 @@ export function Books(_props: { me?: any }) {
 
       {/* Section 2: Files (Grid OR List) */}
       {showFilesSection && (
-        <section className="fd-section" aria-label="Files">
+        <section className="fd-section" aria-label="Books">
           <div className="fd-section__head">
-            <h2 className="fd-section__title">Files</h2>
+            <h2 className="fd-section__title">Books</h2>
             <span className="fd-section__count">{visible.length} item{visible.length === 1 ? '' : 's'}</span>
           </div>
 
           {view === 'grid' ? (
-            <div className="bk-grid">
+            <div className="bk-grid nt-grid">
               {visible.map(b => (
                 <BookCard
                   key={b.id}
