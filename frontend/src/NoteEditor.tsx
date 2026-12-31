@@ -584,7 +584,9 @@ export default function NoteEditor() {
         // 1. Insert a placeholder so the user sees something immediately
         ed.chain()
           .focus()
-          .insertContent(
+          // insert AFTER the selection, so a selected image is never replaced
+          .insertContentAt(
+            ed.state.selection.to,
             '<p><em class="ne-img-uploading">Uploading image…</em></p>',
           )
           .run();
@@ -600,42 +602,32 @@ export default function NoteEditor() {
           }
           const { id: fileId, url } = uploaded;
 
-          // 3. Remove the placeholder paragraph
-          const ed2 = editorRef.current;
-          if (ed2) {
-            const { tr, doc } = ed2.state;
-            doc.descendants((node, pos) => {
-              if (node.type.name === "paragraph") {
-                const child = node.firstChild;
-                if (
-                  child &&
-                  child.type.name === "text" &&
-                  child.text === "Uploading image…"
-                ) {
-                  tr.delete(pos, pos + node.nodeSize);
-                }
-              }
-            });
-            ed2.view.dispatch(tr);
-          }
-
-          // 4. Insert the real image node with data-file-id and default left alignment
+                    // 3. Swap the placeholder for the image, followed by an empty line
           const ed3 = editorRef.current;
           if (!ed3) continue;
+          let spot: { from: number; to: number } | null = null;
+          ed3.state.doc.descendants((node, pos) => {
+            if (!spot && node.type.name === "paragraph" && node.textContent === "Uploading image…") {
+              spot = { from: pos, to: pos + node.nodeSize };
+            }
+          });
           ed3
             .chain()
             .focus()
-            .insertContent({
-              type: "noteImage",
-              attrs: {
-                src: url || null,
-                alt: file.name,
-                "data-file-id": fileId,
-                align: "left",
-                width: null,
-                scanState: url ? "available" : "unavailable",
+            .insertContentAt(spot ?? ed3.state.selection.to, [
+              {
+                type: "noteImage",
+                attrs: {
+                  src: url || null,
+                  alt: file.name,
+                  "data-file-id": fileId,
+                  align: "left",
+                  width: null,
+                  scanState: url ? "available" : "unavailable",
+                },
               },
-            })
+              { type: "paragraph" }, // the cursor lands here, ready for the next image
+            ])
             .run();
 
           markDirty();
@@ -841,7 +833,23 @@ export default function NoteEditor() {
 
   const goBack = async () => {
     if (pdfBusy) return;
-    if (pdfStale.current && !note?.file_url && !(await makePdf())) return;
+        if (pdfStale.current && !note?.file_url) {
+      if (!(await doSave())) return;
+      const copy = paperRef.current?.cloneNode(true) as HTMLElement | undefined;
+      if (id && copy) {
+        // make the PDF from an off-screen copy, so leaving doesn't wait for it
+        Object.assign(copy.style, { position: "fixed", left: "-10000px", top: "0" });
+        copy.inert = true;
+        document.body.appendChild(copy);
+        const total = pagesRef.current;
+        pdfStale.current = false;
+        setTimeout(() => {
+          void savePdf(id, copy, total)
+            .catch((error) => console.warn("Could not save the PDF", error))
+            .finally(() => copy.remove());
+        }, 400); // let the notes page appear first
+      }
+    }
     if (isDirty) {
       if (saveTimer.current) {
         clearTimeout(saveTimer.current);

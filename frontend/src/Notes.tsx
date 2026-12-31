@@ -1179,13 +1179,19 @@ export function Notes() {
     });
   };
 
-  const favCount = notes.filter(n => n.is_favorite).length;
-  const chipCount = (id: Filter) => (loading ? '–' : id === 'all' ? notes.length : favCount);
+  const scope = useMemo(
+    () => (curId === null ? null : new Set([curId, ...descendantIds(folders, curId)])),
+    [folders, curId],
+  );
+  const scopedNotes = scope ? notes.filter(n => scope.has(n.collection_id)) : notes;
+  const favCount = scopedNotes.filter(n => n.is_favorite).length;
+  const chipCount = (id: Filter) => (loading ? '–' : id === 'all' ? scopedNotes.length : favCount);
 
   const shownNotes = useMemo(() => {
     const q = lq.trim().toLowerCase();
     const list = notes.filter(
       n =>
+        (!scope || scope.has(n.collection_id)) &&
         (!q ||
           [n.title, n.collection, n.preview].filter(Boolean).join(' ').toLowerCase().includes(q)) &&
         (filter === 'all' || n.is_favorite),
@@ -1196,17 +1202,19 @@ export function Notes() {
         : new Date(b.created_at || b.updated_at).getTime() -
           new Date(a.created_at || a.updated_at).getTime(),
     );
-  }, [notes, lq, filter, lsort]);
+  }, [notes, lq, filter, lsort, scope]);
 
   const visibleFolders = useMemo(() => {
     const q = lq.trim().toLowerCase();
     const list = searching
       ? q
-        ? folders.filter(f => f.name.toLowerCase().includes(q))
+        ? folders.filter(
+            f => f.id !== curId && (!scope || scope.has(f.id)) && f.name.toLowerCase().includes(q),
+          )
         : []
       : folders.filter(f => (f.parent_id ?? null) === curId);
     return [...list].sort((a, b) => a.name.localeCompare(b.name));
-  }, [folders, lq, searching, curId]);
+  }, [folders, lq, searching, curId, scope]);
 
   const inFolder = curId !== null && !searching;
   const visibleNotes = searching
@@ -1320,7 +1328,7 @@ export function Notes() {
   return (
     <div className="nt-page">
       {/* Header */}
-      {inFolder && curFolder ? (
+      {curFolder ? (
         <div className="page-hero fd-hero">
           <div className="fd-hero__lead">
             <span
@@ -1372,12 +1380,32 @@ export function Notes() {
       <Okay text={notice} />
 
       {/* Search + All / Favourites + Recently added + Grid / List view toolbar */}
-      <div className="bk-toolbar">
+      <div className="bk-toolbar nt-toolbar">
+        {curId !== null && (
+          <button
+            type="button"
+            className="nt-back"
+            onClick={() => {
+              // go up one level, like any Back button
+              const parent = folderMap.get(curId)?.parent_id ?? null;
+              setSearchParams(prev => {
+                const p = new URLSearchParams(prev);
+                p.delete('q');
+                p.delete('filter');
+                if (parent === null) p.delete('folder');
+                else p.set('folder', String(parent));
+                return p;
+              });
+            }}
+          >
+            Back
+          </button>
+        )}
         <div className="search bk-search">
           <input
-            aria-label="Search folders and notes"
+            aria-label={curId === null ? 'Search all folders and notes' : 'Search in this folder'}
             value={lq}
-            placeholder="Search folders and notes…"
+            placeholder={curId === null ? 'Search all folders and notes…' : 'Search in this folder…'}
             onChange={e => setLq(e.target.value)}
           />
           {lq ? (
@@ -1439,27 +1467,20 @@ export function Notes() {
             </button>
           </div>
         </div>
-      </div>
 
-      {/* Single centered Create A New Folder button at root */}
-      {!inFolder && !searching && (
-        <div className="nt-root-cta">
-          <button
-            type="button"
-            className="pill"
-            onClick={() => setFolderDialog({ parentId: null })}
-          >
-            Create A New Folder
+        {curId === null && !searching && (
+          <button type="button" className="pill nt-new-folder" onClick={() => setFolderDialog({ parentId: null })}>
+            Create New Folder
           </button>
-        </div>
-      )}
+        )}
+      </div>
 
       {/* Breadcrumbs */}
       {searching ? (
         <div className="fd-search" role="status">
-          Search results across all folders · <button type="button" className="x" onClick={clearFilters}>Clear</button>
+          {curId === null ? 'Search results across all folders' : 'Search results in this folder'} · <button type="button" className="x" onClick={clearFilters}>Clear</button>
         </div>
-      ) : (
+      ) : curId !== null && (
         <nav className="fd-crumbs" aria-label="Folder path">
           <NoteCrumb
             label="My Study Notes"

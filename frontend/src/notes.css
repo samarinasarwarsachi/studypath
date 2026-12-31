@@ -172,3 +172,20 @@
 .nt-modes { display: flex; gap: 8px; margin-top: 8px; }
 .nt-thumb { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; object-position: top;
   margin-top: 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+
+/* ---- one toolbar row: back, search, filters, new folder ---- */
+.bk-toolbar.nt-toolbar { justify-content: flex-start; margin-bottom: 14px; }
+.nt-toolbar .bk-search { flex: 0 1 380px; }
+.nt-toolbar .nt-new-folder { margin: 0 0 0 auto; }
+.nt-back { flex: none; width: 40px; height: 40px; padding: 0 0 3px; border: 1px solid var(--line); border-radius: 50%; background: var(--mbox, #fff); color: var(--ink); font-size: 24px; line-height: 1; cursor: pointer; }
+.nt-back:hover { background: color-mix(in srgb, var(--pill) 18%, #fff); }
+@media (max-width: 700px) {
+  .nt-toolbar .bk-search { flex: 1 1 200px; }
+  .nt-toolbar .nt-new-folder { margin-right: auto; }
+}
+
+/* ---- buttons to the right, Back button with text ---- */
+.nt-toolbar .bk-toolbar__controls { margin-left: auto; }
+.nt-toolbar .nt-new-folder { margin-left: 8px; }
+.nt-back { width: auto; padding: 0 18px; border-radius: 999px; font-size: 13.5px; font-weight: 700; }
+@media (max-width: 700px) { .nt-toolbar .bk-toolbar__controls { margin-left: 0; } }
