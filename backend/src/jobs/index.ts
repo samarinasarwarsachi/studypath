@@ -307,18 +307,15 @@ export async function todoTaskReminders(): Promise<number> {
             set reminder_sent_at = now()
            from due
           where t.id = due.id
-          returning t.id, t.user_id, t.task_text, t.description, t.priority,
-                    t.category_id, t.due_date, t.due_time, t.reminder_offset_minutes, t.remind_email
+          returning t.id, t.user_id, t.task_text, t.description, t.due_date, t.due_time, t.reminder_offset_minutes, t.remind_email
        )
-       select m.id, m.user_id, m.task_text, m.description, m.priority,
+       select m.id, m.user_id, m.task_text, m.description,
               to_char(m.due_date, 'YYYY-MM-DD') as due_date,
               to_char(m.due_time, 'HH24:MI') as due_time,
               m.reminder_offset_minutes, m.remind_email,
-              u.email, u.full_name, u.username,
-              cat.name as category_name
+              u.email, u.full_name, u.username
          from marked m
-         join users u on u.id = m.user_id
-         left join todo_categories cat on cat.id = m.category_id`,
+         join users u on u.id = m.user_id`,
     );
 
     for (const item of list) {
@@ -347,8 +344,6 @@ export async function todoTaskReminders(): Promise<number> {
         todoReminderEmail({
           recipientName: item.full_name || item.username,
           taskTitle: item.task_text,
-          categoryName: item.category_name,
-          priority: item.priority || 'medium',
           dueLabel: formatTaskScheduleLabel(item.due_date, item.due_time),
           description: item.description,
           appUrl: config.email.appUrl,
