@@ -86,26 +86,37 @@ function Greeting({ me }: { me: any }) {
   return <h1>{greeting}{name && `, ${name}`}{greeting === 'Studying late' && '?'}</h1>;
 }
 
-/** True while the on-screen keyboard of a phone or tablet covers part of the page. */
+/** True while the on-screen keyboard of a phone or tablet covers part of the page. Meanwhile <html> has the class
+ *  ai-keyboard and the visible area in --ai-vh / --ai-vt, so the writing bar sits right on top of the keyboard. */
 function useMobileKeyboard() {
   const [open, setOpen] = useState(false);
   useEffect(() => {
     const viewport = window.visualViewport;
     if (!viewport || !window.matchMedia?.('(pointer: coarse)').matches) return;
+    const root = document.documentElement;
     let width = window.innerWidth;
     let full = 0; // the tallest visible area at this width, which is the page without a keyboard
     const check = () => {
       if (window.innerWidth !== width) { width = window.innerWidth; full = 0; } // rotated
       const visible = viewport.height * viewport.scale; // pinch zoom is not a keyboard
       full = Math.max(full, window.innerHeight, visible);
-      setOpen(full - visible > 150); // more than the browser's own address bar
+      const covered = full - visible > 150; // more than the browser's own address bar
+      root.style.setProperty('--ai-vh', `${Math.round(visible)}px`);
+      root.style.setProperty('--ai-vt', `${Math.round(viewport.offsetTop)}px`);
+      root.classList.toggle('ai-keyboard', covered);
+      setOpen(covered);
     };
     check();
     viewport.addEventListener('resize', check);
+    viewport.addEventListener('scroll', check);
     window.addEventListener('resize', check);
     return () => {
       viewport.removeEventListener('resize', check);
+      viewport.removeEventListener('scroll', check);
       window.removeEventListener('resize', check);
+      root.classList.remove('ai-keyboard');
+      root.style.removeProperty('--ai-vh');
+      root.style.removeProperty('--ai-vt');
     };
   }, []);
   return open;
@@ -422,6 +433,19 @@ const dismissPrivacy = () => {
   useEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTo({ top: scrollRef.current.scrollHeight, behavior: sending ? 'auto' : 'smooth' });
   }, [messages, sending]);
+  // When the keyboard makes the chat shorter, the newest message stays in view.
+  useEffect(() => {
+    const box = scrollRef.current;
+    if (!box || typeof ResizeObserver === 'undefined') return;
+    let height = box.clientHeight;
+    const observer = new ResizeObserver(() => {
+      const wasAtEnd = box.scrollHeight - box.scrollTop - height < 40;
+      if (box.clientHeight < height && wasAtEnd && box.querySelector('.assistant-message')) box.scrollTop = box.scrollHeight;
+      height = box.clientHeight;
+    });
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, []);
   useEffect(() => {
     setSlow(false);
     if (!sending) return;

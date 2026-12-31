@@ -484,3 +484,9 @@
   background: var(--assistant-hover);
   transform: translateY(-1px);
 }
+
+/* ===== On-screen keyboard: the page is as tall as the visible area (set in Assistant.tsx) ===== */
+.ai-keyboard .app.assistant-active{position:fixed;top:var(--ai-vt,0px);left:0;right:0;height:var(--ai-vh,100dvh);min-height:0;overflow:hidden}
+.ai-keyboard .assistant-active .main{height:calc(var(--ai-vh,100dvh) - var(--topbar-h,57px))}
+.ai-keyboard .assistant-composer-area{padding-bottom:8px}
+@media(pointer:coarse){.assistant-composer textarea{font-size:16px}} /* 16px stops iPhones zooming the page when the box is tapped */
