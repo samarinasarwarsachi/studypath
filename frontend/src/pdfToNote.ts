@@ -1,9 +1,9 @@
-// Copies the text of an uploaded PDF into a new note, so it can be edited. The PDF stays unchanged.
+// Copies the text of an uploaded PDF into the editor of the same note. The PDF stays unchanged.
 import { api } from './api';
 
 const escape = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-export async function pdfToNote(noteId: number, title: string, collectionId: number): Promise<number> {
+export async function pdfToHtml(noteId: number | string): Promise<string> {
   const [pdfjs, file] = await Promise.all([import('pdfjs-dist'), api<{ url: string }>(`/notes/${noteId}/file`)]);
   pdfjs.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).toString();
   const task = pdfjs.getDocument({ url: file.url });
@@ -34,9 +34,5 @@ export async function pdfToNote(noteId: number, title: string, collectionId: num
   }
   if (!html) throw new Error('This PDF has no selectable text (it may be scanned), so it cannot be opened in the editor.');
   if (html.length > 200_000) throw new Error('This PDF is too long to open in the note editor.');
-  const note = await api<{ id: number }>('/notes', {
-    method: 'POST',
-    body: { title, collection_id: collectionId, content: html },
-  });
-  return note.id;
+  return html;
 }

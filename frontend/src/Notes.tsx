@@ -1,4 +1,3 @@
-import { pdfToNote } from './pdfToNote';
 import { openNotePdf } from './notePdf';
 // PATH: StudyPath/frontend/src/Notes.tsx
 import React, { useMemo, useState } from 'react';
@@ -1271,21 +1270,11 @@ export function Notes() {
     }
   };
 
-  const converting = React.useRef(false);
-  const writePdf = async (n: NoteItem) => {
-    if (converting.current) return;
-    const title = `${n.title} (editable)`.slice(0, 150);
-    const existing = notes.find(x => !x.has_file && x.title === title && x.collection_id === n.collection_id);
-    if (existing) { navigate('/notes/edit/' + existing.id); return; }
-    converting.current = true;
-    setMsg('');
-    try {
-      navigate('/notes/edit/' + (await pdfToNote(n.id, title, n.collection_id)));
-    } catch (e) {
-      setMsg(msgOf(e));
-    } finally {
-      converting.current = false;
-    }
+  // Write opens this same note in the editor; no copy is created
+  const writePdf = (n: NoteItem) => {
+    navigate('/notes/edit/' + n.id, {
+      state: { write: true, from: `${location.pathname}${location.search}` },
+    });
   };
 
   const openNote = (n: NoteItem) => {
@@ -1640,7 +1629,7 @@ export function Notes() {
                   }
                   onOpen={() => openNote(n)}
                   onRead={() => void readNote(n)}
-                  onWritePdf={() => void writePdf(n)}
+                  onWritePdf={() => writePdf(n)}
                   onFav={() => { void toggleFav(n); }}
                   onRename={() => setRenamingNote(n)}
                   onMove={() => setMovingNote(n)}

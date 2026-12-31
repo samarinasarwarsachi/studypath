@@ -11,7 +11,7 @@ export async function savePdf(noteId: string | number, sheet: HTMLElement, pages
   for (let i = 0; i < pages; i++) {
     const canvas = await html2canvas(sheet, {
       scale: 1.5, useCORS: true,
-      onclone: (_doc, el) => { el.style.zoom = "1"; el.querySelectorAll(".ne-find").forEach((n) => n.classList.remove("ne-find", "ne-find-active")); }, // PDF is always 100% backgroundColor: "#ffffff",
+      onclone: (_doc, el) => { el.style.zoom = "1"; el.querySelectorAll(".ne-find").forEach((n) => n.classList.remove("ne-find", "ne-find-active")); el.querySelectorAll(".ne-code-copy").forEach((n) => n.remove()); }, // PDF is always 100% backgroundColor: "#ffffff",
       y: i * (PAGE.height + PAGE.gap), width: PAGE.width, height: PAGE.height,
     });
     if (!i) {

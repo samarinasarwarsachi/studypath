@@ -210,3 +210,19 @@
 .nt-grid .nt-thumb, .nt-grid .nt-card-preview { grid-area: 2 / 1 / 3 / -1; }
 .nt-grid .nt-thumb { width: 100%; height: auto; margin: 0; aspect-ratio: 3 / 4; object-fit: cover; object-position: top; }
 .nt-grid .nt-modes { grid-area: 3 / 1 / 4 / -1; align-self: end; justify-content: flex-end; margin: 0; }
+
+/* ---- smaller note cards, title at most 2 lines ---- */
+.bk-grid.nt-grid { grid-template-columns: repeat(auto-fill, minmax(175px, 1fr)); }
+.nt-grid .bk-card { padding: 9px; gap: 6px; }
+.nt-grid .bk-card__top { gap: 6px 4px; }
+.nt-grid .bk-card__title {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+  overflow: hidden; overflow-wrap: anywhere; font-size: 13px;
+}
+.nt-grid .bk-star, .nt-grid .am-trigger { width: 26px; height: 26px; }
+.nt-grid .nt-modes { gap: 6px; }
+@media (max-width: 700px) { .bk-grid.nt-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); } }
+
+/* shorter cards */
+.nt-grid .nt-thumb { aspect-ratio: 4 / 3; }
+.nt-grid .nt-card-preview { max-height: 130px; overflow: hidden; }

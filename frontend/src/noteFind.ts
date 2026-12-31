@@ -24,8 +24,8 @@ export function findMatches(doc: Node, query: string) {
 
 export function setFind(view: EditorView, query: string, index: number) {
   view.dispatch(view.state.tr.setMeta(findKey, { query, index }));
-  const hit = findMatches(view.state.doc, query)[index];
-  if (hit) view.domAtPos(hit.from).node.parentElement?.scrollIntoView({ block: "center" });
+  // scroll to the highlighted match itself, not its surrounding block
+  view.dom.querySelector(".ne-find-active")?.scrollIntoView({ block: "center" });
 }
 
 export const NoteFind = Extension.create({

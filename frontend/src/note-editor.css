@@ -1441,12 +1441,30 @@
 /* ---- paper is always light, so its text stays dark in dark theme too ---- */
 .ne-paper { --ink: #1f2a24; --ink2: #3c5a4a; --line: #cfd8d2; --mbox: #f4f7f5; --soft: #eef3f0; --soft-hover: #e3ebe6; color: #1f2a24; caret-color: #1f2a24; }
 /* ---- find in note ---- */
-.ne-find-box { margin-left: auto; flex: none; display: flex; align-items: center; gap: 5px; font-size: 16px; color: var(--ink); }
-.ne-find-box input { width: 180px; margin: 0; padding: 6px 8px; border: 1px solid #c6d3d7; border-radius: 8px; background: #fff; color: #18343e; font-size: 12px; }
-.ne-find-box button { width: 25px; height: 25px; padding: 0; border: 1px solid #c6d3d7; border-radius: 6px; background: #fff; color: #18343e; cursor: pointer; font: 600 15px Arial, sans-serif; }
-.ne-find-box small { font-size: 10px; white-space: nowrap; }
+.ne-find-box { flex: none; width: 260px; display: flex; align-items: center; gap: 2px; padding: 2px 4px; border: 1px solid #c6d3d7; border-radius: 999px; background: #fff; }
+.ne-find-box input { flex: 1; min-width: 0; width: auto; margin: 0; padding: 5px 8px; border: 0; outline: 0; box-shadow: none; background: transparent; color: #18343e; font-size: 12.5px; }
+.ne-find-box:focus-within { border-color: var(--pill); }
+.ne-find-box small { width: 42px; flex: none; text-align: right; font-size: 11px; color: #5b7078; white-space: nowrap; }
+.ne-find-box button { flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: #18343e; cursor: pointer; font: 600 14px Arial, sans-serif; }
+.ne-find-box button:hover:not(:disabled) { background: #e8eff0; }
+.ne-find-box button:disabled { opacity: .3; cursor: default; }
+@media (max-width: 700px) { .ne-find-box { width: 170px; } .ne-find-box small { width: 30px; } }
+.ne-header .ne-title-input { min-width: 0; }
+/* a user highlight must not hide the search colour */
+.ne-paper .ne-find mark { background: transparent !important; }
 .ne-find { background: #ffe58a; color: #111; }
 .ne-find-active { background: #ff9f43; }
 /* ---- spinner where the image will appear ---- */
 .ne-paper p.ne-uploading-slot { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 140px; border: 2px dashed var(--pill); border-radius: 10px; }
 .ne-uploading-slot::before { content: ""; width: 26px; height: 26px; border: 3px solid color-mix(in srgb, var(--pill) 25%, transparent); border-top-color: var(--pill); border-radius: 50%; animation: ne-spin .7s linear infinite; }
+
+/* search sits at the right end of the toolbar, and stays usable when locked */
+.ne-toolbar .ne-find-box { margin-left: auto; width: 230px; }
+.ne-locked-tools:has(.ne-find-box) { opacity: 1; pointer-events: auto; filter: none; }
+.ne-locked-tools .ne-toolbar > :not(.ne-find-box) { opacity: .42; pointer-events: none; filter: grayscale(.6); }
+@media (max-width: 700px) { .ne-toolbar .ne-find-box { width: 170px; } }
+
+/* code block with copy button */
+.ne-code { position: relative; }
+.ne-code-copy { position: absolute; top: 6px; right: 6px; margin: 0; padding: 3px 10px; border: 1px solid #c6d3d7; border-radius: 6px; background: #fff; color: #18343e; font: 600 11px sans-serif; cursor: pointer; user-select: none; }
+.ne-code pre { padding-right: 70px; }

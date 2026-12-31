@@ -41,6 +41,8 @@ import NoteTableSideTools from "./NoteTableSideTools";
 import { api } from "./api";
 import { Pagination, PAGE } from "./notePagination";
 import { savePdf, openNotePdf } from "./notePdf";
+import { pdfToHtml } from "./pdfToNote";
+import { CodeCopy } from "./codeCopy";
 import { validateMultipartFile } from "./api";
 import { openNoteFile, prefetchNoteFile, viewFile } from "./shared";
 import { MultipartUploadStatus, useMultipartUpload } from "./MultipartUploadControl";
@@ -341,6 +343,7 @@ export default function NoteEditor() {
       ShadedCell,
       TableResize,
       NoteFind,
+      CodeCopy,
       // Custom image node: stores data-file-id, supports resize + bubble menu
       NoteImage.configure({ allowBase64: false }),
       Pagination.configure({
@@ -809,7 +812,30 @@ export default function NoteEditor() {
     }
   };
 
+  // uploaded PDF opened with "Write": fill the editor with its text the first time
+  const writeMode = Boolean((location.state as { write?: boolean } | null)?.write);
+  const [importing, setImporting] = useState(false);
+  const imported = useRef(false);
+  useEffect(() => {
+    if (loading || !editor || !writeMode || !note?.file_url || String(note.id) !== id) return;
+    if (imported.current || note.content) return;
+    imported.current = true;
+    setImporting(true);
+    editor.setEditable(false, false);
+    pdfToHtml(note.id)
+      .then((html) => { if (!editor.isDestroyed) editor.commands.setContent(html, { emitUpdate: true }); })
+      .catch((error) => setImgError(error instanceof Error ? error.message : "Could not read the PDF"))
+      .finally(() => {
+        setImporting(false);
+        if (!editor.isDestroyed) editor.setEditable(!isLocked, false);
+      });
+  }, [loading, editor, writeMode, note]);
+
   const readPdf = async () => {
+    if (note?.file_url) { // uploaded PDF: Read shows the original file
+      if (await doSave()) await openNoteFile(note.id).catch((error) => setImgError(error.message));
+      return;
+    }
     if (await makePdf()) await openNotePdf(id!, titleRef.current);
   };
 
@@ -915,7 +941,7 @@ export default function NoteEditor() {
     );
   }
 
-  if (note?.file_url) {
+  if (note?.file_url && !writeMode) {
     return (
       <div className="ne-page">
         <div className="ne-header">
@@ -1107,6 +1133,12 @@ export default function NoteEditor() {
       />
 
             {/* Editor body — also the drag-drop target */}
+      {importing && (
+        <div className="ne-upload-toast" role="status">
+          <span className="ne-spinner" aria-hidden="true" />
+          Opening PDF text…
+        </div>
+      )}
       {scrollPage !== null && (
         <div className="ne-page-badge">{scrollPage} / {pages}</div>
       )}
