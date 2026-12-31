@@ -1,3 +1,4 @@
+import { pdfToNote } from './pdfToNote';
 import { openNotePdf } from './notePdf';
 // PATH: StudyPath/frontend/src/Notes.tsx
 import React, { useMemo, useState } from 'react';
@@ -697,7 +698,7 @@ function FolderTile({
         <ActionMenu
           name={f.name}
           actions={[
-            { label: 'Edit / Details', onClick: onEdit },
+            { label: 'Edit', onClick: onEdit },
             { label: 'Delete', onClick: onDelete, danger: true },
           ]}
         />
@@ -747,7 +748,7 @@ function FolderRow({
           <ActionMenu
             name={f.name}
             actions={[
-              { label: 'Edit / Details', onClick: onEdit },
+              { label: 'Edit', onClick: onEdit },
               { label: 'Delete', onClick: onDelete, danger: true },
             ]}
           />
@@ -810,6 +811,7 @@ function NoteCard({
   onOpenFolder,
   onOpen,
   onRead,
+  onWritePdf,
   onFav,
   onRename,
   onMove,
@@ -820,6 +822,7 @@ function NoteCard({
   onOpenFolder?: () => void;
   onOpen: () => void;
   onRead: () => void;
+  onWritePdf: () => void;
   onFav: () => void;
   onRename: () => void;
   onMove: () => void;
@@ -895,6 +898,12 @@ function NoteCard({
           )}
           {!isPdf && !n.thumb && n.preview && (
             <p className="nt-card-preview">{n.preview}</p>
+          )}
+          {pdfReady && (
+            <div className="nt-modes" onClick={e => e.stopPropagation()}>
+              <button type="button" className="pill sm" onClick={onOpen}>Read</button>
+              <button type="button" className="pill alt sm" onClick={onWritePdf}>Write</button>
+            </div>
           )}
           {!isPdf && (
             <div className="nt-modes" onClick={e => e.stopPropagation()}>
@@ -1262,6 +1271,23 @@ export function Notes() {
     }
   };
 
+  const converting = React.useRef(false);
+  const writePdf = async (n: NoteItem) => {
+    if (converting.current) return;
+    const title = `${n.title} (editable)`.slice(0, 150);
+    const existing = notes.find(x => !x.has_file && x.title === title && x.collection_id === n.collection_id);
+    if (existing) { navigate('/notes/edit/' + existing.id); return; }
+    converting.current = true;
+    setMsg('');
+    try {
+      navigate('/notes/edit/' + (await pdfToNote(n.id, title, n.collection_id)));
+    } catch (e) {
+      setMsg(msgOf(e));
+    } finally {
+      converting.current = false;
+    }
+  };
+
   const openNote = (n: NoteItem) => {
     setMsg('');
     if (n.has_file) {
@@ -1348,25 +1374,19 @@ export function Notes() {
           </div>
           <div className="fd-hero__acts">
             <button type="button" className="pill sm" onClick={() => setUploadOpen(true)}>
-              + Upload PDF
+              Upload PDF
             </button>
             <button type="button" className="pill sm alt" onClick={() => setCreateNoteOpen(true)}>
-              + Create New Note
+              Create New Note
             </button>
             <button
               type="button"
               className="pill sm alt"
               onClick={() => setFolderDialog({ parentId: curFolder.id })}
             >
-              + Create Subfolder
+              Create Subfolder
             </button>
-            <button
-              type="button"
-              className="pill sm alt"
-              onClick={() => setFolderDialog({ folder: curFolder, parentId: curFolder.parent_id })}
-            >
-              Edit folder
-            </button>
+            
           </div>
         </div>
       ) : (
@@ -1384,7 +1404,7 @@ export function Notes() {
         {curId !== null && (
           <button
             type="button"
-            className="nt-back"
+            className="pill sm nt-back-btn"
             onClick={() => {
               // go up one level, like any Back button
               const parent = folderMap.get(curId)?.parent_id ?? null;
@@ -1576,17 +1596,17 @@ export function Notes() {
           <p>Upload a PDF, create a new study note, or add a subfolder.</p>
           <div className="nt-empty-acts">
             <button type="button" className="pill sm" onClick={() => setUploadOpen(true)}>
-              + Upload PDF
+              Upload PDF
             </button>
             <button type="button" className="pill sm alt" onClick={() => setCreateNoteOpen(true)}>
-              + Create New Note
+              Create New Note
             </button>
             <button
               type="button"
               className="pill sm alt"
               onClick={() => setFolderDialog({ parentId: curId })}
             >
-              + Create Subfolder
+              Create Subfolder
             </button>
           </div>
         </div>
@@ -1607,7 +1627,7 @@ export function Notes() {
           </div>
 
                     {view === 'grid' ? (
-            <div className="bk-grid">
+            <div className="bk-grid nt-grid">
               {visibleNotes.map(n => (
                 <NoteCard
                   key={n.id}
@@ -1620,6 +1640,7 @@ export function Notes() {
                   }
                   onOpen={() => openNote(n)}
                   onRead={() => void readNote(n)}
+                  onWritePdf={() => void writePdf(n)}
                   onFav={() => { void toggleFav(n); }}
                   onRename={() => setRenamingNote(n)}
                   onMove={() => setMovingNote(n)}

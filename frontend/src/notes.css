@@ -189,3 +189,24 @@
 .nt-toolbar .nt-new-folder { margin-left: 8px; }
 .nt-back { width: auto; padding: 0 18px; border-radius: 999px; font-size: 13.5px; font-weight: 700; }
 @media (max-width: 700px) { .nt-toolbar .bk-toolbar__controls { margin-left: 0; } }
+
+/* ---- Back like Upload, even-sized toolbar, smaller cards ---- */
+.nt-back-btn { flex: none; }
+.nt-toolbar .nt-new-folder { height: 40px; min-height: 0; width: 180px; padding: 0 14px; font-size: 12.5px; white-space: nowrap; }
+.bk-grid.nt-grid { grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); gap: 10px; }
+.nt-grid .nt-thumb { width: 78%; margin: 6px auto 0; aspect-ratio: 16 / 11; }
+.nt-grid .nt-modes { justify-content: center; margin-top: 6px; }
+@media (max-width: 700px) { .bk-grid.nt-grid { grid-template-columns: 1fr; } }
+
+/* ---- grid view: title, big cover, buttons at bottom right ---- */
+.bk-grid.nt-grid { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
+.nt-grid .bk-card { display: flex; flex-direction: column; }
+.nt-grid .bk-card__top { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-rows: auto auto 1fr; gap: 8px 6px; align-items: start; }
+.nt-grid .bk-card__icon, .nt-grid .bk-card__meta { display: none; }
+.nt-grid .bk-card__info { display: contents; }
+.nt-grid .bk-card__title { grid-area: 1 / 1; min-width: 0; text-align: left; }
+.nt-grid .bk-card__top > .bk-star { grid-area: 1 / 2; }
+.nt-grid .bk-card__top > :last-child:not(.bk-card__info) { grid-area: 1 / 3; }
+.nt-grid .nt-thumb, .nt-grid .nt-card-preview { grid-area: 2 / 1 / 3 / -1; }
+.nt-grid .nt-thumb { width: 100%; height: auto; margin: 0; aspect-ratio: 3 / 4; object-fit: cover; object-position: top; }
+.nt-grid .nt-modes { grid-area: 3 / 1 / 4 / -1; align-self: end; justify-content: flex-end; margin: 0; }

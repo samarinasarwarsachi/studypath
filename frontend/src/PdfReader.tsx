@@ -468,7 +468,7 @@ function PdfPage({ doc, pageNumber, marks, query, mode, color, zoom, pageBox, fo
   </section>;
 }
 
-export function PdfReader({ src, fileName, canEdit = false }: { src: string; fileName: string; canEdit?: boolean }) {
+export function PdfReader({ src, fileName, canEdit = false, startEditing = false }: { src: string; fileName: string; canEdit?: boolean; startEditing?: boolean }) {
   const [doc, setDoc] = useState<PdfDocument | null>(null);
   const [error, setError] = useState('');
   const [percent, setPercent] = useState(0);
@@ -499,7 +499,7 @@ export function PdfReader({ src, fileName, canEdit = false }: { src: string; fil
   const paletteTarget: ColorTarget | null = editable && (mode === 'highlight' || mode === 'pen' || mode === 'text') ? mode : editable && activeNote ? 'text' : null;
 
   useEffect(() => {
-    setEditingEnabled(false);
+    setEditingEnabled(startEditing); // "Write" opens with the tools already on
     setAskEdit(false);
     setMode('select');
     setActiveNote(null);

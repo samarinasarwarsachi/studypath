@@ -36,6 +36,7 @@ import { Extension } from "@tiptap/core";
 import { NoteImage } from "./NoteImageExtension";
 import NoteToolbar from "./NoteToolbar";
 import { TableResize } from "./tableResize";
+import { NoteFind } from "./noteFind";
 import NoteTableSideTools from "./NoteTableSideTools";
 import { api } from "./api";
 import { Pagination, PAGE } from "./notePagination";
@@ -339,6 +340,7 @@ export default function NoteEditor() {
       ShadedHeader,
       ShadedCell,
       TableResize,
+      NoteFind,
       // Custom image node: stores data-file-id, supports resize + bubble menu
       NoteImage.configure({ allowBase64: false }),
       Pagination.configure({
@@ -602,7 +604,7 @@ export default function NoteEditor() {
           }
           const { id: fileId, url } = uploaded;
 
-                    // 3. Swap the placeholder for the image, followed by an empty line
+          // 3. Swap the placeholder for the image, followed by an empty line
           const ed3 = editorRef.current;
           if (!ed3) continue;
           let spot: { from: number; to: number } | null = null;
@@ -833,7 +835,7 @@ export default function NoteEditor() {
 
   const goBack = async () => {
     if (pdfBusy) return;
-        if (pdfStale.current && !note?.file_url) {
+    if (pdfStale.current && !note?.file_url) {
       if (!(await doSave())) return;
       const copy = paperRef.current?.cloneNode(true) as HTMLElement | undefined;
       if (id && copy) {
@@ -1105,12 +1107,6 @@ export default function NoteEditor() {
       />
 
             {/* Editor body — also the drag-drop target */}
-      {uploading > 0 && (
-        <div className="ne-upload-toast" role="status">
-          <span className="ne-spinner" aria-hidden="true" />
-          Uploading image…
-        </div>
-      )}
       {scrollPage !== null && (
         <div className="ne-page-badge">{scrollPage} / {pages}</div>
       )}

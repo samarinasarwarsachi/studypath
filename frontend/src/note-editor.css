@@ -1438,6 +1438,15 @@
 .dd-menu[aria-label="Block type"] .dd-opt.act { background: color-mix(in srgb, var(--pill) 28%, #fff); }
 .ne-toolbar .dd.dd .dd-trigger { min-width: 136px; white-space: nowrap; }
 
-/* ---- stop above the app's 40px bottom bar, so the horizontal scrollbar shows ---- */
-.ne-page { bottom: 40px; }
-.ne-body { min-height: 0; overflow: auto; }
+/* ---- paper is always light, so its text stays dark in dark theme too ---- */
+.ne-paper { --ink: #1f2a24; --ink2: #3c5a4a; --line: #cfd8d2; --mbox: #f4f7f5; --soft: #eef3f0; --soft-hover: #e3ebe6; color: #1f2a24; caret-color: #1f2a24; }
+/* ---- find in note ---- */
+.ne-find-box { margin-left: auto; flex: none; display: flex; align-items: center; gap: 5px; font-size: 16px; color: var(--ink); }
+.ne-find-box input { width: 180px; margin: 0; padding: 6px 8px; border: 1px solid #c6d3d7; border-radius: 8px; background: #fff; color: #18343e; font-size: 12px; }
+.ne-find-box button { width: 25px; height: 25px; padding: 0; border: 1px solid #c6d3d7; border-radius: 6px; background: #fff; color: #18343e; cursor: pointer; font: 600 15px Arial, sans-serif; }
+.ne-find-box small { font-size: 10px; white-space: nowrap; }
+.ne-find { background: #ffe58a; color: #111; }
+.ne-find-active { background: #ff9f43; }
+/* ---- spinner where the image will appear ---- */
+.ne-paper p.ne-uploading-slot { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 140px; border: 2px dashed var(--pill); border-radius: 10px; }
+.ne-uploading-slot::before { content: ""; width: 26px; height: 26px; border: 3px solid color-mix(in srgb, var(--pill) 25%, transparent); border-top-color: var(--pill); border-radius: 50%; animation: ne-spin .7s linear infinite; }
