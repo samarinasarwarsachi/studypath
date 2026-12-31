@@ -114,10 +114,11 @@ function loadMarks(file: string): Mark[] {
   }
 }
 
-function PdfPage({ doc, pageNumber, marks, query, mode, color, zoom, pageBox, forceRender, editable, activeNote, onSelectNote, onAdd, onEditText, onErase, onSearchResults }: {
+function PdfPage({ doc, pageNumber, marks, query, mode, color, zoom, pageBox, forceRender, editable, activeNote, onSelectNote, onAdd, onEditText, onErase, onEraseStart, onEraseEnd, onSearchResults }: {
   doc: PdfDocument; pageNumber: number; marks: Mark[]; query: string; mode: Mode; color: string; zoom: number;
   pageBox: Box | null; forceRender: boolean; editable: boolean; activeNote: string | null; onSelectNote: (id: string | null) => void;
   onAdd: (mark: Mark) => void; onEditText: (id: string, text: string) => void; onErase: (page: number, point: Point, box: Box) => void;
+  onEraseStart: () => void; onEraseEnd: () => void;
   onSearchResults: (page: number, matches: number) => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -368,6 +369,7 @@ function PdfPage({ doc, pageNumber, marks, query, mode, color, zoom, pageBox, fo
       event.currentTarget.setPointerCapture(event.pointerId);
     } else if (mode === 'eraser') {
       erasing.current = true;                       // keep rubbing out while the mouse moves with the button held
+      onEraseStart();
       event.currentTarget.setPointerCapture(event.pointerId);
       eraseAt(position);
     }
@@ -396,8 +398,10 @@ function PdfPage({ doc, pageNumber, marks, query, mode, color, zoom, pageBox, fo
     if (editable && mode === 'pen' && drawing.current.length > 1) {
       onAdd({ id: markId(), kind: 'pen', page: pageNumber, color, points: drawing.current });
     }
+    const wasErasing = erasing.current;
     drawing.current = [];
     erasing.current = false;
+    if (wasErasing) onEraseEnd();
     if (frame.current) { cancelAnimationFrame(frame.current); frame.current = 0; }
     setLive(previous => previous.length ? [] : previous);
   };
@@ -481,6 +485,11 @@ export function PdfReader({ src, fileName, canEdit = false }: { src: string; fil
   const [zoom, setZoom] = useState(1);
   const [currentPage, setCurrentPage] = useState(1);
   const [marks, setMarks] = useState<Mark[]>(() => (canEdit ? loadMarks(fileName) : []));
+  const [past, setPast] = useState<Mark[][]>([]);
+  const [future, setFuture] = useState<Mark[][]>([]);
+  const marksRef = useRef(marks);
+  const pastRef = useRef<Mark[][]>([]);
+  const futureRef = useRef<Mark[][]>([]);
   const [searchCounts, setSearchCounts] = useState<Record<number, number>>({});
   const [searchCursor, setSearchCursor] = useState(-1);
   const [activeNote, setActiveNote] = useState<string | null>(null);   // the text box that was clicked: colour changes go to it
@@ -505,9 +514,19 @@ export function PdfReader({ src, fileName, canEdit = false }: { src: string; fil
     setActiveNote(null);
     setPickerAt(null);
     setConfirmClear(false);
+    pastRef.current = [];
+    futureRef.current = [];
+    setPast([]);
+    setFuture([]);
   }, [src, fileName, canEdit]);
   useEffect(() => {
-    setMarks(canEdit ? loadMarks(fileName) : []);
+    const loaded = canEdit ? loadMarks(fileName) : [];
+    marksRef.current = loaded;
+    pastRef.current = [];
+    futureRef.current = [];
+    setMarks(loaded);
+    setPast([]);
+    setFuture([]);
   }, [fileName, canEdit]);
   useEffect(() => {
     if (!canEdit) return;
@@ -577,13 +596,48 @@ export function PdfReader({ src, fileName, canEdit = false }: { src: string; fil
     return () => { live = false; };
   }, [doc]);
 
+  const replaceMarks = (next: Mark[]) => {
+    marksRef.current = next;
+    setMarks(next);
+  };
+  const commitMarks = (next: Mark[]) => {
+    const previous = marksRef.current;
+    if (JSON.stringify(previous) === JSON.stringify(next)) return;
+    pastRef.current = [...pastRef.current.slice(-99), previous];
+    futureRef.current = [];
+    setPast(pastRef.current);
+    setFuture([]);
+    replaceMarks(next);
+  };
+  const undo = () => {
+    const previous = pastRef.current[pastRef.current.length - 1];
+    if (!previous) return;
+    pastRef.current = pastRef.current.slice(0, -1);
+    futureRef.current = [marksRef.current, ...futureRef.current].slice(0, 100);
+    setPast(pastRef.current);
+    setFuture(futureRef.current);
+    replaceMarks(previous);
+    setActiveNote(null);
+  };
+  const redo = () => {
+    const next = futureRef.current[0];
+    if (!next) return;
+    futureRef.current = futureRef.current.slice(1);
+    pastRef.current = [...pastRef.current.slice(-99), marksRef.current];
+    setFuture(futureRef.current);
+    setPast(pastRef.current);
+    replaceMarks(next);
+    setActiveNote(null);
+  };
+  const eraseBaseline = useRef<Mark[] | null>(null);
   const pageMarks = (page: number) => marks.filter(mark => mark.page === page);
-  const add = (mark: Mark) => setMarks(previous => [...previous, mark]);
-  const editText = (id: string, text: string) => setMarks(previous => text
-    ? previous.map(mark => mark.id === id && mark.kind === 'text' ? { ...mark, text } : mark)
-    : previous.filter(mark => mark.id !== id));
+  const add = (mark: Mark) => commitMarks([...marksRef.current, mark]);
+  const editText = (id: string, text: string) => commitMarks(text
+    ? marksRef.current.map(mark => mark.id === id && mark.kind === 'text' ? { ...mark, text } : mark)
+    : marksRef.current.filter(mark => mark.id !== id));
   /** Rub out only what is under the eraser: a piece of a pen line, one line of a highlight, or a text box. */
-  const erase = (page: number, position: Point, box: Box) => setMarks(previous => previous.flatMap((mark): Mark[] => {
+  const erase = (page: number, position: Point, box: Box) => {
+    const next = marksRef.current.flatMap((mark): Mark[] => {
     if (mark.page !== page) return [mark];
     if (mark.kind === 'highlight') {
       const kept = mark.rects.filter(rect => !(position.x >= rect.x && position.x <= rect.x + rect.w && position.y >= rect.y && position.y <= rect.y + rect.h));
@@ -594,7 +648,19 @@ export function PdfReader({ src, fileName, canEdit = false }: { src: string; fil
     const width = Math.min(box.w * 0.32, mark.text.length * 8 + 10), height = mark.text.split('\n').length * 20 + 6;
     const hit = c.x >= at.x - 6 && c.x <= at.x + width + 6 && c.y >= at.y - 6 && c.y <= at.y + height + 6;
     return hit ? [] : [mark];
-  }));
+    });
+    replaceMarks(next);
+  };
+  const eraseStart = () => { eraseBaseline.current = marksRef.current; };
+  const eraseEnd = () => {
+    const baseline = eraseBaseline.current;
+    eraseBaseline.current = null;
+    if (!baseline || JSON.stringify(baseline) === JSON.stringify(marksRef.current)) return;
+    pastRef.current = [...pastRef.current.slice(-99), baseline];
+    futureRef.current = [];
+    setPast(pastRef.current);
+    setFuture([]);
+  };
   const reportSearch = (page: number, matches: number) => setSearchCounts(previous => {
     if (previous[page] === matches) return previous;
     return { ...previous, [page]: matches };
@@ -630,7 +696,7 @@ export function PdfReader({ src, fileName, canEdit = false }: { src: string; fil
   /** Pick a colour. If a text box is selected, that text box changes colour too. */
   const setColor = (target: ColorTarget, value: string) => {
     setColors(previous => ({ ...previous, [target]: value }));
-    if (target === 'text' && activeNote) setMarks(previous => previous.map(mark => mark.id === activeNote && mark.kind === 'text' ? { ...mark, color: value } : mark));
+    if (target === 'text' && activeNote) commitMarks(marksRef.current.map(mark => mark.id === activeNote && mark.kind === 'text' ? { ...mark, color: value } : mark));
   };
   const selectNote = (id: string | null) => {
     setActiveNote(id);
@@ -689,6 +755,23 @@ export function PdfReader({ src, fileName, canEdit = false }: { src: string; fil
     updatePage();
     return () => container.removeEventListener('scroll', updatePage);
   }, [doc]);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('input, textarea, [contenteditable="true"]')) return;
+      const command = event.metaKey || event.ctrlKey;
+      if (!command || event.altKey) return;
+      if (event.key.toLocaleLowerCase() === 'z') {
+        event.preventDefault();
+        if (event.shiftKey) redo(); else undo();
+      } else if (event.key.toLocaleLowerCase() === 'y') {
+        event.preventDefault();
+        redo();
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, []);
 
   const exitEditing = () => {
     setEditingEnabled(false);
@@ -702,6 +785,16 @@ export function PdfReader({ src, fileName, canEdit = false }: { src: string; fil
   return <div className="pdf-reader">
     <div className="pdf-tools" role="toolbar" aria-label="PDF reader tools">
       {editable && <>
+        <button type="button" title="Undo (Ctrl/Cmd+Z)" aria-label="Undo" disabled={!past.length} onClick={undo}>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12.5 8c-2.65 0-5.05.99-6.9 2.6L2 7v9h9l-3.62-3.62c1.39-1.16 3.16-1.88 5.12-1.88 3.54 0 6.55 2.31 7.6 5.5l2.37-.78C21.08 11.03 17.15 8 12.5 8Z" />
+          </svg>
+        </button>
+        <button type="button" title="Redo (Ctrl/Cmd+Shift+Z or Ctrl+Y)" aria-label="Redo" disabled={!future.length} onClick={redo}>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12.5 8c-2.65 0-5.05.99-6.9 2.6L2 7v9h9l-3.62-3.62c1.39-1.16 3.16-1.88 5.12-1.88 3.54 0 6.55 2.31 7.6 5.5l2.37-.78C21.08 11.03 17.15 8 12.5 8Z" transform="translate(24 0) scale(-1 1)" />
+          </svg>
+        </button>
         <button className={mode === 'select' ? 'on' : ''} aria-pressed={mode === 'select'} title="Select text" onClick={() => { setPickerAt(null); setActiveNote(null); setMode('select'); }}>↖<span>Select text</span></button>
         {tools.map(([id, icon, label]) => <button key={id} className={mode === id ? 'on' : ''} aria-pressed={mode === id} title={mode === id ? `${label} (click again to switch off)` : label} onClick={() => pickTool(id)}>{icon}<span>{label}</span></button>)}
       </>}
@@ -768,7 +861,7 @@ export function PdfReader({ src, fileName, canEdit = false }: { src: string; fil
           {confirmClear && <div className="pdf-confirm" role="alertdialog" aria-label="Clear marks">
             <p>Remove all annotations from this PDF?</p>
             <div className="pdf-confirm__acts">
-              <button type="button" className="pdf-confirm__danger" onClick={() => { setMarks([]); setConfirmClear(false); }}>Remove</button>
+              <button type="button" className="pdf-confirm__danger" onClick={() => { commitMarks([]); setConfirmClear(false); }}>Remove</button>
               <button type="button" onClick={() => setConfirmClear(false)}>Cancel</button>
             </div>
           </div>}
@@ -796,6 +889,8 @@ export function PdfReader({ src, fileName, canEdit = false }: { src: string; fil
         onAdd={add}
         onEditText={editText}
         onErase={erase}
+        onEraseStart={eraseStart}
+        onEraseEnd={eraseEnd}
         onSearchResults={reportSearch}
       />)}
     </div>

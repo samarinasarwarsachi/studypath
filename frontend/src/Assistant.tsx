@@ -1,4 +1,5 @@
 import React, { FormEvent, KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
@@ -209,7 +210,7 @@ function RenameDialog({ conversation, onCancel, onSave }: {
     try { await onSave(title.trim()); }
     catch (e) { setError(e.message); setSaving(false); }
   };
-  return <div className="assistant-dialog-backdrop" onMouseDown={event => event.target === event.currentTarget && !saving && onCancel()}>
+  return createPortal(<div className="assistant-dialog-backdrop" onMouseDown={event => event.target === event.currentTarget && !saving && onCancel()}>
     <form className="assistant-dialog" onSubmit={submit}>
       <h2>Rename conversation</h2>
       <label htmlFor="assistant-rename-title">Conversation title</label>
@@ -220,7 +221,7 @@ function RenameDialog({ conversation, onCancel, onSave }: {
         <button type="submit" className="assistant-primary-button" disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
       </div>
     </form>
-  </div>;
+  </div>, document.body);
 }
 
 /** Small popup that replaces the browser's window.confirm for destructive actions. */
@@ -236,7 +237,7 @@ function ConfirmDialog({ title, message, confirmLabel, onConfirm, onCancel }: {
     setBusy(true);
     try { await onConfirm(); } finally { setBusy(false); }
   };
-  return <div className="assistant-dialog-backdrop" onMouseDown={event => event.target === event.currentTarget && !busy && onCancel()}>
+  return createPortal(<div className="assistant-dialog-backdrop" onMouseDown={event => event.target === event.currentTarget && !busy && onCancel()}>
     <div className="assistant-dialog assistant-confirm" role="alertdialog" aria-label={title}>
       <h2>{title}</h2>
       <p className="assistant-confirm-text">{message}</p>
@@ -245,7 +246,7 @@ function ConfirmDialog({ title, message, confirmLabel, onConfirm, onCancel }: {
         <button type="button" className="assistant-danger-button" onClick={() => { void run(); }} disabled={busy}>{busy ? 'Deleting…' : confirmLabel}</button>
       </div>
     </div>
-  </div>;
+  </div>, document.body);
 }
 
 /** The student's saved learning preferences (explanation level, answer style, reply language). Own row only (server-side). */
@@ -264,7 +265,7 @@ function PreferencesDialog({ onClose }: { onClose: () => void }) {
       {options.map(([value, text]) => <option key={value} value={value}>{text}</option>)}
     </select>
   </label>;
-  return <div className="assistant-dialog-backdrop" onMouseDown={event => event.target === event.currentTarget && !busy && onClose()}>
+  return createPortal(<div className="assistant-dialog-backdrop" onMouseDown={event => event.target === event.currentTarget && !busy && onClose()}>
     <div className="assistant-dialog" role="dialog" aria-label="Learning preferences">
       <h2>Learning preferences</h2>
       {field('explanationLevel', 'Explanation level', [['beginner', 'Beginner'], ['intermediate', 'Intermediate'], ['advanced', 'Advanced']])}
@@ -277,7 +278,7 @@ function PreferencesDialog({ onClose }: { onClose: () => void }) {
         <button type="button" className="assistant-primary-button" disabled={!prefs || busy} onClick={() => { void save(() => api<Prefs>('/ai/preferences', { method: 'PUT', body: prefs })); }}>Save</button>
       </div>
     </div>
-  </div>;
+  </div>, document.body);
 }
 
 export default function Assistant({ me }: Props) {
@@ -559,7 +560,7 @@ const dismissPrivacy = () => {
       </header>
 
       <div className="assistant-topbar">
-        <span>{selectedConversation?.title || 'Study Assistant'}</span>
+        <span className="assistant-topbar-title">{selectedConversation?.title || 'Study Assistant'}</span>
         <span className="assistant-quota">{usage
           ? (usage.remaining === 0 && usage.resets_at
               ? `Limit reached. Resets at ${new Date(usage.resets_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
