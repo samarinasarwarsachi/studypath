@@ -352,6 +352,18 @@ export default function NoteEditor({ avatarFileId = null }: { avatarFileId?: num
   }, [editor]);
 
   const imagePollControllers = useRef(new Set<AbortController>());
+  const imageOperationQueue = useRef<Promise<void>>(Promise.resolve());
+  const withImageOperationQueue = useCallback(async (operation: () => Promise<void>) => {
+    const previous = imageOperationQueue.current;
+    let release!: () => void;
+    imageOperationQueue.current = new Promise<void>(resolve => { release = resolve; });
+    await previous;
+    try {
+      await operation();
+    } finally {
+      release();
+    }
+  }, []);
   const startImageUrlRefresh = useCallback((targetEditor: NonNullable<typeof editor>, fileId: string) => {
     const controller = new AbortController();
     imagePollControllers.current.add(controller);
@@ -557,6 +569,8 @@ export default function NoteEditor({ avatarFileId = null }: { avatarFileId?: num
         /^image\/(png|jpeg|gif|webp)$/.test(f.type),
       );
       if (!imageFiles.length) return;
+      await withImageOperationQueue(async () => {
+      if (isLocked) return;
       setImgError("");
 
       for (const file of imageFiles) {
@@ -650,11 +664,14 @@ export default function NoteEditor({ avatarFileId = null }: { avatarFileId?: num
           setImgError(err?.message || `Failed to upload "${file.name}"`);
         }
       }
+      });
     },
-    [markDirty, multipart.upload, startImageUrlRefresh],
+    [isLocked, markDirty, multipart.upload, startImageUrlRefresh, withImageOperationQueue],
   );
 
   const handleInsertProfilePhoto = useCallback(async () => {
+    if (isLocked || !avatarFileId) return;
+    await withImageOperationQueue(async () => {
     if (isLocked || !avatarFileId) return;
     const ed = editorRef.current;
     if (!ed) return;
@@ -694,7 +711,8 @@ export default function NoteEditor({ avatarFileId = null }: { avatarFileId?: num
       if (activeEditor && !activeEditor.isDestroyed) removePlaceholder(activeEditor);
       setImgError(error instanceof Error ? error.message : "Could not add your profile photo");
     }
-  }, [avatarFileId, isLocked, markDirty, startImageUrlRefresh]);
+    });
+  }, [avatarFileId, isLocked, markDirty, startImageUrlRefresh, withImageOperationQueue]);
 
   // ── drag-and-drop images onto the paper ───────────────────────────────────
   const paperRef = useRef<HTMLDivElement>(null);
