@@ -1,5 +1,6 @@
 // PATH: StudyPath/frontend/src/Folders.tsx
 import React, { useMemo, useState } from 'react';
+import { Dots } from './Dots';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api, useLoad } from './api';
 import { Err, L, Modal, msgOf } from './shared';
@@ -321,7 +322,7 @@ export function ExternalDropDestination({ br, fileName, noun, initialFolderId, o
       <div className="fd-confirm-acts">
         <button type="button" className="pill alt" onClick={onClose} disabled={busy}>Cancel</button>
         <button type="button" className="pill" onClick={() => void choose()} disabled={busy}>
-          {busy ? 'Creating…' : 'Continue'}
+          {busy ? <span>Creating<Dots /></span> : 'Continue'}
         </button>
       </div>
     </Modal>
@@ -596,7 +597,7 @@ function FolderDialog({ br }: { br: Browser }) {
       )}
       <Err e={err} />
       <button className="pill" style={{ width: '100%' }} disabled={busy} onClick={save}>
-        {busy ? 'Saving…' : f ? 'Save folder' : 'Create folder'}
+        {busy ? <span>Saving<Dots /></span> : f ? 'Save folder' : 'Create folder'}
       </button>
     </Modal>
   );

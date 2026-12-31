@@ -2729,3 +2729,11 @@ a.card:hover {
   text-align: center;
   padding: 28px 16px;
 }
+
+/* Loading dots: one, then two, then three. The space is reserved, so the text does not move. */
+.loading-dots i { font-style: normal; animation: loading-dot-2 1.5s step-end infinite; }
+.loading-dots i:first-child { animation: none; }
+.loading-dots i:last-child { animation-name: loading-dot-3; }
+@keyframes loading-dot-2 { 0% { opacity: 0; } 33.3% { opacity: 1; } }
+@keyframes loading-dot-3 { 0% { opacity: 0; } 66.6% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .loading-dots i { animation: none; } }

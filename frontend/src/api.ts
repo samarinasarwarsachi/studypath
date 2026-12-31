@@ -47,6 +47,10 @@ const keyOf = (path: string) => userId() + '|' + path;
 export const SESSION_CLEARED_EVENT = 'studypath:session-cleared';
 
 export const peek = (path: string): any => cache.get(keyOf(path));
+export const remember = (path: string, data: unknown) => {
+  cache.set(keyOf(path), data);
+  cacheTime.set(keyOf(path), Date.now());
+};
 export const clearCache = () => {
   cache.clear();
   cacheTime.clear();

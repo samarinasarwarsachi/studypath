@@ -1,5 +1,6 @@
 // PATH: StudyPath/frontend/src/Todos.tsx
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Dots } from './Dots';
 import { api, useLoad } from './api';
 import { ActionMenu, Dropdown, type DropdownOption } from './Dropdown';
 import { Err, L, LoadError, Modal, Okay, msgOf } from './shared';
@@ -557,7 +558,7 @@ function TaskFormModal({
             Cancel
           </button>
           <button type="submit" className="pill" disabled={busy}>
-            {busy ? 'Saving…' : editing ? 'Save Changes' : 'Add Task'}
+            {busy ? <span>Saving<Dots /></span> : editing ? 'Save Changes' : 'Add Task'}
           </button>
         </div>
       </form>
@@ -1360,7 +1361,7 @@ export function Todos({ me }: { me?: any }) {
           </div>
 
           <LoadError e={tasksErr || catsErr} onRetry={refreshAll} />
-          {loading && <p className="c" role="status">Loading your tasks…</p>}
+          {loading && <p className="c" role="status">Loading your tasks<Dots /></p>}
 
           {/* Grouped Task List */}
           {!loading && sections.length === 0 ? (

@@ -18,6 +18,7 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { Dots } from "./Dots";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { useEditor, EditorContent } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
@@ -1038,7 +1039,7 @@ export default function NoteEditor({ avatarFileId = null }: { avatarFileId?: num
             role={saveStatus === "error" ? "button" : undefined}
             title={saveStatus === "error" ? "Click to retry saving" : undefined}
           >
-            {saveStatus === "saving" && "● Saving…"}
+            {saveStatus === "saving" && <span>● Saving<Dots /></span>}
             {saveStatus === "saved" && "✓ Saved"}
             {saveStatus === "error" && "⚠ Failed – Retry"}
           </span>

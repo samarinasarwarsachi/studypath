@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { Dots } from "./Dots";
 import { api } from "./api";
 import { Dropdown, type DropdownOption } from "./Dropdown";
 import { Icon } from "./icons";
@@ -274,7 +275,7 @@ function Composer({
             disabled={busy || !text.trim()}
             onClick={post}
           >
-            {busy ? "Posting…" : action}
+            {busy ? <span>Posting<Dots /></span> : action}
           </button>
         </div>
       </div>

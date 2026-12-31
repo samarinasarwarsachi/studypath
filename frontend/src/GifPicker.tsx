@@ -2,6 +2,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { api } from './api';
 import { msgOf } from './shared';
+import { Dots } from './Dots';
 import { Icon } from './icons';
 
 type Gif = { id: string; title: string; preview: string; url: string; w: number; h: number };
@@ -95,7 +96,7 @@ export function GifPicker({ onPick }: { onPick: (g: Gif) => void }) {
         {!busy && items.length >= 24 && (
           <button className="m-gif__more" onClick={() => load(q.trim(), next, true)}>Show more</button>
         )}
-        {busy && items.length > 0 && <p className="m-gif__msg">Loading…</p>}
+        {busy && items.length > 0 && <p className="m-gif__msg">Loading<Dots /></p>}
       </div>
       <small className="m-gif__credit">Powered by GIPHY</small>
     </div>

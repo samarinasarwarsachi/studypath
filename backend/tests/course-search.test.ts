@@ -321,3 +321,13 @@ test('songs that share a name are left out, with and without the AI', { skip }, 
   relevance = 'down';
   assert.deepEqual(await titles('compiler design'), ['Compiler Design course', 'Title PLone'], 'the YouTube category still removes it');
 });
+
+test('continue watching shows the last 8, or everything started', { skip }, async () => {
+  const [mixed] = (await find('compiler design')).data.playlists;
+  await pool.query(`insert into playlists(course_id, creator_id, title, url, youtube_playlist_id)
+    select p.course_id, p.creator_id, 'Started ' || n, 'https://www.youtube.com/playlist?list=PLs' || n, 'PLs' || n
+      from playlists p, generate_series(1, 10) n where p.id = $1`, [mixed.id]);
+  await pool.query(`insert into video_progress(user_id, playlist_id, video_id) select $1, id, 'v' from playlists where title like 'Started %'`, [user]);
+  assert.equal((await call('GET', '/continue-learning')).data.length, 8);
+  assert.equal((await call('GET', '/continue-learning?all=1')).data.length, 10);
+});

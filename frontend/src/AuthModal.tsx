@@ -1,5 +1,6 @@
 
 import React, { useEffect, useRef, useState } from 'react';
+import { Dots } from './Dots';
 import { createPortal } from 'react-dom';
 import { api } from './api';
 import { getSupabaseClient } from './authClient';
@@ -885,7 +886,7 @@ export default function AuthModal({
               }
               aria-busy={busy}
             >
-              {busy ? <><span className="am__button-spinner" aria-hidden="true" />Processing…</> : submitLabel}
+              {busy ? <><span className="am__button-spinner" aria-hidden="true" /><span>Processing<Dots /></span></> : submitLabel}
             </button>
           )}
         </form>}
@@ -913,7 +914,7 @@ export default function AuthModal({
               aria-busy={busy}
             >
               {busy
-                ? 'Sending…'
+                ? <span>Sending<Dots /></span>
                 : resendSeconds > 0
                   ? `Resend code in ${formatCountdown(resendSeconds)}`
                   : 'Resend code'}

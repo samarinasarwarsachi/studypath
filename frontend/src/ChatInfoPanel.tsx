@@ -4,6 +4,7 @@ import { api } from "./api";
 import { useCachedAvatar } from "./avatarCache";
 import { CHAT_THEMES, getChatTheme } from "./chatThemes";
 import { EmojiPicker } from "./EmojiPicker";
+import { Dots } from "./Dots";
 import { Icon } from "./icons";
 import { Err, L, Modal, extOfName, mimeFor, msgOf, viewFile } from "./shared";
 
@@ -188,7 +189,7 @@ export function PinnedMessagesModal({
         <CloseBtn onClick={onClose} />
       </div>
       <Err e={err} />
-      {items === null && <p className="c">Loading pinned messages…</p>}
+      {items === null && <p className="c">Loading pinned messages<Dots /></p>}
       {items !== null && items.length === 0 && (
         <p className="c m-modal-note" style={{ textAlign: "center", padding: "18px 0" }}>
           No pinned messages yet. Click the three dots on any message and choose Pin.
@@ -345,7 +346,7 @@ export function ThemePickerModal({
             onClose();
           }}
         >
-          {busy ? "Saving…" : "Select"}
+          {busy ? <span>Saving<Dots /></span> : "Select"}
         </button>
       </div>
     </Modal>,
@@ -634,7 +635,7 @@ export function MuteModal({
               disabled={busy}
               onClick={() => void confirmMute()}
             >
-              {busy ? "Muting…" : "Mute"}
+              {busy ? <span>Muting<Dots /></span> : "Mute"}
             </button>
           </div>
         </>
@@ -700,7 +701,7 @@ export function DisappearingModal({
             onClose();
           }}
         >
-          {busy ? "Saving…" : "Done"}
+          {busy ? <span>Saving<Dots /></span> : "Done"}
         </button>
       </div>
     </Modal>,
@@ -751,7 +752,7 @@ export function VerifyE2eeModal({
             setBusy(false);
           }}
         >
-          {busy ? "Verifying…" : verifiedAt ? "Verify again" : "Verify now"}
+          {busy ? <span>Verifying<Dots /></span> : verifiedAt ? "Verify again" : "Verify now"}
         </button>
       </div>
       <button type="button" className="m-e2ee-compare" onClick={() => setShowKeys((x) => !x)}>
@@ -850,7 +851,7 @@ export function RestrictModal({
             onClose();
           }}
         >
-          {busy ? "Saving…" : isRestricted ? `Unrestrict ${displayName}` : `Restrict ${displayName}`}
+          {busy ? <span>Saving<Dots /></span> : isRestricted ? `Unrestrict ${displayName}` : `Restrict ${displayName}`}
         </button>
       </div>
     </Modal>,
@@ -964,7 +965,7 @@ export function ReportModal({
               disabled={busy}
               onClick={() => void submit()}
             >
-              {busy ? "Submitting…" : "Submit report"}
+              {busy ? <span>Submitting<Dots /></span> : "Submit report"}
             </button>
           </div>
         </>
@@ -1181,7 +1182,7 @@ export function ChatInfoPanel({
                     Videos
                   </button>
                 </div>
-                {mediaData === null && <p className="c">Loading media…</p>}
+                {mediaData === null && <p className="c">Loading media<Dots /></p>}
                 {mediaData !== null && groupedMedia.length === 0 && (
                   <p className="c m-modal-note" style={{ textAlign: "center" }}>
                     No shared {mediaKind} yet.
@@ -1217,7 +1218,7 @@ export function ChatInfoPanel({
               </>
             ) : (
               <>
-                {mediaData === null && <p className="c">Loading files…</p>}
+                {mediaData === null && <p className="c">Loading files<Dots /></p>}
                 {mediaData !== null && mediaData.files.length === 0 && (
                   <p className="c m-modal-note" style={{ textAlign: "center" }}>
                     No shared files yet.
@@ -1281,7 +1282,7 @@ export function ChatInfoPanel({
             </div>
           </div>
           <div className="m-subview__body">
-            {searching && <p className="c">Searching…</p>}
+            {searching && <p className="c">Searching<Dots /></p>}
             {!searching && searchQ.trim() && searchResults.length === 0 && (
               <p className="c m-modal-note" style={{ textAlign: "center" }}>
                 No messages match “{searchQ.trim()}”.

@@ -9,6 +9,7 @@ import { mergeFieldGroups } from './researchFields';
 import { RenameItem, deleteItem } from './ResourceCard';
 import { Err, L, LoadError, Modal, Okay, SHARE_CONFIRM, ShareConsent, askConfirm, msgOf, openMyFile, prefetchMyFile, tagList } from './shared';
 import { Crumbs, ExternalDropDestination, FolderGlyph, FolderHero, FolderSelect, FolderTiles, dragProps, pathOf, useFolderBrowser, type Browser, type FolderView } from './Folders';
+import { Dots } from './Dots';
 import { Icon } from './icons';
 import './resources.css';
 import './research.css';
@@ -224,7 +225,7 @@ function PaperModal({ p, br, onClose, onChanged }: { p: Paper; br: Browser; onCl
 
       <div className="bk-footer">
         <button className="pill" disabled={busy || multipart.busy} onClick={save}>
-          {busy || multipart.busy ? 'Saving…' : 'Save changes'}
+          {busy || multipart.busy ? <span>Saving<Dots /></span> : 'Save changes'}
         </button>
       </div>
     </Modal>
@@ -330,7 +331,7 @@ function AddPaper({ groups, br, initialFile, initialFolderId, onClose, onDone }:
       <Err e={err} />
       <div className="bk-modal-acts">
         <button className="pill" disabled={busy || reading} onClick={create}>
-          {busy ? 'Saving…' : createdId ? 'Retry attachment' : 'Add paper'}
+          {busy ? <span>Saving<Dots /></span> : createdId ? 'Retry attachment' : 'Add paper'}
         </button>
       </div>
     </Modal>
@@ -715,7 +716,7 @@ export function Research(_props: { me?: any }) {
 
       <LoadError e={loadErr || br.loadError} onRetry={() => { rl(); br.reloadFolders(); }} />
       {loading ? (
-        <p className="c" role="status">Loading your library…</p>
+        <p className="c" role="status">Loading your library<Dots /></p>
       ) : (
         <>
       {/* Section 1: Folders (Grid OR List) */}

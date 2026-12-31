@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import Discussion from "./Discussion";
-import { Dots } from "./PlaylistRow";
+import { Dots } from "./Dots";
 import "./lectures.css";
 
 type Lecture = { video_id: string; title: string; completed: boolean; position_seconds: number };

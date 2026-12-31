@@ -23,7 +23,8 @@ import { GOALS } from "./content";
 import Landing from "./Landing";
 import Lectures from "./Lectures";
 import { CollectionFolders, CollectionButton } from "./PlaylistFolders";
-import { BookRow, Dots, OneRow, PlaylistCards, TwoRows, views } from "./PlaylistRow";
+import { Dots } from "./Dots";
+import { BookRow, PlaylistCards, SeeAllHead, TwoRows, views } from "./PlaylistRow";
 import lampFinal from "./assets/lamp_final.png";
 import { Icon } from "./icons";
 import { addRecentSearch, getRecentSearches, removeRecentSearch } from "./recentSearches";
@@ -183,7 +184,7 @@ const ConfirmModal = ({
         Cancel
       </button>
       <button className="pill danger" onClick={onConfirm} disabled={busy}>
-        {busy ? "Deleting…" : confirmLabel}
+        {busy ? <span>Deleting<Dots /></span> : confirmLabel}
       </button>
     </div>
   </Modal>
@@ -663,7 +664,7 @@ export function Home({ me }: { me: any }) {
           <>
             <div className="home-search-label">
               {searching
-                ? "Searching books and papers…"
+                ? <span>Searching books and papers<Dots /></span>
                 : `Members who have “${term}”`}
             </div>
             {!searching && owners.length === 0 ? (
@@ -785,7 +786,7 @@ export function Home({ me }: { me: any }) {
                 </span>
               </div>
               <b className="home-watch__title">
-                {continueRaw === null ? "Loading playlist…" : "Start watching a course"}
+                {continueRaw === null ? <span>Loading playlist<Dots /></span> : "Start watching a course"}
               </b>
               <span className="home-watch__sub">
                 Browse playlists and video lectures
@@ -809,7 +810,7 @@ export function Home({ me }: { me: any }) {
             </span>
           </div>
           {booksRaw === null && papersRaw === null ? (
-            <p className="home-card__empty">Loading library…</p>
+            <p className="home-card__empty">Loading library<Dots /></p>
           ) : continueReadingItems.length === 0 ? (
             <p className="home-card__empty">
               Books &amp; papers opened in the PDF reader appear here.
@@ -850,7 +851,7 @@ export function Home({ me }: { me: any }) {
             </Link>
           </div>
           {todosRaw === null ? (
-            <p className="home-card__empty">Loading tasks…</p>
+            <p className="home-card__empty">Loading tasks<Dots /></p>
           ) : todayTodos.length === 0 ? (
             <p className="home-card__empty">Nothing scheduled for today.</p>
           ) : (
@@ -915,7 +916,7 @@ export function Home({ me }: { me: any }) {
             </Link>
           </div>
           {notesRaw === null ? (
-            <p className="home-card__empty">Loading notes…</p>
+            <p className="home-card__empty">Loading notes<Dots /></p>
           ) : recentNotes.length === 0 ? (
             <p className="home-card__empty">No notes created yet.</p>
           ) : (
@@ -1297,7 +1298,7 @@ export function Profile({
             </div>
 
             <label className="pill alt sm avatar-upload">
-              {busy ? "Uploading..." : "Change Photo"}
+              {busy ? <span>Uploading<Dots /></span> : "Change Photo"}
               <input
                 type="file"
                 accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
@@ -1404,7 +1405,7 @@ export function Profile({
         <div className="card profile-stat">
           <b>{rankValue}</b>
           <span>Community rank</span>
-          {!membershipLoaded && !membershipError && <small className="profile-stat-note">Loading...</small>}
+          {!membershipLoaded && !membershipError && <small className="profile-stat-note">Loading<Dots /></small>}
         </div>
         <div className="card profile-stat">
           <b>{pointsValue}</b>
@@ -1414,14 +1415,14 @@ export function Profile({
           <b>{ratedTotal === null ? String.fromCharCode(0x2014) : ratedTotal}</b>
           <span>Rated shares</span>
           <small className="profile-stat-note">
-            {ratedTotal === null ? membershipError ? "Unavailable" : "Loading..." : ratedTotal === 0 ? "No ratings yet. Since last admin rank reset." : "Since last admin rank reset."}
+            {ratedTotal === null ? membershipError ? "Unavailable" : <span>Loading<Dots /></span> : ratedTotal === 0 ? "No ratings yet. Since last admin rank reset." : "Since last admin rank reset."}
           </small>
         </div>
         <div className="card profile-stat">
           <b>{rightRate}</b>
           <span>Right-resource rate</span>
           <small className="profile-stat-note">
-            {ratedTotal === null ? membershipError ? "Unavailable" : "Loading..." : ratedTotal === 0 ? "No ratings yet. Since last admin rank reset." : "Since last admin rank reset."}
+            {ratedTotal === null ? membershipError ? "Unavailable" : <span>Loading<Dots /></span> : ratedTotal === 0 ? "No ratings yet. Since last admin rank reset." : "Since last admin rank reset."}
           </small>
         </div>
         <div className="card profile-stat profile-streak-stat">
@@ -1553,7 +1554,7 @@ export function Profile({
           <div className="row2" style={{ marginTop: 16 }}>
             <button type="button" className="pill alt" disabled={busy} onClick={discardAvatarCrop}>Cancel</button>
             <button type="button" className="pill alt" disabled={busy} onClick={() => { setAvatarZoom(1); setAvatarX(50); setAvatarY(50); }}>Reset</button>
-            <button type="button" className="pill" disabled={busy || !avatarImageReady} onClick={() => void confirmAvatarCrop()}>{busy ? "Uploading..." : "Save Photo"}</button>
+            <button type="button" className="pill" disabled={busy || !avatarImageReady} onClick={() => void confirmAvatarCrop()}>{busy ? <span>Uploading<Dots /></span> : "Save Photo"}</button>
           </div>
         </Modal>
       )}
@@ -1602,7 +1603,7 @@ export function Profile({
 
   {usernameChecking && (
     <small className="username-feedback checking">
-      Checking availability...
+      Checking availability<Dots />
     </small>
   )}
 
@@ -1675,9 +1676,9 @@ export function Profile({
               onClick={save}
             >
               {busy
-                ? "Saving..."
+                ? <span>Saving<Dots /></span>
                 : usernameChecking
-                  ? "Checking..."
+                  ? <span>Checking<Dots /></span>
                   : "Save Changes"}
             </button>
           </div>
@@ -1807,14 +1808,14 @@ export function Notifications() {
               disabled={busy}
               onClick={markAllRead}
             >
-              {busy ? "Marking…" : "Mark all read"}
+              {busy ? <span>Marking<Dots /></span> : "Mark all read"}
             </button>
           </div>
         )}
       </div>
 
       {ns === null ? (
-        <p className="c">Loading notifications…</p>
+        <p className="c">Loading notifications<Dots /></p>
       ) : list.length === 0 ? (
         <div className="card c" style={{ padding: "34px 18px" }}>
           <p className="b" style={{ margin: "0 0 4px" }}>
@@ -2008,7 +2009,7 @@ function Paper({ onClose, done }: { onClose: () => void; done: () => void }) {
           Cancel
         </button>
         <button className="pill" onClick={ok} disabled={busy}>
-          {busy ? "Creating…" : "Create Note"}
+          {busy ? <span>Creating<Dots /></span> : "Create Note"}
         </button>
       </div>
     </Modal>
@@ -2200,7 +2201,7 @@ export function Notes() {
               onClick={handleRenameCol}
               disabled={renameBusy}
             >
-              {renameBusy ? "Renaming…" : "Rename"}
+              {renameBusy ? <span>Renaming<Dots /></span> : "Rename"}
             </button>
           </div>
         </Modal>
@@ -2443,7 +2444,7 @@ export function Collection() {
               onClick={handleRename}
               disabled={renameBusy}
             >
-              {renameBusy ? "Renaming…" : "Rename"}
+              {renameBusy ? <span>Renaming<Dots /></span> : "Rename"}
             </button>
           </div>
         </Modal>
@@ -2499,7 +2500,7 @@ export function Collection() {
               Cancel
             </button>
             <button className="pill" onClick={handleMove} disabled={moveBusy}>
-              {moveBusy ? "Moving…" : "Move Note"}
+              {moveBusy ? <span>Moving<Dots /></span> : "Move Note"}
             </button>
           </div>
         </Modal>
@@ -2652,18 +2653,18 @@ export function Items({ kind }: { kind: "book" | "paper" }) {
   );
 }
 
-function AllPopular() {
-  const [all] = useLoad("/popular-playlists?all=1");
+function AllPlaylists({ title, path }: { title: string; path: string }) {
+  const [all] = useLoad(path);
   return (
     <>
-      <h2>Popular playlists</h2>
+      <SeeAllHead title={title} />
       {all ? <PlaylistCards list={L(all)} /> : <p role="status">Loading playlists<Dots /></p>}
     </>
   );
 }
 
 // Results already loaded: going back to them, or repeating a search, does not load them again.
-type CourseResults = { search: string; corrected_from: string | null; ready: boolean; playlists: any[]; showAll?: boolean; at: number };
+type CourseResults = { search: string; corrected_from: string | null; ready: boolean; playlists: any[]; at: number };
 const courseResults = new Map<string, CourseResults>();
 const COURSE_RESULTS_MS = 30 * 60 * 1000;
 
@@ -2681,7 +2682,6 @@ export function Courses() {
   const [findError, setFindError] = useState("");
   const [correctedFrom, setCorrectedFrom] = useState("");
   const [searchReady, setSearchReady] = useState(true);
-  const [showAllFound, setShowAllFound] = useState(false);
 
   const searchWrapRef = useRef<HTMLDivElement>(null);
   const searchSeqRef = useRef(0);
@@ -2767,7 +2767,6 @@ export function Courses() {
       setCorrectedFrom(r.corrected_from || "");
       setSearchReady(r.ready);
       setSearchPlaylists(L(r.playlists));
-      setShowAllFound(!!r.showAll);
       addRecentSearch(r.search);
       setRecent(getRecentSearches());
     };
@@ -2782,7 +2781,6 @@ export function Courses() {
     setSearchPlaylists([]);
     setCorrectedFrom("");
     setSearchReady(true);
-    setShowAllFound(false);
 
     try {
       const r = await api<CourseResults>("/courses/search", {
@@ -2832,19 +2830,18 @@ export function Courses() {
     );
 
   const see = sp.get("see");
-  if (see === "saved" || see === "book" || see === "popular")
+  if (see === "saved" || see === "book" || see === "popular" || see === "watching")
     return (
       <div className="courses-page">
-        <Link className="pill alt sm" to="/courses">
-          ← Back to Courses
-        </Link>
         {see === "book" ? (
           <BookRow full />
         ) : see === "popular" ? (
-          <AllPopular />
+          <AllPlaylists key={see} title="Popular playlists" path="/popular-playlists?all=1" />
+        ) : see === "watching" ? (
+          <AllPlaylists key={see} title="Continue watching" path="/continue-learning?all=1" />
         ) : (
           <>
-            <h2>My Personal Collection</h2>
+            <SeeAllHead title="My Personal Collection" />
             <CollectionFolders />
           </>
         )}
@@ -2958,87 +2955,79 @@ export function Courses() {
         )}
       </div>
 
-                  {/* Always-visible search result box (populates after pressing Enter) */}
-      <section
-        className={`courses-search-res${!searchedTerm ? " is-empty" : ""}`}
-        aria-label="Search results"
-      >
-        {!searchedTerm ? (
-          <p className="courses-search-empty">
-            Your search results will appear here.
-          </p>
-        ) : (
-          <>
-            <div className="courses-sec-head">
-              <h2>{correctedFrom ? "Showing results for" : "Search results for"} “{searchedTerm}”</h2>
-              {searchPlaylists.length > 1 && (
-                <button type="button" className="pill alt sm" onClick={() => {
-                  const loaded = courseResults.get(searchedUrlRef.current);
-                  if (loaded) loaded.showAll = !showAllFound;
-                  setShowAllFound(!showAllFound);
-                }}>
-                  {showAllFound ? "See less" : "See more"}
-                </button>
-              )}
-            </div>
-            {correctedFrom && (
-              <p className="courses-search-status">
-                Search instead for{" "}
-                <button type="button" className="pill alt sm" onClick={() => void runCourseSearch(correctedFrom, true)}>
-                  {correctedFrom}
-                </button>
-              </p>
-            )}
-            <Err e={findError} />
-            {searchBusy ? (
-              <p className="courses-search-status" role="status">
-                Finding playlists for “{searchedTerm}”<Dots />
-              </p>
-            ) : searchPlaylists.length > 0 ? (
-              showAllFound ? (
-                <PlaylistCards list={searchPlaylists} />
-              ) : (
-                <OneRow list={searchPlaylists} more="/courses" hideMore />
-              )
-            ) : !findError ? (
-              <p className="courses-search-empty">
-                {searchReady
-                  ? `No playlists found for “${searchedTerm}”.`
-                  : `No saved playlists for “${searchedTerm}” yet. Please try again later.`}
-              </p>
-            ) : null}
-          </>
-        )}
-      </section>
-
-      {/* 1. My Personal Collection */}
-      <CollectionFolders oneRow />
-
-      {/* 2. Continue watching */}
-      <h2>Continue watching</h2>
-      {L(started).length > 0 ? (
-        <PlaylistCards list={L(started)} />
-      ) : (
-        <div className="card c">
-          <p style={{ margin: 0, color: "var(--ink2)" }}>
-            Playlists you start watching will appear here.
-          </p>
-        </div>
-      )}
-
-      {/* 3. Because you saved */}
-      <BookRow />
-
-      {/* 4. Popular playlists */}
-      {L(popular).length > 0 && (
-        <>
+      {/* A search takes over the page; clearing it brings the other sections back */}
+      {searchedTerm ? (
+        <section className="courses-search-res" aria-label="Search results">
           <div className="courses-sec-head">
-            <h2>Popular playlists</h2>
-            <Link className="pill alt sm" to="/courses?see=popular">
-              See all
-            </Link>
+            <h2>{correctedFrom ? "Showing results for" : "Search results for"} “{searchedTerm}”</h2>
+            {!searchBusy && searchPlaylists.length > 0 && (
+              <span className="courses-search-count">
+                {searchPlaylists.length} playlist{searchPlaylists.length === 1 ? "" : "s"}
+              </span>
+            )}
           </div>
-          <TwoRows list={L(popular)} />
+          {correctedFrom && (
+            <p className="courses-search-status">
+              Search instead for{" "}
+              <button type="button" className="pill alt sm" onClick={() => void runCourseSearch(correctedFrom, true)}>
+                {correctedFrom}
+              </button>
+            </p>
+          )}
+          <Err e={findError} />
+          {searchBusy ? (
+            <p className="courses-search-status" role="status">
+              Finding playlists for “{searchedTerm}”<Dots />
+            </p>
+          ) : searchPlaylists.length > 0 ? (
+            <PlaylistCards list={searchPlaylists} />
+          ) : !findError ? (
+            <p className="courses-search-status">
+              {searchReady
+                ? `No playlists found for “${searchedTerm}”.`
+                : `No saved playlists for “${searchedTerm}” yet. Please try again later.`}
+            </p>
+          ) : null}
+        </section>
+      ) : (
+        <>
+          {/* 1. My Personal Collection */}
+          <CollectionFolders oneRow />
+
+          {/* 2. Continue watching */}
+          <div className="courses-sec-head">
+            <h2>Continue watching</h2>
+            {L(started).length > 0 && (
+              <Link className="pill alt sm" to="/courses?see=watching">
+                See all
+              </Link>
+            )}
+          </div>
+          {L(started).length > 0 ? (
+            <TwoRows list={L(started)} />
+          ) : (
+            <div className="card c">
+              <p style={{ margin: 0, color: "var(--ink2)" }}>
+                Playlists you start watching will appear here.
+              </p>
+            </div>
+          )}
+
+          {/* 3. Because you saved */}
+          <BookRow />
+
+          {/* 4. Popular playlists */}
+          {L(popular).length > 0 && (
+            <>
+              <div className="courses-sec-head">
+                <h2>Popular playlists</h2>
+                <Link className="pill alt sm" to="/courses?see=popular">
+                  See all
+                </Link>
+              </div>
+              <TwoRows list={L(popular)} />
+            </>
+          )}
         </>
       )}
     </div>
@@ -3194,11 +3183,6 @@ export function Course() {
     <div className="courses-page">
       <div className="page-hero">
         <div className="fd-hero__lead">
-          {open && (
-            <button type="button" className="fd-hero__back" onClick={() => navigate(-1)}>
-              ← Back
-            </button>
-          )}
           <div className="page-hero__info">
             <h1>{open ? search || selected.title : d?.course?.title || "Course"}</h1>
             <p>
@@ -3220,6 +3204,21 @@ export function Course() {
         </div>
       </div>
 
+      {open && (
+        <div className="playlist-nav-acts">
+          <button type="button" className="fd-hero__back" onClick={() => navigate(-1)}>
+            ← Back
+          </button>
+          <button
+            type="button"
+            className="pill alt sm"
+            onClick={() => search ? navigate(`/courses?q=${encodeURIComponent(search)}&exact=1`) : show({ topic })}
+          >
+            Choose another playlist
+          </button>
+        </div>
+      )}
+
       {courseMsg && (
         <p className="okmsg" role="status">
           {courseMsg}
@@ -3229,15 +3228,6 @@ export function Course() {
       <div ref={player} style={{ scrollMarginTop: 90 }}>
         {open && (
           <>
-            <div className="playlist-nav-acts">
-              <button
-                type="button"
-                className="pill alt sm"
-                onClick={() => search ? navigate(`/courses?q=${encodeURIComponent(search)}&exact=1`) : show({ topic })}
-              >
-                Choose another playlist
-              </button>
-            </div>
             <Lectures
               key={selected.id}
               playlistId={selected.id}
@@ -3422,7 +3412,7 @@ export function Course() {
           disabled={asking || !t.trim() || !b.trim() || !pl}
           onClick={ask}
         >
-          {asking ? "Posting…" : "Post Question"}
+          {asking ? <span>Posting<Dots /></span> : "Post Question"}
         </button>
       </div>
         </>
@@ -3438,7 +3428,7 @@ export function Question() {
   const { id } = useParams(),
     [d] = useLoad("/questions/" + id);
   const q = d?.question;
-  if (!q) return <p role="status">Opening the question…</p>;
+  if (!q) return <p role="status">Opening the question<Dots /></p>;
   const video = q.video_id ? `&video=${encodeURIComponent(q.video_id)}` : "";
   return <Navigate replace to={`/courses/${q.course_id}?playlist=${q.playlist_id}${video}&question=${q.id}`} />;
 }
@@ -3869,7 +3859,7 @@ export function Assistant() {
           {m.content}
         </div>
       ))}
-      {busy && <p className="c">Thinking…</p>}
+      {busy && <p className="c">Thinking<Dots /></p>}
       <input
         value={t}
         placeholder="Explain Tchebysheff’s theorem…"
@@ -4070,7 +4060,7 @@ export function Settings({ me, setMe }: { me: any; setMe: (profile: any) => void
                 </select>
               </label>
               <button type="button" className="pill" disabled={timezoneSaving || timezoneDraft === me?.timezone} onClick={() => void saveTimezone()}>
-                {timezoneSaving ? "Saving..." : "Save timezone"}
+                {timezoneSaving ? <span>Saving<Dots /></span> : "Save timezone"}
               </button>
             </>
           )}
@@ -4211,7 +4201,7 @@ export function Settings({ me, setMe }: { me: any; setMe: (profile: any) => void
               <h3>My Connections</h3>
 
               {listLoading ? (
-                <p className="c">Loading connections...</p>
+                <p className="c">Loading connections<Dots /></p>
               ) : listError ? (
                 <Err e={listError} />
               ) : L(cn).length ? (
@@ -4241,7 +4231,7 @@ export function Settings({ me, setMe }: { me: any; setMe: (profile: any) => void
               <h3>Blocked Accounts</h3>
 
               {listLoading ? (
-                <p className="c">Loading blocked accounts...</p>
+                <p className="c">Loading blocked accounts<Dots /></p>
               ) : listError ? (
                 <Err e={listError} />
               ) : L(bl).length ? (

@@ -27,6 +27,7 @@ import {
 import "./messages.css";
 import "./chat-extras.css";
 import "./messenger-dm.css";
+import { Dots } from "./Dots";
 import { Icon, type IconName } from "./icons";
 import { EmojiPicker } from "./EmojiPicker";
 import { GifPicker, type Gif } from "./GifPicker";
@@ -506,7 +507,7 @@ function ShareBox({ m, mine, meId, onSaved }: { m: any; mine: boolean; meId: str
       )}
       <div className="m-share__acts">
         {hasFile && !m.sending && (
-          <button className="pill sm" onClick={read} disabled={!m.attachment || opening}>{opening ? "Opening…" : "Read"}</button>
+          <button className="pill sm" onClick={read} disabled={!m.attachment || opening}>{opening ? <span>Opening<Dots /></span> : "Read"}</button>
         )}
         {hasFile && !m.sending && (
           <button className="pill alt sm" onClick={() => void downloadAttachment(m)}>Download</button>
@@ -533,7 +534,7 @@ function ShareBox({ m, mine, meId, onSaved }: { m: any; mine: boolean; meId: str
             <Err e={err} />
             <div className="m-share__acts">
               <button className="pill sm" disabled={busy || !pickReady(pick)} onClick={save}>
-                {busy ? "Saving…" : kind === "book" ? "Save to Books" : "Save to Research"}
+                {busy ? <span>Saving<Dots /></span> : kind === "book" ? "Save to Books" : "Save to Research"}
               </button>
               <button className="pill alt sm" onClick={() => setOpen(false)}>Cancel</button>
             </div>
@@ -553,7 +554,7 @@ function ShareBox({ m, mine, meId, onSaved }: { m: any; mine: boolean; meId: str
           <Err e={err} />
           <div className="m-share__acts">
             <button className="pill sm" disabled={busy} onClick={save}>
-              {busy ? "Saving…" : "Save to Notes"}
+              {busy ? <span>Saving<Dots /></span> : "Save to Notes"}
             </button>
             <button className="pill alt sm" onClick={() => setOpen(false)}>Cancel</button>
           </div>
@@ -662,7 +663,7 @@ function RateBar({
                 onClick={() => void confirmRate()}
               >
                 {busy
-                  ? "Saving…"
+                  ? <span>Saving<Dots /></span>
                   : pendingRight
                     ? "Yes, right resource"
                     : "Yes, wrong resource"}
@@ -720,7 +721,7 @@ function NotePicker({
         onChange={(e) => setQ(e.target.value)}
       />
       <div className="m-pick">
-        {notes === null && <p className="c">Loading your notes…</p>}
+        {notes === null && <p className="c">Loading your notes<Dots /></p>}
         {notes !== null && list.length === 0 && (
           <p className="c">
             {L(notes).length === 0
@@ -744,7 +745,7 @@ function NotePicker({
               disabled={busyId !== null}
               onClick={() => pick(n)}
             >
-              {busyId === n.id ? "Sharing…" : "Share"}
+              {busyId === n.id ? <span>Sharing<Dots /></span> : "Share"}
             </button>
           </div>
         ))}
@@ -800,7 +801,7 @@ function LibraryPicker({
         onChange={(e) => setQ(e.target.value)}
       />
       <div className="m-pick">
-        {items === null && <p className="c">Loading your library…</p>}
+        {items === null && <p className="c">Loading your library<Dots /></p>}
         {items !== null && ready.length === 0 && (
           <p className="c">
             {all.length === 0
@@ -824,7 +825,7 @@ function LibraryPicker({
               disabled={busyId !== null}
               onClick={() => pick(x)}
             >
-              {busyId === x.id ? "Sharing…" : "Share"}
+              {busyId === x.id ? <span>Sharing<Dots /></span> : "Share"}
             </button>
           </div>
         ))}
@@ -1919,13 +1920,13 @@ function Thread({
     if (m.sending && isVoiceName(m.attachment_name))
       return (
         <div className="m-bub__file">
-          <Icon n="mic" s={16} /> Sending voice message…
+          <Icon n="mic" s={16} /> <span>Sending voice message<Dots /></span>
         </div>
       );
     if (m.sending && m.attachment_name)
       return (
         <div className="m-bub__file">
-          <Icon n="clip" s={16} /> {m.attachment_name} <small>sending…</small>
+          <Icon n="clip" s={16} /> {m.attachment_name} <small>sending<Dots /></small>
         </div>
       );
     if (!m.attachment)
@@ -2132,7 +2133,7 @@ function Thread({
           }
         }}
       >
-        {threadLoading && <p className="c m-thread__hint">Loading messages…</p>}
+        {threadLoading && <p className="c m-thread__hint">Loading messages<Dots /></p>}
         {!threadLoading && messagesLoadError && (
           <div className="m-thread__empty">
             <b>Couldn't load this conversation.</b>
@@ -2483,7 +2484,7 @@ function Thread({
               {isLastOfMine && !m.is_removed && (
                 <small className="m-status">
                   {m.sending
-                    ? "Sending…"
+                    ? <span>Sending<Dots /></span>
                     : deliveryLabel(m.delivery_state) + " · " + clock(m.created_at)}
                 </small>
               )}
@@ -2731,7 +2732,7 @@ function Thread({
       ) : (
         <footer className="m-composer m-composer--locked">
           {cs === null
-            ? "Loading…"
+            ? <span>Loading<Dots /></span>
             : askedMe
               ? `Accept ${name}'s request above to reply.`
               : waiting
@@ -2792,7 +2793,7 @@ function Thread({
               >
                 <Avatar n={contact.username} src={contact.avatar_url} size={36} />
                 <span>{contact.username}</span>
-                <small>{forwardBusy ? "Sending…" : "Forward"}</small>
+                <small>{forwardBusy ? <span>Sending<Dots /></span> : "Forward"}</small>
               </button>
             )) : (
               <p className="m-forward__empty">
@@ -2999,7 +3000,7 @@ function RequestFileSave({
   return (
     <div className="m-rate">
       <button className="pill alt sm" disabled={busy || saved || inLibrary} onClick={save}>
-        {saved || inLibrary ? "Saved" : busy ? "Saving…" : "Save to my collection"}
+        {saved || inLibrary ? "Saved" : busy ? <span>Saving<Dots /></span> : "Save to my collection"}
       </button>
     </div>
   );
@@ -3551,7 +3552,7 @@ export function Messages({ me }: { me: any }) {
             <div className="m-scroll">
               <div className="m-label">
                 {searching
-                  ? "Searching connected members…"
+                  ? <span>Searching connected members<Dots /></span>
                   : `Connected members matching “${term}”`}
               </div>
               {!searching && matchedMembers.length === 0 && (
@@ -3603,7 +3604,7 @@ export function Messages({ me }: { me: any }) {
               <div className="m-scroll">
                 {tab === "chats" && (
                   <>
-                    {inbox === null && <p className="m-note">Loading…</p>}
+                    {inbox === null && <p className="m-note">Loading<Dots /></p>}
                     {inbox !== null && contacts.length === 0 && (
                       <div className="empty">
                         <div className="empty__ic">
@@ -3672,7 +3673,7 @@ export function Messages({ me }: { me: any }) {
                       </button>
                     </div>
 
-                    {reqLoading && <p className="m-note">Loading…</p>}
+                    {reqLoading && <p className="m-note">Loading<Dots /></p>}
                     {!reqLoading && allRows.length === 0 && (
                       <div className="empty">
                         <div className="empty__ic">

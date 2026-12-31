@@ -1,14 +1,12 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "./api";
+import { Dots } from "./Dots";
 import { visitSeconds } from "./visit";
 import "./lectures.css";
 
 export const views = (n: any) =>
   n ? new Intl.NumberFormat("en", { notation: "compact" }).format(Number(n)) + " views on first lecture" : "";
-
-/** Loading dots that appear one by one: . .. ... */
-export const Dots = () => <span className="loading-dots" aria-hidden="true"><i>.</i><i>.</i><i>.</i></span>;
 
 export function Card({ p }: { p: any }) {
   // A saved course without a playlist yet still gets a card.
@@ -81,6 +79,14 @@ export function OneRow({
   );
 }
 
+/** Top of a "See all" page: the heading in the middle, the way back on the next line. */
+export const SeeAllHead = ({ title }: { title: string }) => (
+  <div className="see-all-head">
+    <h1>{title}</h1>
+    <Link className="pill alt sm" to="/courses">← Back to Courses</Link>
+  </div>
+);
+
 /** Only for a book added during this visit. Always asks the server again: on opening the page and on returning to the tab. */
 export function BookRow({ full = false }: { full?: boolean }) {
   const [data, setData] = useState<any>(null);
@@ -104,19 +110,20 @@ export function BookRow({ full = false }: { full?: boolean }) {
     return () => { gone = true; window.clearTimeout(timer); document.removeEventListener("visibilitychange", back); };
   }, []);
 
-  if (!data) return full ? <p role="status">Looking for playlists about your latest book<Dots /></p> : null;
-  if (data.message) return <p>Playlists for “{data.book}” are not available: {data.message}</p>;
-  if (!data.playlists?.length) return full ? <p>Add a book to see playlists about it here.</p> : null;
+  const head = full && <SeeAllHead title={data?.book ? `Because you saved “${data.book}”` : "Because you saved"} />;
+  if (!data) return full ? <>{head}<p role="status">Looking for playlists about your latest book<Dots /></p></> : null;
+  if (data.message) return <>{head}<p>Playlists for “{data.book}” are not available: {data.message}</p></>;
+  if (!data.playlists?.length) return full ? <>{head}<p>Add a book to see playlists about it here.</p></> : null;
   return (
     <>
-      <div className="courses-sec-head">
-        <h2>Because you saved “{data.book}”</h2>
-        {!full && (
+      {head || (
+        <div className="courses-sec-head">
+          <h2>Because you saved “{data.book}”</h2>
           <Link className="pill alt sm" to="/courses?see=book">
             See all
           </Link>
-        )}
-      </div>
+        </div>
+      )}
       {full ? (
         <PlaylistCards list={data.playlists} />
       ) : (

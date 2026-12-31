@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { Dots } from "./Dots";
 import { Link, NavLink, useLocation } from "react-router-dom";
 import "./appnav.css";
 import lampImg from "./assets/lamp_final.png";
@@ -314,7 +315,7 @@ export default function AppNav({
                 Cancel
               </button>
               <button type="button" className="appnav-confirm__logout" onClick={confirmLogout} disabled={logoutBusy}>
-                {logoutBusy ? "Signing out…" : "Log out"}
+                {logoutBusy ? <span>Signing out<Dots /></span> : "Log out"}
               </button>
             </div>
           </div>

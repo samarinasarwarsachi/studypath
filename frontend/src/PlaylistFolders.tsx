@@ -1,8 +1,9 @@
 // Student-named folders of saved playlists: the "Add to Collection" dialog and the collection list.
 import React, { useEffect, useLayoutEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { api } from "./api";
-import { Card, Dots } from "./PlaylistRow";
+import { api, peek, remember } from "./api";
+import { Dots } from "./Dots";
+import { Card } from "./PlaylistRow";
 import { Icon } from "./icons";
 import { Modal } from "./shared";
 import { FolderGlyph } from "./Folders";
@@ -13,12 +14,13 @@ import "./playlist-folders.css";
 type Folder = { id: number; name: string; playlists: any[] };
 const NEW = "new";
 
+// Starts from the folders already loaded, so coming back shows them at once; they are refreshed in the background.
 function useFolders() {
-  const [folders, setFolders] = useState<Folder[] | null>(null);
+  const [folders, setFolders] = useState<Folder[] | null>(() => peek("/playlist-folders") ?? null);
   const [error, setError] = useState("");
   const load = () =>
     api("/playlist-folders")
-      .then((r: any) => { setFolders(r); setError(""); })
+      .then((r: any) => { remember("/playlist-folders", r); setFolders(r); setError(""); })
       .catch((e: any) => setError(e.message));
   useEffect(() => { void load(); }, []);
   return { folders, error, setError, load };
@@ -109,7 +111,7 @@ export function SaveToFolder({
       {error && <p className="err" role="alert">{error}</p>}
 
       <button type="button" className="pill sm" disabled={!ready || busy} onClick={() => void save()}>
-        {busy ? "Saving…" : "Save to Courses"}
+        {busy ? <span>Saving<Dots /></span> : "Save to Courses"}
       </button>{" "}
       <button type="button" className="pill alt sm" onClick={onClose}>Cancel</button>
     </>
@@ -231,7 +233,6 @@ function FolderView({ folder, reload, onBack, onExplore }: { folder: Folder; rel
     <>
       <div className="page-hero fd-hero">
         <div className="fd-hero__lead">
-          <button type="button" className="fd-hero__back" onClick={onBack}>← Back</button>
           <span className="fd-icon fd-icon--lg collection-icon" aria-hidden="true"><FolderGlyph size={24} /></span>
           <div className="page-hero__info">
             <h1>{folder.name}</h1>
@@ -243,7 +244,8 @@ function FolderView({ folder, reload, onBack, onExplore }: { folder: Folder; rel
         </div>
       </div>
 
-      <div className="bk-toolbar">
+      <div className="bk-toolbar collection-bar">
+        <button type="button" className="fd-hero__back" onClick={onBack}>← Back</button>
         <div className="search bk-search">
           <input aria-label="Filter playlists in this folder" placeholder="Search playlists in this folder…" value={text} onChange={(e) => setText(e.target.value)} />
           {text ? (
@@ -336,11 +338,14 @@ function ExploreFolder({ folder, reload, onBack }: { folder: Folder; reload: () 
     <>
       <div className="page-hero fd-hero">
         <div className="fd-hero__lead">
-          <button type="button" className="fd-hero__back" onClick={onBack}>← Back</button>
           <div className="page-hero__info">
             <h1>{folder.name}</h1>
           </div>
         </div>
+      </div>
+
+      <div className="bk-toolbar collection-bar">
+        <button type="button" className="fd-hero__back" onClick={onBack}>← Back</button>
       </div>
 
       {error && <p className="err" role="alert">{error}</p>}
@@ -354,7 +359,7 @@ function ExploreFolder({ folder, reload, onBack }: { folder: Folder; reload: () 
               <div key={p.id} className="explore-card">
                 <Card p={p} />
                 <button type="button" className={`pill sm${added ? " alt" : ""}`} disabled={added || adding !== null} onClick={() => void add(p)}>
-                  {added ? "✓ Added" : adding === p.id ? "Adding…" : "+ Add"}
+                  {added ? "✓ Added" : adding === p.id ? <span>Adding<Dots /></span> : "+ Add"}
                 </button>
               </div>
             );
@@ -406,7 +411,7 @@ export function CollectionFolders({ oneRow = false }: { oneRow?: boolean }) {
       </>
     );
 
-  if (error) return titled(<p className="err">{error}</p>);
+  if (error && !folders) return titled(<p className="err">{error}</p>);
   if (!folders) return titled(<p role="status">Loading your collection<Dots /></p>);
 
   if (!folders.length)

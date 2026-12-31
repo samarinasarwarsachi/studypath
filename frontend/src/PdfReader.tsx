@@ -1,5 +1,6 @@
 // PATH: StudyPath/frontend/src/PdfReader.tsx
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Dots } from './Dots';
 import * as pdfjs from 'pdfjs-dist';
 import 'pdfjs-dist/web/pdf_viewer.css';
 
@@ -412,7 +413,7 @@ function PdfPage({ doc, pageNumber, marks, query, mode, color, zoom, pageBox, fo
 
   return <section className="pdf-page" ref={pageEl} data-page={pageNumber} style={placeholder} onMouseUp={handleSelection}>
     <canvas ref={canvas} />
-    {!drawn && <div className="pdf-page-wait"><i className="pdf-spin" aria-hidden="true" />Loading page {pageNumber}…</div>}
+    {!drawn && <div className="pdf-page-wait"><i className="pdf-spin" aria-hidden="true" /><span>Loading page {pageNumber}<Dots /></span></div>}
     <div className="pdf-text-layer textLayer" ref={textLayerEl} aria-label={`Text on page ${pageNumber}`} style={{ width: viewportSize.width, height: viewportSize.height, '--scale-factor': viewportSize.scale } as React.CSSProperties} />
     {searchRects.map((rect, index) => <div key={index} className="pdf-search-hit pdf-hit" data-page={pageNumber} style={{ left: `${rect.x}%`, top: `${rect.y}%`, width: `${rect.w}%`, height: `${rect.h}%` }} />)}
     <svg
@@ -871,7 +872,7 @@ export function PdfReader({ src, fileName, canEdit = false }: { src: string; fil
     </div>
     {error && <p className="err" role="alert">{error}</p>}
     <div className="pdf-pages" ref={pagesEl} onMouseDown={event => { if (!(event.target as HTMLElement).closest('.pdf-note, .pdf-draft')) setActiveNote(null); }}>
-      {!doc && !error && <p className="pdf-loading" role="status"><i className="pdf-spin" aria-hidden="true" />Loading PDF…{percent > 0 ? ` ${percent}%` : ''}</p>}
+      {!doc && !error && <p className="pdf-loading" role="status"><i className="pdf-spin" aria-hidden="true" /><span>Loading PDF<Dots /></span>{percent > 0 ? ` ${percent}%` : ''}</p>}
       {doc && Array.from({ length: doc.numPages }, (_, index) => <PdfPage
         key={index + 1}
         doc={doc}

@@ -385,6 +385,11 @@
 .courses-sec-head h2 { margin: 0; }
 .courses-sec-head .pill { margin: 0; flex: none; }
 
+/* "See all" pages: heading centred, back button on the next line at the left */
+.see-all-head { margin: 8px 0 16px; }
+.see-all-head h1 { justify-content: center; margin: 0 0 12px; text-align: center; }
+.see-all-head .pill { margin: 0; }
+
 .playlist-nav-acts {
   display: flex;
   align-items: center;
@@ -393,6 +398,8 @@
   margin-bottom: 12px;
 }
 .playlist-nav-acts .pill { margin: 0; }
+.playlist-nav-acts .fd-hero__back, .playlist-nav-acts .pill { height: 38px; }
+.page-hero:has(+ .playlist-nav-acts) { margin-bottom: 14px; }
 
 .courses-search-wrap { position: relative; margin: 14px 0 18px; }
 .courses-search-form {
@@ -439,37 +446,9 @@
 .courses-suggest__item:hover,
 .courses-suggest__item.is-active { background: var(--soft-hover); }
 
-.courses-search-res {
-  min-height: 170px;
-  margin: 0 0 26px;
-  padding: 18px 20px;
-  border: 1.5px solid var(--line);
-  border-radius: 18px;
-  background: color-mix(in srgb, var(--soft) 82%, transparent);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), var(--sh);
-}
-.courses-search-res.is-empty {
-  border-style: dashed;
-  box-shadow: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.courses-search-res .courses-sec-head { margin-top: 0; }
-.courses-search-empty {
-  margin: 4px 2px;
-  color: var(--ink2);
-  font-size: 14px;
-  font-weight: 600;
-  text-align: center;
-}
-/* Loading dots: one, then two, then three. The space is reserved, so the text does not move. */
-.loading-dots i { font-style: normal; animation: loading-dot-2 1.5s step-end infinite; }
-.loading-dots i:first-child { animation: none; }
-.loading-dots i:last-child { animation-name: loading-dot-3; }
-@keyframes loading-dot-2 { 0% { opacity: 0; } 33.3% { opacity: 1; } }
-@keyframes loading-dot-3 { 0% { opacity: 0; } 66.6% { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .loading-dots i { animation: none; } }
+.courses-search-res { margin-bottom: 26px; }
+@media (max-width: 600px) { .courses-search-res .book-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; } }
+.courses-search-count { flex: none; color: var(--ink2); font-size: 14px; font-weight: 600; }
 .courses-search-status { margin: 8px 2px; color: var(--ink2); font-size: 14px; }
 /* The question opened from a notification */
 .talk__thread.is-focused { background: color-mix(in srgb, var(--pill) 10%, transparent); border-radius: 12px; }

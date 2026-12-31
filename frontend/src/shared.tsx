@@ -2,6 +2,7 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Dots } from './Dots';
 import { api, logout, SESSION_CLEARED_EVENT, useLoad } from './api';
 import './viewer.css';
 
@@ -18,7 +19,7 @@ export const Err = ({ e }: { e?: string }) => e ? <p className="err" role="alert
 export const LoadError = ({ e, onRetry }: { e?: string; onRetry: () => void }) => e
   ? <div className="card" role="alert" style={{ borderLeft: '5px solid #d23b3b' }}><b>Could not load this page.</b><p>{e}</p><button className="pill sm" onClick={onRetry}>Try again</button></div>
   : null;
-export const Okay = ({ text }: { text?: string }) => text ? <p className="okmsg" role="status">{text}</p> : null;
+export const Okay = ({ text }: { text?: React.ReactNode }) => text ? <p className="okmsg" role="status">{text}</p> : null;
 export const TierBadge = ({ name }: { name: string }) => <span className={'tier ' + name.toLowerCase()}>{name}</span>;
 
 /** Trust signal next to a sharer's name: how often their files were rated right (shown only after a few ratings so one vote cannot mislead). */
@@ -451,7 +452,7 @@ export function FileViewerHost() {
         <div className="fv__body">
           {state === 'ready' && canShow && isImg && <img className="fv__img" src={src} alt={file.name} />}
           {state === 'ready' && isPdf && (
-            <React.Suspense fallback={<p className="fv__msg" role="status">Loading PDF viewer…</p>}>
+            <React.Suspense fallback={<p className="fv__msg" role="status">Loading PDF viewer<Dots /></p>}>
               <PdfReader src={src || file.url} fileName={file.name} canEdit={Boolean(file.canEdit)} />
             </React.Suspense>
           )}

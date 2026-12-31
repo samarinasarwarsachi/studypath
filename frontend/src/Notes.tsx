@@ -12,6 +12,7 @@ import {
   type Folder,
   type FolderView,
 } from './Folders';
+import { Dots } from './Dots';
 import { Icon } from './icons';
 import { MultipartUploadStatus, useMultipartUpload } from './MultipartUploadControl';
 import {
@@ -295,7 +296,7 @@ function NoteFolderDialog({
           Cancel
         </button>
         <button type="button" className="pill" onClick={() => { void save(); }} disabled={busy}>
-          {busy ? 'Saving…' : folder ? 'Save Folder' : parentId !== null ? 'Create Subfolder' : 'Create Folder'}
+          {busy ? <span>Saving<Dots /></span> : folder ? 'Save Folder' : parentId !== null ? 'Create Subfolder' : 'Create Folder'}
         </button>
       </div>
     </Modal>
@@ -369,7 +370,7 @@ function UploadPdfModal({
         <b>Drag and drop your PDF note here</b>
         <small>PDF files only (.pdf) · Photos and other formats are not supported</small>
         <label className="pill sm">
-          {busy ? 'Uploading…' : 'Choose PDF File'}
+          {busy ? <span>Uploading<Dots /></span> : 'Choose PDF File'}
           <input
             type="file"
             hidden
@@ -500,7 +501,7 @@ function CreatePaperNoteModal({
           Cancel
         </button>
         <button type="button" className="pill" onClick={() => { void create(); }} disabled={busy}>
-          {busy ? 'Creating…' : 'Create Note'}
+          {busy ? <span>Creating<Dots /></span> : 'Create Note'}
         </button>
       </div>
     </Modal>
@@ -555,7 +556,7 @@ function RenameNoteModal({
       <div className="nt-modal-acts">
         <button type="button" className="pill alt" onClick={onClose} disabled={busy}>Cancel</button>
         <button type="button" className="pill" onClick={() => { void save(); }} disabled={busy}>
-          {busy ? 'Saving…' : 'Save'}
+          {busy ? <span>Saving<Dots /></span> : 'Save'}
         </button>
       </div>
     </Modal>
@@ -616,7 +617,7 @@ function MoveNoteModal({
       <div className="nt-modal-acts">
         <button type="button" className="pill alt" onClick={onClose} disabled={busy}>Cancel</button>
         <button type="button" className="pill" onClick={() => { void save(); }} disabled={busy}>
-          {busy ? 'Moving…' : 'Move Note'}
+          {busy ? <span>Moving<Dots /></span> : 'Move Note'}
         </button>
       </div>
     </Modal>
@@ -1407,7 +1408,7 @@ export function Notes() {
       )}
 
       <LoadError e={foldersErr || notesErr} onRetry={refresh} />
-      {loading && <p className="c" role="status">Loading your study notes…</p>}
+      {loading && <p className="c" role="status">Loading your study notes<Dots /></p>}
 
       {/* Section 1: Folders */}
       {visibleFolders.length > 0 && (
@@ -1649,7 +1650,7 @@ export function Notes() {
               disabled={deletingFolder}
               onClick={() => { void removeFolderNow(); }}
             >
-              {deletingFolder ? 'Deleting…' : 'Delete Folder'}
+              {deletingFolder ? <span>Deleting<Dots /></span> : 'Delete Folder'}
             </button>
           </div>
         </Modal>
@@ -1679,7 +1680,7 @@ export function Notes() {
               disabled={deletingNote}
               onClick={() => { void removeNoteNow(); }}
             >
-              {deletingNote ? 'Deleting…' : 'Delete Note'}
+              {deletingNote ? <span>Deleting<Dots /></span> : 'Delete Note'}
             </button>
           </div>
         </Modal>

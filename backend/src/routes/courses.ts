@@ -152,7 +152,7 @@ export default function courseRoutes() {
     res.json({ ok: true });
   }));
 
-  // Playlists this student has started, most recently watched first.
+  // Playlists this student has started, most recently watched first. ?all=1 lists them all.
   r.get('/continue-learning', wrap(async (req, res) => {
     res.json(await rows(
       `select p.id, p.course_id, p.title, p.thumbnail_url, p.view_count, cr.name as creator
@@ -161,7 +161,7 @@ export default function courseRoutes() {
          join courses c on c.id = p.course_id
          join creators cr on cr.id = p.creator_id
         where vp.user_id = $1 and c.is_active and not p.unavailable
-        group by p.id, cr.name order by max(vp.updated_at) desc limit 8`, [req.user.id]));
+        group by p.id, cr.name order by max(vp.updated_at) desc limit $2`, [req.user.id, req.query.all ? null : 8]));
   }));
 
   // Each saved course as a playlist: the one last watched, otherwise the most viewed.

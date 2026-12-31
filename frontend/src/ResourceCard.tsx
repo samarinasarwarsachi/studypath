@@ -1,5 +1,6 @@
 // PATH: StudyPath/frontend/src/ResourceCard.tsx  (new file)
 import React, { useState } from 'react';
+import { Dots } from './Dots';
 import { api } from './api';
 import { ActionMenu } from './Dropdown';
 import { dragProps } from './Folders';
@@ -57,7 +58,7 @@ export function RenameItem({ id, title, noun, onClose, onDone }: { id: number; t
       <h3>Edit name</h3>
       <input autoFocus value={name} maxLength={300} aria-label={`Name of this ${noun}`} onChange={e => setName(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') save(); }} />
       <Err e={err} />
-      <button className="pill" style={{ width: '100%' }} disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save name'}</button>
+      <button className="pill" style={{ width: '100%' }} disabled={busy} onClick={save}>{busy ? <span>Saving<Dots /></span> : 'Save name'}</button>
     </Modal>
   );
 }

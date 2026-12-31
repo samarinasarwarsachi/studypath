@@ -15,6 +15,7 @@ import {
   useParams,
 } from "react-router-dom";
 import { CHAT_READ_EVENT, isUnread } from "./chatRead";
+import { Dots } from "./Dots";
 import { api, logout, prefetch, SESSION_CLEARED_EVENT } from "./api";
 import lampImg from "./assets/lamp_final.png";
 import { getSupabaseClient, isSupabaseConfigured } from "./authClient";
@@ -154,7 +155,7 @@ async function fetchProfileWithRetry() {
 const PageLoading = () => (
   <div className="page-loading" role="status">
     <span className="page-loading__spinner" aria-hidden="true" />
-    Loading page…
+    <span>Loading page<Dots /></span>
   </div>
 );
 
@@ -192,7 +193,7 @@ const ProfileLoading = ({
             <span>StudyPath</span>
           </div>
           <span className="profile-loading-spinner" aria-hidden="true" />
-          <p>Getting your profile ready...</p>
+          <p>Getting your profile ready<Dots /></p>
         </div>
       )}
       {confirmLogout && (
@@ -205,7 +206,7 @@ const ProfileLoading = ({
             <div className="appnav-confirm__actions">
               <button type="button" className="appnav-confirm__cancel" onClick={() => setConfirmLogout(false)} disabled={loggingOut}>Cancel</button>
               <button type="button" className="appnav-confirm__logout" onClick={out} disabled={loggingOut}>
-                {loggingOut ? "Signing out…" : "Log out"}
+                {loggingOut ? <span>Signing out<Dots /></span> : "Log out"}
               </button>
             </div>
           </div>
@@ -711,6 +712,7 @@ export default function App() {
           "/folders?kind=book",
           "/items?kind=paper",
           "/folders?kind=paper",
+          "/playlist-folders",
         );
       })
       .catch((error: any) => {
@@ -789,7 +791,7 @@ export default function App() {
     return (
       <div className="authpage">
         <div className="authin">
-          <p className="c">Finishing sign-in…</p>
+          <p className="c">Finishing sign-in<Dots /></p>
         </div>
       </div>
     );

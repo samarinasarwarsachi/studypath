@@ -8,6 +8,7 @@ import { RenameItem, deleteItem } from './ResourceCard';
 import { FolderPicker, emptyPick, pickReady, resolveFolder } from './FolderPicker';
 import { Err, L, LoadError, Modal, Okay, SHARE_CONFIRM, ShareConsent, askConfirm, msgOf, openMyFile, prefetchMyFile } from './shared';
 import { Crumbs, ExternalDropDestination, FolderGlyph, FolderHero, FolderTiles, dragProps, pathOf, useFolderBrowser, type Browser, type FolderView } from './Folders';
+import { Dots } from './Dots';
 import { Icon } from './icons';
 import './resources.css';
 import './research.css';
@@ -217,7 +218,7 @@ function BookModal({ b, onClose, onChanged }: { b: Book; onClose: () => void; on
           disabled={busy || multipart.busy || (pick.isNew && !pick.name.trim())}
           onClick={save}
         >
-          {busy || multipart.busy ? 'Saving…' : 'Save changes'}
+          {busy || multipart.busy ? <span>Saving<Dots /></span> : 'Save changes'}
         </button>
       </div>
     </Modal>
@@ -313,7 +314,7 @@ function AddBook({ br, initialFile, initialFolderId, initialConsent = false, ini
       <Err e={err} />
       <div className="bk-modal-acts">
         <button className="pill" disabled={busy || !file} onClick={create}>
-          {busy ? 'Saving…' : createdId ? 'Retry attachment' : 'Add book'}
+          {busy ? <span>Saving<Dots /></span> : createdId ? 'Retry attachment' : 'Add book'}
         </button>
         {createdId && (
           <button type="button" className="pill alt" disabled={busy} onClick={() => { void removeDraft(); }}>
@@ -431,7 +432,7 @@ export function Books(_props: { me?: any }) {
   const [open, setOpen] = useState<Book | null>(null);
   const [renaming, setRenaming] = useState<Book | null>(null);
   const [msg, setMsg] = useState('');
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useState<React.ReactNode>('');
   const [droppedFile, setDroppedFile] = useState<File | null>(null);
   const [dropPrompt, setDropPrompt] = useState(false);
   const [droppedFolderId, setDroppedFolderId] = useState<number | null>(null);
@@ -508,7 +509,7 @@ export function Books(_props: { me?: any }) {
     if (!droppedFile) return;
     setDropPrompt(false);
     setMsg('');
-    setNotice('Uploading dropped book…');
+    setNotice(<>Uploading dropped book<Dots /></>);
     let createdId: number | null = null;
     try {
       const made = await api<{ id: number }>('/items', {
@@ -659,7 +660,7 @@ export function Books(_props: { me?: any }) {
 
       <LoadError e={loadErr || br.loadError} onRetry={() => { rl(); br.reloadFolders(); }} />
       {loading ? (
-        <p className="c" role="status">Loading your shelf…</p>
+        <p className="c" role="status">Loading your shelf<Dots /></p>
       ) : (
         <>
       {/* Section 1: Folders (Grid OR List) */}

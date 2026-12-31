@@ -7,6 +7,7 @@ import rehypeKatex from 'rehype-katex';
 import 'katex/dist/katex.min.css';
 import { prepareMarkdown } from './markdown';
 import './assistant.css';
+import { Dots } from './Dots';
 import { api, streamAi } from './api';
 
 type TeachingMode = 'learn' | 'hint' | 'code' | 'practice';
@@ -198,7 +199,7 @@ function HistorySidebar({
         </div>
 
         {!collapsed && <div className="assistant-history" aria-label="Conversation history">
-          {loading && <p className="assistant-sidebar-note">Loading conversations…</p>}
+          {loading && <p className="assistant-sidebar-note">Loading conversations<Dots /></p>}
           {!loading && error && <div className="assistant-sidebar-error">{error}<button onClick={onReload}>Retry</button></div>}
           {!loading && !error && !conversations.length && <p className="assistant-sidebar-note">Your conversations will appear here.</p>}
           {!loading && !error && conversations.length > 0 && !filtered.length && <p className="assistant-sidebar-note">No conversations match “{search}”.</p>}
@@ -263,7 +264,7 @@ function RenameDialog({ conversation, onCancel, onSave }: {
       {error && <p className="assistant-inline-error">{error}</p>}
       <div className="assistant-dialog-actions">
         <button type="button" className="assistant-secondary-button" onClick={onCancel} disabled={saving}>Cancel</button>
-        <button type="submit" className="assistant-primary-button" disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
+        <button type="submit" className="assistant-primary-button" disabled={saving}>{saving ? <span>Saving<Dots /></span> : 'Save'}</button>
       </div>
     </form>
   </div>, document.body);
@@ -288,7 +289,7 @@ function ConfirmDialog({ title, message, confirmLabel, onConfirm, onCancel }: {
       <p className="assistant-confirm-text">{message}</p>
       <div className="assistant-dialog-actions">
         <button type="button" className="assistant-secondary-button" autoFocus onClick={onCancel} disabled={busy}>Cancel</button>
-        <button type="button" className="assistant-danger-button" onClick={() => { void run(); }} disabled={busy}>{busy ? 'Deleting…' : confirmLabel}</button>
+        <button type="button" className="assistant-danger-button" onClick={() => { void run(); }} disabled={busy}>{busy ? <span>Deleting<Dots /></span> : confirmLabel}</button>
       </div>
     </div>
   </div>, document.body);
@@ -641,7 +642,7 @@ const dismissPrivacy = () => {
       </div>
 
       <div className="assistant-messages" ref={scrollRef}>
-        {loadingChat && <div className="assistant-state">Loading conversation…</div>}
+        {loadingChat && <div className="assistant-state">Loading conversation<Dots /></div>}
         {!loadingChat && chatError && <div className="assistant-state assistant-state-error" role="alert">{chatError}</div>}
         {!loadingChat && !messages.length && !chatError && <div className="assistant-welcome">
                     <span className="assistant-welcome-mark"><Icon name="assistant" size={26} /></span>
@@ -657,7 +658,7 @@ const dismissPrivacy = () => {
         </article>)}
         {sending && messages[messages.length - 1]?.role !== 'assistant' && <article className="assistant-message from-assistant">
           <span className="assistant-message-mark"><Icon name="assistant" size={16} /></span>
-          <div className="assistant-message-content">{slow ? 'Still working… the response is taking longer than usual.' : 'Thinking…'}</div>
+          <div className="assistant-message-content">{slow ? <>Still working<Dots /> the response is taking longer than usual.</> : <>Thinking<Dots /></>}</div>
         </article>}
         {actionError && <div className="assistant-toast-error" role="alert">{actionError}<button onClick={() => setActionError('')} aria-label="Dismiss error"><Icon name="close" size={15} /></button></div>}
       </div>
