@@ -1,7 +1,7 @@
 .assistant-active .main{height:calc(100dvh - 97px);padding:0;overflow:hidden}
 .assistant-active .page{height:100%;max-width:none;margin:0;animation:none}
 .assistant-active .dock{display:none}
-.assistant-layout{
+.assistant-layout,.assistant-dialog-backdrop{ /* the popups are drawn outside the layout, so they need the colours too */
   /* Every colour below is derived from the main theme variables in styles.css,
      so any theme you add (data-theme="...") restyles the assistant automatically. */
   --assistant-bg:var(--bg1);
@@ -28,6 +28,8 @@
   --assistant-danger-soft:color-mix(in srgb,var(--assistant-danger) 12%,transparent);
   --assistant-danger-border:color-mix(in srgb,var(--assistant-danger) 35%,transparent);
   --assistant-danger-bg:color-mix(in srgb,var(--assistant-danger) 14%,var(--bg1));
+}
+.assistant-layout{
   display:flex;
   width:100%;
   height:100%;
