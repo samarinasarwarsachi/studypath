@@ -9,13 +9,11 @@ export interface NoteToolbarProps {
   editor: Editor | null;
   /** Called with image File objects chosen by the user (file picker, drag, paste). */
   onImageUpload?: (files: File[]) => void;
-  /** Inserts the signed-in user's existing profile photo by file ID. */
-  onInsertProfilePhoto?: () => void;
   zoom: number;
   onZoom: (step: number) => void;
 }
 
-export default function NoteToolbar({ editor, onImageUpload, onInsertProfilePhoto, zoom, onZoom }: NoteToolbarProps) {
+export default function NoteToolbar({ editor, onImageUpload, zoom, onZoom }: NoteToolbarProps) {
   const [, forceUpdate] = useState({});
   const [fontSizeInput, setFontSizeInput] = useState<string>('16');
   const imgInputRef = useRef<HTMLInputElement>(null);
@@ -474,20 +472,6 @@ export default function NoteToolbar({ editor, onImageUpload, onInsertProfilePhot
               </svg>
             </button>
           </>
-        )}
-        {onInsertProfilePhoto && (
-          <button
-            type="button"
-            className="ne-tool-btn"
-            onClick={onInsertProfilePhoto}
-            aria-label="Insert profile photo"
-            title="Insert your existing profile photo into this note"
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <circle cx="12" cy="8" r="4" />
-              <path d="M5 21a7 7 0 0 1 14 0" />
-            </svg>
-          </button>
         )}
 
         {/* Clear Formatting */}
