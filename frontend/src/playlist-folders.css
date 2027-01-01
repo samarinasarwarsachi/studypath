@@ -10,3 +10,7 @@
 @media (max-width: 760px) { .collection-bar .bk-search { flex: 1 1 0; min-width: 0; max-width: none; } }
 .collection-card__menu { position: absolute; top: 8px; right: 44px; z-index: 1; }
 .collection-card__menu .am-trigger { width: 30px; height: 30px; }
+/* "Remove?" popup: a small box with Yes at the left end and No at the right end */
+.mbox:has(> .remove-acts) { max-width: 340px; padding: 20px 22px; }
+.remove-acts { display: flex; justify-content: space-between; margin-top: 16px; }
+.remove-acts .pill { min-width: 84px; margin: 0; }

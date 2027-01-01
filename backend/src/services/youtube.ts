@@ -339,6 +339,36 @@ export async function ensureVideos(playlist: { id: number; youtube_playlist_id: 
   });
 }
 
+const AHEAD_PER_RUN = 5;
+const AHEAD_PER_DAY = 100; // about 2 to 4 of YouTube's 10,000 daily units each; searches need the rest
+const failedAhead = new Set<number>(); // not tried again until the server restarts
+
+/** Saves the video lists of a few playlists before anyone opens them: the ones students use first, then the most viewed. */
+export async function saveVideosAhead(): Promise<number> {
+  if (!config.youtube.apiKey) return 0;
+  const { n } = await one(`select count(*)::int as n from playlists where videos_fetched_at > now() - interval '1 day'`);
+  const due = await rows(
+    `select p.id, p.youtube_playlist_id, false as fresh
+       from playlists p join courses c on c.id = p.course_id
+      where p.youtube_playlist_id is not null and not p.unavailable and c.is_active
+        and (p.videos_fetched_at is null or p.videos_fetched_at < now() - ${FRESH}) and not p.id = any($1::bigint[])
+      order by (exists (select 1 from video_progress v where v.playlist_id = p.id)
+             or exists (select 1 from playlist_folder_items i where i.playlist_id = p.id)) desc, p.view_count desc nulls last, p.id
+      limit $2`, [[...failedAhead], Math.max(0, Math.min(AHEAD_PER_RUN, AHEAD_PER_DAY - n))]);
+  let saved = 0;
+  for (const playlist of due) {
+    try {
+      await ensureVideos(playlist);
+      saved++;
+    } catch (error) {
+      if (!(error instanceof HttpError)) throw error;
+      if (error.code === 'YOUTUBE_QUOTA') break; // used up for today
+      failedAhead.add(playlist.id);
+    }
+  }
+  return saved;
+}
+
 /** YouTube data older than 30 days is removed. IDs, saved courses, Q&A and progress stay. */
 export async function purgeStaleYouTubeData() {
   const videos = await query(`delete from playlist_videos where fetched_at < now() - ${EXPIRED}`);

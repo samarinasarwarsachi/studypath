@@ -752,7 +752,8 @@ test('historical reconciliation preserves upload-session and object identity', {
       create table ${schemaName}.questions(
         id bigint,
         attachment_file_id bigint,
-        author_id uuid
+        author_id uuid,
+        is_removed boolean not null default false
       );
       create table ${schemaName}.user_profiles(
         user_id uuid,

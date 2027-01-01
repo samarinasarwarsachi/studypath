@@ -100,7 +100,7 @@ test('ranking: stored file, search order, request -> send -> rate, score card, l
   assert.equal(r.status, 200); assert.equal(r.data.length, 2);
   assert.equal(r.data[0].username, 'rkcara'); assert.equal(r.data[0].points, 60); assert.equal(r.data[0].tier, 'Silver');
 
-  // request -> accept -> send (stored copy is reused) -> rate right: +10 accuracy +5 speed
+  // request -> accept (sends the stored copy) -> rate right: +10 accuracy +5 speed
   r = await call('POST', '/requests', { token: b.token, body: { resource_id: rid, owner_id: a.id } });
   assert.equal(r.status, 201); const reqId = r.data.id;
   const overview = async (u: { token: string }) => (await call('GET', '/sharing/overview', { token: u.token })).data;

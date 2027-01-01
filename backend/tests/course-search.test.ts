@@ -331,3 +331,32 @@ test('continue watching shows the last 8, or everything started', { skip }, asyn
   assert.equal((await call('GET', '/continue-learning')).data.length, 8);
   assert.equal((await call('GET', '/continue-learning?all=1')).data.length, 10);
 });
+
+test('video lists are saved ahead: used playlists first, a few at a time, within the daily limit', { skip }, async () => {
+  const { saveVideosAhead } = await import('../src/services/youtube.js');
+  const [mixed] = (await find('compiler design')).data.playlists;
+  await (await import('../src/services/course-search.js')).videosKept();
+  await pool.query(`insert into playlists(course_id, creator_id, title, url, youtube_playlist_id, view_count)
+    select p.course_id, p.creator_id, 'Ahead ' || n, 'https://www.youtube.com/playlist?list=PLa' || n, 'PLa' || n, n
+      from playlists p, generate_series(1, 8) n where p.id = $1`, [mixed.id]);
+  for (let n = 1; n <= 8; n++) PLAYLISTS['PLa' + n] = [video('a' + n, 'Lecture')];
+  const ready = async () => (await pool.query(
+    `select right(title, 1)::int as n from playlists p where title like 'Ahead %' and exists (select 1 from playlist_videos v where v.playlist_id = p.id) order by 1`)).rows.map(r => r.n);
+  try {
+    await pool.query(`insert into video_progress(user_id, playlist_id, video_id) select $1, id, 'a1' from playlists where title = 'Ahead 1'`, [user]);
+    assert.equal(await saveVideosAhead(), 5);
+    assert.deepEqual(await ready(), [1, 5, 6, 7, 8], 'the started one, then the most viewed');
+    const id = (await pool.query(`select id from playlists where title = 'Ahead 8'`)).rows[0].id, calls = youtubeCalls;
+    assert.deepEqual((await call('GET', `/playlists/${id}/lectures`)).data.lectures.map((l: any) => l.video_id), ['a8']);
+    assert.equal(youtubeCalls, calls, 'its first opening does not ask YouTube');
+    await pool.query(`insert into playlists(course_id, creator_id, title, url, youtube_playlist_id, videos_fetched_at)
+      select p.course_id, p.creator_id, 'Full ' || n, 'https://www.youtube.com/playlist?list=PLf' || n, 'PLf' || n, now()
+        from playlists p, generate_series(1, 100) n where p.id = $1`, [mixed.id]);
+    assert.equal(await saveVideosAhead(), 0, 'the daily limit is reached');
+    await pool.query(`update playlists set videos_fetched_at = now() - interval '2 days' where videos_fetched_at is not null`);
+    assert.ok(await saveVideosAhead() >= 3);
+    assert.deepEqual(await ready(), [1, 2, 3, 4, 5, 6, 7, 8]);
+  } finally {
+    for (let n = 1; n <= 8; n++) delete PLAYLISTS['PLa' + n];
+  }
+});

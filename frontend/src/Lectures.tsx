@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { api } from "./api";
+import { api, peek, remember as keep } from "./api";
 import Discussion from "./Discussion";
 import { Dots } from "./Dots";
 import "./lectures.css";
@@ -39,34 +39,60 @@ export default function Lectures({
   /** Opened from My Activity: the answer or reply to show, e.g. "answer-12". */
   target?: string | null;
 }) {
-  const [list, setList] = useState<Lecture[] | null>(null);
+  const path = `/playlists/${playlistId}/lectures${search ? "?search=" + encodeURIComponent(search) : ""}`;
+  // A playlist opened before shows its videos at once; they are refreshed in the background.
+  const [list, setList] = useState<Lecture[] | null>(() => peek(path)?.lectures ?? null);
   const [current, setCurrent] = useState<string | null>(null);
   const [error, setError] = useState("");
   const box = useRef<HTMLDivElement>(null);
   const items = useRef<Lecture[]>([]);
   items.current = list ?? [];
+  const openPath = useRef(path);
+  openPath.current = path;
+  const saves = useRef(0);
 
   useEffect(() => {
     let active = true;
-    setList(null); setCurrent(null); setError("");
+    const show = (r: any) => {
+      setList(r.lectures);
+      setCurrent(r.lectures.some((l: Lecture) => l.video_id === video) ? video! : r.resume);
+      onCount?.(Array.isArray(r.lectures) ? r.lectures.length : 0);
+    };
+    const known = peek(path);
+    setError("");
+    if (known) show(known);
+    else { setList(null); setCurrent(null); }
+    const savesBefore = saves.current;
     void loadYouTube().catch(() => {}); // the player loads together with the list
-    api(`/playlists/${playlistId}/lectures${search ? "?search=" + encodeURIComponent(search) : ""}`)
+    api(path)
       .then((r: any) => {
-        if (!active) return;
+        // Progress saved meanwhile is newer than this answer.
+        if (!active || saves.current !== savesBefore) return;
+        keep(path, r);
+        if (!known) { show(r); return; }
+        // The video already on the screen keeps playing, unless it is gone.
         setList(r.lectures);
-        setCurrent(r.lectures.some((l: Lecture) => l.video_id === video) ? video! : r.resume);
-        onCount?.(Array.isArray(r.lectures) ? r.lectures.length : 0);
+        setCurrent((now) => (r.lectures.some((l: Lecture) => l.video_id === now) ? now : r.resume));
+        onCount?.(r.lectures.length);
       })
-      .catch((e: any) => active && setError(e.message));
+      .catch((e: any) => active && !known && setError(e.message));
     return () => { active = false; };
-  }, [playlistId, onCount, search]);
+  }, [path, onCount]);
 
   useEffect(() => {
     if (video && items.current.some((l) => l.video_id === video)) setCurrent(video);
   }, [video]);
 
   const save = (videoId: string, change: { completed?: boolean; position_seconds?: number }) => {
-    setList((old) => old && old.map((l) => (l.video_id === videoId ? { ...l, ...change } : l)));
+    saves.current++;
+    const lectures = items.current.map((l) => (l.video_id === videoId ? { ...l, ...change } : l));
+    items.current = lectures;
+    setList(lectures);
+    // The same place the server would continue from: this video, or the next unfinished one.
+    const at = lectures.findIndex((l) => l.video_id === videoId);
+    const next = at >= 0 && !lectures[at].completed ? lectures[at]
+      : lectures.slice(at + 1).find((l) => !l.completed) ?? lectures.find((l) => !l.completed) ?? lectures[0];
+    keep(openPath.current, { lectures, resume: next?.video_id ?? null });
     api(`/playlists/${playlistId}/lectures/${encodeURIComponent(videoId)}/progress`, { method: "PUT", body: change })
       .catch((e: any) => setError("Progress was not saved. " + e.message));
   };

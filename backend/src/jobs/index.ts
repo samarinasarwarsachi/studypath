@@ -12,7 +12,7 @@ import type { StorageProvider } from '../storage/interfaces/StorageProvider.js';
 import { isStudyPathStorageObjectKey } from '../storage/validation.js';
 import { prepareStorageAccountCleanup } from '../services/storage-account-cleanup.js';
 
-import { purgeStaleYouTubeData } from '../services/youtube.js';
+import { purgeStaleYouTubeData, saveVideosAhead } from '../services/youtube.js';
 import { purgeCourseSearches } from '../services/course-search.js';
 
 import { checkPendingQuestions } from '../services/question-check.js';
@@ -93,6 +93,15 @@ export async function abortCancelledMultipartUploads(
 export async function processNormalDeletions(
   deleteObject: StorageObjectDeleter = deleteStorageObject,
 ): Promise<number> {
+  // A queued file that someone uses again is kept. Files of an account being deleted have their own check.
+  await query(`
+    delete from public.storage_deletion_outbox d
+     using public.files f
+     where f.id = d.file_id and f.deleted_at is null
+       and d.state = 'pending' and d.attempt_count = 0
+       and not exists (select 1 from public.v_orphan_files o where o.id = f.id)
+       and not exists (select 1 from public.storage_account_normal_deletion_objects a where a.outbox_id = d.id)
+  `);
   const outboxes = await rows(`
     select id
       from public.storage_deletion_outbox
@@ -742,5 +751,6 @@ export function startJobs() {
   every(6 * 60 * 60 * 1000, 'storage-orphan-discovery', discoverOrphanedProviderObjects);
   every(24 * 60 * 60 * 1000, 'storage-quota-reconcile', reconcileStorageQuotas);
   every(60 * 1000, 'storage-account-cleanup', processStorageAccountCleanup);
+  every(10 * 60 * 1000, 'playlist-videos', saveVideosAhead);
 }
 export function stopJobs() { timers.forEach(t => { clearInterval(t); clearTimeout(t); }); timers.length = 0; jobIndex = 0; }

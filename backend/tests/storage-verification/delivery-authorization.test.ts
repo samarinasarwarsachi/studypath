@@ -381,6 +381,7 @@ test('file delivery authorization enforces signatures and current PostgreSQL per
         listMultipartParts: prototype.listMultipartParts,
         completeMultipartUpload: prototype.completeMultipartUpload,
         getObjectMetadata: prototype.getObjectMetadata,
+        getObjectStream: prototype.getObjectStream,
         abortMultipartUpload: prototype.abortMultipartUpload,
       };
       const providerParts: Array<{ partNumber: number; sizeBytes: number; etag: string }> = [];
@@ -419,8 +420,18 @@ test('file delivery authorization enforces signatures and current PostgreSQL per
       prototype.getObjectMetadata = async objectKey => completedSize
         ? { objectKey, sizeBytes: completedSize, mimeType: 'application/pdf' }
         : null;
+      // The finished upload is read back to check its contents.
+      prototype.getObjectStream = async function (objectKey) {
+        assert.ok(objectKey);
+        return (async function* () {
+          yield Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(completedSize - 9, 32)]);
+        })();
+      };
       prototype.abortMultipartUpload = async () => {};
 
+      // A database error here must not stop the tests that follow in the same transaction.
+      await client!.query('SAVEPOINT multipart_http');
+      let finished = false;
       try {
         const uploadUser = await createHttpUser('multipart-http');
         const initiation = await fetch(`${baseUrl}/api/storage/uploads/initiate`, {
@@ -495,7 +506,7 @@ test('file delivery authorization enforces signatures and current PostgreSQL per
         });
         assert.equal(completion.status, 200);
         const completed = await completion.json() as { fileId: number; state: string };
-        assert.equal(completed.state, 'quarantined');
+        assert.equal(completed.state, 'available');
         assert.equal(completedSize, 128);
 
         const file = await client!.query(
@@ -506,14 +517,17 @@ test('file delivery authorization enforces signatures and current PostgreSQL per
           owner_id: uploadUser.id,
           storage_key: session.objectKey,
           storage_provider: 'b2',
-          status: 'quarantined',
+          status: 'ready',
         });
+        finished = true;
       } finally {
+        if (!finished) await client!.query('ROLLBACK TO SAVEPOINT multipart_http');
         prototype.createMultipartUpload = originalMethods.createMultipartUpload;
         prototype.createPartUploadUrl = originalMethods.createPartUploadUrl;
         prototype.listMultipartParts = originalMethods.listMultipartParts;
         prototype.completeMultipartUpload = originalMethods.completeMultipartUpload;
         prototype.getObjectMetadata = originalMethods.getObjectMetadata;
+        prototype.getObjectStream = originalMethods.getObjectStream;
         prototype.abortMultipartUpload = originalMethods.abortMultipartUpload;
       }
     });

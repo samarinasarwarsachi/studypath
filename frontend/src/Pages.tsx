@@ -2689,9 +2689,12 @@ const courseResults = new Map<string, CourseResults>();
 const COURSE_RESULTS_MS = 30 * 60 * 1000;
 
 export function Courses() {
+  const navigate = useNavigate();
   const [sp, setSp] = useSearchParams();
   const initialQ = sp.get("q") || "";
   const initialExact = sp.get("exact") === "1";
+  // Opened with "Choose another playlist": Back returns to that playlist. A new search clears it.
+  const fromPlaylist = !!useLocation().state?.fromPlaylist;
   const [q, setQ] = useState(initialQ);
   const [suggestOpen, setSuggestOpen] = useState(false);
   const [activeIdx, setActiveIdx] = useState(-1);
@@ -2986,6 +2989,13 @@ export function Courses() {
               </span>
             )}
           </div>
+          {fromPlaylist && (
+            <div className="playlist-nav-acts">
+              <button type="button" className="fd-hero__back" onClick={() => navigate(-1)}>
+                ← Back
+              </button>
+            </div>
+          )}
           {correctedFrom && (
             <p className="courses-search-status">
               Search instead for{" "}
@@ -3083,17 +3093,21 @@ export function Course() {
   const topic = params.get("topic");
   // Opened from a search: the heading is the search text and only its matching videos are listed.
   const search = params.get("search");
+  const [removeSlot, setRemoveSlot] = useState<HTMLElement | null>(null);
   // The clicked card already describes the playlist, so its videos load without waiting for the course.
-  const clicked = useLocation().state?.playlist;
+  const { state } = useLocation();
+  const clicked = state?.playlist;
+  // "Choose another playlist" notes the address of the playlist it was pressed in, so Back can return to it.
+  const cameFrom: string | undefined = state?.cameFrom;
   const waiting = String(d?.course?.id) !== id && clicked && clicked.id === Number(params.get("playlist"));
   const topics = [...new Set<string>(L(d?.playlists).flatMap((p) => p.topics ?? []))].sort();
   const hasVideos = L(d?.playlists).some((p) => p.youtube_playlist_id && p.is_main);
-  const show = (next: { topic?: string | null; playlist?: number }) => {
+  const show = (next: { topic?: string | null; playlist?: number }, from = cameFrom) => {
     const q: Record<string, string> = {};
     if (next.topic) q.topic = next.topic;
     if (next.playlist) q.playlist = String(next.playlist);
     setCourseMsg("");
-    setParams(q, { replace: true });
+    setParams(q, { replace: true, state: next.playlist ? undefined : { cameFrom: from } });
   };
   // Placeholder search links are hidden once real playlists exist.
   // The 12 most viewed, plus any the student has watched or has open.
@@ -3219,7 +3233,7 @@ export function Course() {
 
         <div className="page-hero__actions">
           {open && (
-            <CollectionButton key={selected.id} playlistId={selected.id} playlistTitle={search || selected.title} search={search} onChanged={setCourseMsg} />
+            <CollectionButton key={selected.id} playlistId={selected.id} playlistTitle={search || selected.title} search={search} removeSlot={removeSlot} onChanged={setCourseMsg} />
           )}
         </div>
       </div>
@@ -3232,10 +3246,11 @@ export function Course() {
           <button
             type="button"
             className="pill alt sm"
-            onClick={() => search ? navigate(`/courses?q=${encodeURIComponent(search)}&exact=1`) : show({ topic })}
+            onClick={() => search ? navigate(`/courses?q=${encodeURIComponent(search)}&exact=1`, { state: { fromPlaylist: true } }) : show({ topic }, params.toString())}
           >
             Choose another playlist
           </button>
+          <span ref={setRemoveSlot} style={{ display: "contents" }} />
         </div>
       )}
 
@@ -3264,8 +3279,14 @@ export function Course() {
 
       {!open && (
         <>
-      {topics.length > 0 && (
-        <p>
+      {(cameFrom || topics.length > 0) && (
+        <div className="playlist-nav-acts">
+          {cameFrom && (
+            <button type="button" className="fd-hero__back" onClick={() => setParams(cameFrom, { replace: true })}>
+              ← Back
+            </button>
+          )}
+          {topics.length > 0 && (<>
           <b>Topics: </b>
           <button className={topic ? "pill alt sm" : "pill sm"} onClick={() => show({})}>Whole course</button>
           {topics.map((t) => (
@@ -3273,7 +3294,8 @@ export function Course() {
               {t}
             </button>
           ))}
-        </p>
+          </>)}
+        </div>
       )}
       <h2 style={{ textTransform: topic ? "capitalize" : undefined }}>
         {topic ? `${d?.course?.title} › ${topic}` : "Choose a playlist"}
@@ -3433,7 +3455,7 @@ export function Course() {
           disabled={asking || !t.trim() || !b.trim() || !pl}
           onClick={ask}
         >
-          {asking ? <span>Posting<Dots /></span> : "Post Question"}
+          {asking ? "Posting…" : "Post Question"}
         </button>
       </div>
         </>
@@ -3449,7 +3471,7 @@ export function Question() {
   const { id } = useParams(),
     [d] = useLoad("/questions/" + id);
   const q = d?.question;
-  if (!q) return <p role="status">Opening the question<Dots /></p>;
+  if (!q) return <p role="status">Opening the question…</p>;
   const video = q.video_id ? `&video=${encodeURIComponent(q.video_id)}` : "";
   return <Navigate replace to={`/courses/${q.course_id}?playlist=${q.playlist_id}${video}&question=${q.id}`} />;
 }
