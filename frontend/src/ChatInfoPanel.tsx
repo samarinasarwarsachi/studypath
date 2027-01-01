@@ -1023,6 +1023,8 @@ export function ChatInfoPanel({
   onClose,
   onOpenModal,
   onBlock,
+  onDisconnect,
+  connected,
   onJumpToMessage,
   flash,
 }: {
@@ -1037,6 +1039,8 @@ export function ChatInfoPanel({
   onClose: () => void;
   onOpenModal: (m: ActiveModal) => void;
   onBlock: () => void;
+  onDisconnect: () => void;
+  connected: boolean;
   onJumpToMessage: (id: number | string) => void;
   flash: (k: "ok" | "err", t: string) => void;
 }) {
@@ -1424,6 +1428,14 @@ export function ChatInfoPanel({
           </button>
           {acc.privacy && (
             <div className="m-acc__body">
+              {connected && (
+                <button type="button" className="m-acc__item" onClick={onDisconnect}>
+                  <span className="m-acc__ic">
+                    <Icon n="unlink" s={17} />
+                  </span>
+                  <span className="m-acc__tx">Disconnect</span>
+                </button>
+              )}
               <button type="button" className="m-acc__item m-acc__item--danger" onClick={onBlock}>
                 <span className="m-acc__ic">
                   <Icon n="block" s={17} />

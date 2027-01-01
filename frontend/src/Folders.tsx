@@ -502,7 +502,19 @@ export function BackButton({ br }: { br: Browser }) {
 
 /** Clean header card shown inside a folder, with optional right-side action buttons. */
 // plain: no Back / Edit buttons inside the banner (used by the Books page, like Notes)
-export function FolderHero({ br, actions, plain }: { br: Browser; actions?: React.ReactNode; plain?: boolean }) {
+export function FolderHero({
+  br,
+  actions,
+  plain,
+  hideBack = false,
+  hideEdit = false,
+}: {
+  br: Browser;
+  actions?: React.ReactNode;
+  plain?: boolean;
+  hideBack?: boolean;
+  hideEdit?: boolean;
+}) {
   const f = br.curId === null ? undefined : br.map.get(br.curId);
   if (!f) return null;
   const c = br.counts.get(f.id) ?? { items: 0, folders: 0 };
@@ -513,16 +525,16 @@ export function FolderHero({ br, actions, plain }: { br: Browser; actions?: Reac
   return (
     <div className="page-hero fd-hero">
       <div className="fd-hero__lead">
-        {!plain && (
-        <button
-          type="button"
-          className="fd-hero__back"
-          aria-label={backLabel}
-          title={backLabel}
-          onClick={() => br.open(parentId)}
-        >
-          ← Back
-        </button>
+        {!plain && !hideBack && (
+          <button
+            type="button"
+            className="fd-hero__back"
+            aria-label={backLabel}
+            title={backLabel}
+            onClick={() => br.open(parentId)}
+          >
+            ← Back
+          </button>
         )}
         <span
           className="fd-icon fd-icon--lg"
@@ -541,7 +553,7 @@ export function FolderHero({ br, actions, plain }: { br: Browser; actions?: Reac
       </div>
       <div className="fd-hero__acts">
         {actions}
-        {!plain && <button type="button" className="pill sm alt" onClick={() => br.openEdit(f)}>Edit folder</button>}
+        {!plain && !hideEdit && <button type="button" className="pill sm alt" onClick={() => br.openEdit(f)}>Edit folder</button>}
       </div>
     </div>
   );
@@ -556,6 +568,9 @@ function FolderDialog({ br }: { br: Browser }) {
   const noun = br.kind === 'book' ? 'book' : 'paper';
   const inside = f ? br.itemsIn(f.id) : [];
   const subfolders = f ? (br.counts.get(f.id)?.folders ?? 0) : 0;
+  const directSubfolders = f
+    ? br.folders.filter(folder => folder.parent_id === f.id).sort((a, b) => a.name.localeCompare(b.name))
+    : [];
 
   const save = async () => {
     const clean = name.trim().replace(/\s+/g, ' ');
@@ -592,8 +607,23 @@ function FolderDialog({ br }: { br: Browser }) {
               {inside.length} {noun}{inside.length === 1 ? '' : 's'}
               {subfolders > 0 ? ` · ${subfolders} subfolder${subfolders === 1 ? '' : 's'}` : ''}
             </b>
-            {inside.length > 0
-              ? <ol className="fd-list">{inside.map(i => <li key={i.id} title={i.title}>{i.title || 'Untitled'}</li>)}</ol>
+            {inside.length > 0 || directSubfolders.length > 0
+              ? (
+                <ol className="fd-list">
+                  {inside.map(i => <li key={`item-${i.id}`} title={i.title}>{i.title || 'Untitled'}</li>)}
+                  {directSubfolders.map(folder => (
+                    <li key={`folder-${folder.id}`} className="fd-list__subfolder" title={folder.name}>
+                      <span>Subfolder:</span> {folder.name}
+                      <small>
+                        {(br.counts.get(folder.id)?.items ?? 0)} {noun}{(br.counts.get(folder.id)?.items ?? 0) === 1 ? '' : 's'}
+                        {(br.counts.get(folder.id)?.folders ?? 0) > 0
+                          ? ` · ${(br.counts.get(folder.id)?.folders ?? 0)} subfolder${(br.counts.get(folder.id)?.folders ?? 0) === 1 ? '' : 's'}`
+                          : ''}
+                      </small>
+                    </li>
+                  ))}
+                </ol>
+              )
               : <small>Nothing in this folder yet.</small>}
           </div>
         </>

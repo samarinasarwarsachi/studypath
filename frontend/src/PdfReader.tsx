@@ -9,45 +9,58 @@ type Rect = { x: number; y: number; w: number; h: number };
 type Mark =
   | { id: string; kind: 'highlight'; page: number; color: string; rects: Rect[] }
   | { id: string; kind: 'pen'; page: number; color: string; points: Point[] }
-  | { id: string; kind: 'text'; page: number; color: string; x: number; y: number; text: string };
-type Mode = 'select' | 'highlight' | 'pen' | 'text' | 'eraser';
-type ColorTarget = 'highlight' | 'pen' | 'text';
-type PenMark = Extract<Mark, { kind: 'pen' }>;
+  | { id: string; kind: 'text'; page: number; color: string; x: number; y: number; text: string }
+  | { id: string; kind: 'note'; page: number; color: string; x: number; y: number; text: string; title?: string }
+  | { id: string; kind: 'tape'; page: number; color: string; points: Point[] }
+  | { id: string; kind: 'image'; page: number; x: number; y: number; dataUrl: string; width?: number; height?: number };
+type Mode = 'select' | 'highlight' | 'pen' | 'text' | 'note' | 'tape' | 'eraser';
+type ColorTarget = 'highlight' | 'pen' | 'text' | 'note';
+type PenMark = Extract<Mark, { kind: 'pen' }> | Extract<Mark, { kind: 'tape' }>;
 type Box = { w: number; h: number };
 type PdfDocument = Awaited<ReturnType<typeof pdfjs.getDocument>['promise']>;
 type TextItem = { value: string; x: number; y: number; width: number; height: number };
 
-const COLORS = ['#ffe36b', '#91e6b5', '#8fd5ff', '#ffaccc', '#c7a4ff'];
+const COLORS = [
+  '#ffe36b', '#91e6b5', '#8fd5ff', '#ffaccc', '#c7a4ff',
+  '#ff6b6b', '#ff9f43', '#feca57', '#2ed573', '#1e90ff',
+  '#5352ed', '#a55eea', '#ffffff', '#2f3542', '#000000',
+];
+const DEFAULT_FAVORITE_COLORS = ['#ffe36b', '#91e6b5', '#8fd5ff', '#ffaccc', '#c7a4ff', '#ff6b6b'];
 const INITIAL_COLORS: Record<ColorTarget, string> = {
   highlight: COLORS[0],
   pen: COLORS[0],
   text: COLORS[0],
+  note: '#fff2ad',
+};
+const moveImage = (id: string, x: number, y: number, finish = false) => {
+  if (!imageMoveBaseline.current) imageMoveBaseline.current = marksRef.current;
+  replaceMarks(marksRef.current.map(mark => mark.id === id && mark.kind === 'image' ? { ...mark, x, y } : mark));
+  if (!finish) return;
+  const baseline = imageMoveBaseline.current;
+  imageMoveBaseline.current = null;
+  if (!baseline || JSON.stringify(baseline) === JSON.stringify(marksRef.current)) return;
+  pastRef.current = [...pastRef.current.slice(-99), baseline];
+  futureRef.current = [];
+  setPast(pastRef.current);
+  setFuture([]);
+};
+const resizeImage = (id: string, width: number, height: number, finish = false) => {
+  if (!imageResizeBaseline.current) imageResizeBaseline.current = marksRef.current;
+  replaceMarks(marksRef.current.map(mark => mark.id === id && mark.kind === 'image' ? { ...mark, width, height } : mark));
+  if (!finish) return;
+  const baseline = imageResizeBaseline.current;
+  imageResizeBaseline.current = null;
+  if (!baseline || JSON.stringify(baseline) === JSON.stringify(marksRef.current)) return;
+  pastRef.current = [...pastRef.current.slice(-99), baseline];
+  futureRef.current = [];
+  setPast(pastRef.current);
+  setFuture([]);
 };
 const markId = () => crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
 const clamp = (v: number) => Math.max(0, Math.min(100, v));
+const clampSize = (v: number) => Math.max(5, Math.min(80, v));
 const PAGE_SCALE = 1.25;
-const PICKER_HEIGHT = 86; // px, same as .pdf-picker in viewer.css
 const FALLBACK_PAGE_BOX: Box = { w: 765, h: 990 }; // US Letter @ 1.25x so pages never collapse to 0px while page 1 loads
-const hslHex = (h: number, s: number, l: number) => '#' + [0, 8, 4].map(n => {
-  const k = (n + h / 30) % 12, a = s / 100 * Math.min(l / 100, 1 - l / 100);
-  return Math.round(255 * (l / 100 - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)))).toString(16).padStart(2, '0');
-}).join('');
-const hexToHsl = (hex: string): [number, number, number] => {
-  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
-  if (!m) return [50, 100, 70];
-  const n = parseInt(m[1], 16);
-  const r = ((n >> 16) & 255) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255;
-  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
-  let h = 0;
-  const l = (max + min) / 2;
-  const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
-  if (d !== 0) {
-    if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) * 60;
-    else if (max === g) h = ((b - r) / d + 2) * 60;
-    else h = ((r - g) / d + 4) * 60;
-  }
-  return [Math.round(h), Math.round(s * 100), Math.round(l * 100)];
-};
 // Set once when this file is loaded (the app loads it early, while idle), not on every open.
 pdfjs.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).toString();
 const ERASER_RADIUS_PX = 10;   // how big the rubber is
@@ -115,11 +128,14 @@ function loadMarks(file: string): Mark[] {
   }
 }
 
-function PdfPage({ doc, pageNumber, marks, query, mode, color, zoom, pageBox, forceRender, editable, activeNote, onSelectNote, onAdd, onEditText, onErase, onEraseStart, onEraseEnd, onSearchResults }: {
+function PdfPage({ doc, pageNumber, marks, query, mode, color, zoom, pageBox, forceRender, editable, activeNote, onSelectNote, onAdd, onEditText, onErase, onEraseStart, onEraseEnd, onMoveNote, onMoveImage, onResizeImage, onSearchResults }: {
   doc: PdfDocument; pageNumber: number; marks: Mark[]; query: string; mode: Mode; color: string; zoom: number;
   pageBox: Box | null; forceRender: boolean; editable: boolean; activeNote: string | null; onSelectNote: (id: string | null) => void;
   onAdd: (mark: Mark) => void; onEditText: (id: string, text: string) => void; onErase: (page: number, point: Point, box: Box) => void;
   onEraseStart: () => void; onEraseEnd: () => void;
+  onMoveNote: (id: string, x: number, y: number, finish?: boolean) => void;
+  onMoveImage: (id: string, x: number, y: number, finish?: boolean) => void;
+  onResizeImage: (id: string, width: number, height: number, finish?: boolean) => void;
   onSearchResults: (page: number, matches: number) => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -141,6 +157,10 @@ function PdfPage({ doc, pageNumber, marks, query, mode, color, zoom, pageBox, fo
   const [selection, setSelection] = useState<{ text: string; left: number; top: number } | null>(null);
   const [copyError, setCopyError] = useState(false);
   const [drawn, setDrawn] = useState(false);
+  const noteDrag = useRef<{ id: string; startX: number; startY: number; moved: boolean } | null>(null);
+  const imageDrag = useRef<{ id: string; startX: number; startY: number; x: number; y: number } | null>(null);
+  const imageResize = useRef<{ id: string; startX: number; startY: number; width: number; height: number } | null>(null);
+  const suppressNoteClick = useRef(false);
 
   useEffect(() => {
     const el = pageEl.current;
@@ -364,7 +384,7 @@ function PdfPage({ doc, pageNumber, marks, query, mode, color, zoom, pageBox, fo
     if (!editable) return;
     const position = point(event);
     if (!position) return;
-    if (mode === 'pen') {
+    if (mode === 'pen' || mode === 'tape') {
       drawing.current = [position];
       setLive([position]);
       event.currentTarget.setPointerCapture(event.pointerId);
@@ -377,7 +397,7 @@ function PdfPage({ doc, pageNumber, marks, query, mode, color, zoom, pageBox, fo
   };
   const move = (event: React.PointerEvent) => {
     if (!editable) return;
-    if (mode === 'pen' && drawing.current.length) {
+    if ((mode === 'pen' || mode === 'tape') && drawing.current.length) {
       const position = point(event);
       if (!position) return;
       drawing.current.push(position);
@@ -388,16 +408,22 @@ function PdfPage({ doc, pageNumber, marks, query, mode, color, zoom, pageBox, fo
     }
   };
   const placeDraft = (event: React.MouseEvent<HTMLDivElement>) => {
-    if (!editable || mode !== 'text') return;
+    if (!editable) return;
+    if (mode !== 'text' && mode !== 'note') return;
     const position = point(event);
     if (!position) return;
     draftFinished.current = false;
     onSelectNote(null);
+    if (mode === 'note') {
+      onSelectNote(null);
+      window.dispatchEvent(new CustomEvent('studypath:open-pdf-note', { detail: { x: position.x, y: position.y, page: pageNumber } }));
+      return;
+    }
     setDraft({ ...position, kind: mode });
   };
   const up = () => {
-    if (editable && mode === 'pen' && drawing.current.length > 1) {
-      onAdd({ id: markId(), kind: 'pen', page: pageNumber, color, points: drawing.current });
+    if (editable && (mode === 'pen' || mode === 'tape') && drawing.current.length > 1) {
+      onAdd({ id: markId(), kind: mode, page: pageNumber, color, points: drawing.current });
     }
     const wasErasing = erasing.current;
     drawing.current = [];
@@ -411,7 +437,10 @@ function PdfPage({ doc, pageNumber, marks, query, mode, color, zoom, pageBox, fo
     ? { width: effectiveBox.w * zoom * Math.min(1, availableWidth > 0 ? availableWidth / effectiveBox.w : 1), height: effectiveBox.h * zoom * Math.min(1, availableWidth > 0 ? availableWidth / effectiveBox.w : 1) }
     : undefined;
 
-  return <section className="pdf-page" ref={pageEl} data-page={pageNumber} style={placeholder} onMouseUp={handleSelection}>
+  return <section className="pdf-page" ref={pageEl} data-page={pageNumber} style={placeholder}
+    onMouseUp={handleSelection}
+    onPointerUp={event => { if (event.pointerType !== 'mouse') handleSelection(); }}
+    onTouchEnd={() => window.setTimeout(handleSelection, 0)}>
     <canvas ref={canvas} />
     {!drawn && <div className="pdf-page-wait"><i className="pdf-spin" aria-hidden="true" /><span>Loading page {pageNumber}<Dots /></span></div>}
     <div className="pdf-text-layer textLayer" ref={textLayerEl} aria-label={`Text on page ${pageNumber}`} style={{ width: viewportSize.width, height: viewportSize.height, '--scale-factor': viewportSize.scale } as React.CSSProperties} />
@@ -423,8 +452,8 @@ function PdfPage({ doc, pageNumber, marks, query, mode, color, zoom, pageBox, fo
     >
       {marks.map(mark => mark.kind === 'highlight'
         ? mark.rects.map((rect, index) => <rect key={`${mark.id}-${index}`} x={rect.x} y={rect.y} width={rect.w} height={rect.h} fill={mark.color} fillOpacity=".48" />)
-        : mark.kind === 'pen'
-          ? <polyline key={mark.id} points={mark.points.map(position => `${position.x},${position.y}`).join(' ')} fill="none" stroke={mark.color} strokeWidth=".35" strokeLinecap="round" strokeLinejoin="round" />
+        : mark.kind === 'pen' || mark.kind === 'tape'
+          ? <polyline key={mark.id} points={mark.points.map(position => `${position.x},${position.y}`).join(' ')} fill="none" stroke={mark.color} strokeWidth={mark.kind === 'tape' ? '.9' : '.35'} strokeDasharray={mark.kind === 'tape' ? '1.2 1.2' : undefined} strokeLinecap="round" strokeLinejoin="round" />
           : null)}
       {live.length > 1 && <polyline points={live.map(position => `${position.x},${position.y}`).join(' ')} fill="none" stroke={color} strokeWidth=".35" strokeLinecap="round" strokeLinejoin="round" />}
     </svg>
@@ -443,6 +472,95 @@ function PdfPage({ doc, pageNumber, marks, query, mode, color, zoom, pageBox, fo
         return <div key={mark.id} className={`pdf-note pdf-note--text${noteEditable ? ' pdf-note--editable' : ''}${mark.id === activeNote ? ' pdf-note--active' : ''}`} style={{ left: `${mark.x}%`, top: `${mark.y}%`, color: mark.color }} aria-label={mark.text} title={noteEditable ? 'Click to edit' : undefined}
           onClick={noteEditable ? event => { event.stopPropagation(); openNote(mark); } : undefined}>{mark.text}</div>;
       })}
+    {marks.filter((mark): mark is Extract<Mark, { kind: 'note' }> => mark.kind === 'note')
+      .map(mark => <button key={mark.id} type="button" className="pdf-note-card" style={{ left: `${mark.x}%`, top: `${mark.y}%`, '--note-color': mark.color } as React.CSSProperties}
+        onPointerDown={event => {
+          if (!editable) return;
+          event.stopPropagation();
+          noteDrag.current = { id: mark.id, startX: event.clientX, startY: event.clientY, moved: false };
+          suppressNoteClick.current = false;
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }}
+        onPointerMove={event => {
+          if (!editable) return;
+          const drag = noteDrag.current;
+          if (!drag || drag.id !== mark.id) return;
+          if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) > 4) drag.moved = true;
+          if (!drag.moved) return;
+          const rect = pageEl.current?.getBoundingClientRect();
+          if (!rect) return;
+          onMoveNote(mark.id, clamp((event.clientX - rect.left) / rect.width * 100), clamp((event.clientY - rect.top) / rect.height * 100));
+        }}
+        onPointerUp={event => {
+          if (!editable) return;
+          const drag = noteDrag.current;
+          if (drag?.moved) { suppressNoteClick.current = true; onMoveNote(mark.id, mark.x, mark.y, true); }
+          noteDrag.current = null;
+          event.currentTarget.releasePointerCapture(event.pointerId);
+        }}
+        onClick={event => {
+          event.stopPropagation();
+          if (suppressNoteClick.current) { suppressNoteClick.current = false; return; }
+          if (!editable) return;
+          onSelectNote(mark.id);
+          window.dispatchEvent(new CustomEvent('studypath:open-pdf-existing-note', { detail: { id: mark.id, page: pageNumber, x: mark.x, y: mark.y, text: mark.text, title: mark.title } }));
+        }}><b>{mark.title || 'Note'}</b><span>{mark.text}</span></button>)}
+    {marks.filter((mark): mark is Extract<Mark, { kind: 'image' }> => mark.kind === 'image')
+      .map(mark => <div key={mark.id} className="pdf-image-mark" style={{ left: `${mark.x}%`, top: `${mark.y}%`, width: `${mark.width ?? 28}%`, height: `${mark.height ?? 20}%` }}
+        onPointerDown={event => {
+          if (!editable || (event.target as HTMLElement).closest('.pdf-image-resize')) return;
+          event.stopPropagation();
+          imageDrag.current = { id: mark.id, startX: event.clientX, startY: event.clientY, x: mark.x, y: mark.y };
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }}
+        onPointerMove={event => {
+          const drag = imageDrag.current;
+          const rect = pageEl.current?.getBoundingClientRect();
+          if (!drag || drag.id !== mark.id || !rect) return;
+          onMoveImage(mark.id, clamp(drag.x + (event.clientX - drag.startX) / rect.width * 100), clamp(drag.y + (event.clientY - drag.startY) / rect.height * 100));
+        }}
+        onPointerUp={event => {
+          const drag = imageDrag.current;
+          const rect = pageEl.current?.getBoundingClientRect();
+          if (drag?.id === mark.id && rect) {
+            onMoveImage(
+              mark.id,
+              clamp(drag.x + (event.clientX - drag.startX) / rect.width * 100),
+              clamp(drag.y + (event.clientY - drag.startY) / rect.height * 100),
+              true,
+            );
+          }
+          imageDrag.current = null;
+          event.currentTarget.releasePointerCapture(event.pointerId);
+        }}>
+        <img src={mark.dataUrl} alt="PDF annotation" />
+        {editable && <button type="button" className="pdf-image-resize" aria-label="Resize image"
+          onPointerDown={event => {
+            event.stopPropagation();
+            imageResize.current = { id: mark.id, startX: event.clientX, startY: event.clientY, width: mark.width ?? 28, height: mark.height ?? 20 };
+            event.currentTarget.setPointerCapture(event.pointerId);
+          }}
+          onPointerMove={event => {
+            const resize = imageResize.current;
+            const rect = pageEl.current?.getBoundingClientRect();
+            if (!resize || resize.id !== mark.id || !rect) return;
+            onResizeImage(mark.id, clampSize(resize.width + (event.clientX - resize.startX) / rect.width * 100), clampSize(resize.height + (event.clientY - resize.startY) / rect.height * 100));
+          }}
+          onPointerUp={event => {
+            const resize = imageResize.current;
+            const rect = pageEl.current?.getBoundingClientRect();
+            if (resize?.id === mark.id && rect) {
+              onResizeImage(
+                mark.id,
+                clampSize(resize.width + (event.clientX - resize.startX) / rect.width * 100),
+                clampSize(resize.height + (event.clientY - resize.startY) / rect.height * 100),
+                true,
+              );
+            }
+            imageResize.current = null;
+            event.currentTarget.releasePointerCapture(event.pointerId);
+          }} />}
+      </div>)}
     {editable && draft && <textarea
       key={draft.id ?? 'new'}
       className="pdf-draft"
@@ -493,33 +611,52 @@ export function PdfReader({ src, fileName, canEdit = false, startEditing = false
   const futureRef = useRef<Mark[][]>([]);
   const [searchCounts, setSearchCounts] = useState<Record<number, number>>({});
   const [searchCursor, setSearchCursor] = useState(-1);
-  const [activeNote, setActiveNote] = useState<string | null>(null);   // the text box that was clicked: colour changes go to it
+  const [activeNote, setActiveNote] = useState<string | null>(null);
+  const [noteModal, setNoteModal] = useState<{ page: number; x: number; y: number; id?: string; text: string; title: string } | null>(null);
+  const customColorInputRef = useRef<HTMLInputElement>(null);
+  const noteMoveBaseline = useRef<Mark[] | null>(null);
+  const imageMoveBaseline = useRef<Mark[] | null>(null);
+  const imageResizeBaseline = useRef<Mark[] | null>(null);
   const pagesEl = useRef<HTMLDivElement>(null);
   const editWrapRef = useRef<HTMLDivElement>(null);
   const [confirmClear, setConfirmClear] = useState(false);
-  const [pickerAt, setPickerAt] = useState<{ top?: number; bottom?: number; left: number } | null>(null);
-  const [hsl, setHsl] = useState<[number, number, number]>([50, 100, 70]);
-  const pickerWrapRef = useRef<HTMLSpanElement>(null);
+  const [favoriteColors, setFavoriteColors] = useState(DEFAULT_FAVORITE_COLORS);
+  const [selectedFavorite, setSelectedFavorite] = useState(0);
   const clearWrapRef = useRef<HTMLSpanElement>(null);
   const jumping = useRef(false);
   const jumpTimer = useRef(0);
   const searchTotal = Object.values(searchCounts).reduce((total, count) => total + count, 0);
   const editable = canEdit && editingEnabled;
   // The colour palette belongs to the tool that is switched on. With no drawing tool on, there is nothing to colour.
-  const paletteTarget: ColorTarget | null = editable && (mode === 'highlight' || mode === 'pen' || mode === 'text') ? mode : editable && activeNote ? 'text' : null;
+  const paletteTarget: ColorTarget | null = editable && (mode === 'highlight' || mode === 'pen' || mode === 'text' || mode === 'note') ? mode : editable && activeNote ? (marks.find(mark => mark.id === activeNote)?.kind === 'note' ? 'note' : 'text') : null;
 
   useEffect(() => {
     setEditingEnabled(startEditing); // "Write" opens with the tools already on
     setAskEdit(false);
     setMode('select');
     setActiveNote(null);
-    setPickerAt(null);
     setConfirmClear(false);
     pastRef.current = [];
     futureRef.current = [];
     setPast([]);
     setFuture([]);
   }, [src, fileName, canEdit]);
+  useEffect(() => {
+    const openNote = (event: Event) => {
+      const detail = (event as CustomEvent<{ page: number; x: number; y: number }>).detail;
+      if (detail) setNoteModal({ ...detail, text: '', title: '' });
+    };
+    const openExisting = (event: Event) => {
+      const detail = (event as CustomEvent<{ id: string; page: number; x: number; y: number; text: string; title?: string }>).detail;
+      if (detail) setNoteModal({ ...detail, title: detail.title ?? '' });
+    };
+    window.addEventListener('studypath:open-pdf-note', openNote);
+    window.addEventListener('studypath:open-pdf-existing-note', openExisting);
+    return () => {
+      window.removeEventListener('studypath:open-pdf-note', openNote);
+      window.removeEventListener('studypath:open-pdf-existing-note', openExisting);
+    };
+  }, []);
   useEffect(() => {
     const loaded = canEdit ? loadMarks(fileName) : [];
     marksRef.current = loaded;
@@ -529,6 +666,24 @@ export function PdfReader({ src, fileName, canEdit = false, startEditing = false
     setPast([]);
     setFuture([]);
   }, [fileName, canEdit]);
+  useEffect(() => {
+    const container = pagesEl.current;
+    if (!container) return;
+    const wheel = (event: WheelEvent) => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      setZoom(value => Math.max(0.6, Math.min(2.5, Math.round((value + (event.deltaY < 0 ? 0.1 : -0.1)) * 10) / 10)));
+    };
+    const gesture = (event: Event) => event.preventDefault();
+    container.addEventListener('wheel', wheel, { passive: false });
+    container.addEventListener('gesturestart', gesture, { passive: false });
+    container.addEventListener('gesturechange', gesture, { passive: false });
+    return () => {
+      container.removeEventListener('wheel', wheel);
+      container.removeEventListener('gesturestart', gesture);
+      container.removeEventListener('gesturechange', gesture);
+    };
+  }, []);
   useEffect(() => {
     if (!canEdit) return;
     try {
@@ -633,8 +788,20 @@ export function PdfReader({ src, fileName, canEdit = false, startEditing = false
   const eraseBaseline = useRef<Mark[] | null>(null);
   const pageMarks = (page: number) => marks.filter(mark => mark.page === page);
   const add = (mark: Mark) => commitMarks([...marksRef.current, mark]);
+  const moveNote = (id: string, x: number, y: number, finish = false) => {
+    if (!noteMoveBaseline.current) noteMoveBaseline.current = marksRef.current;
+    replaceMarks(marksRef.current.map(mark => mark.id === id && mark.kind === 'note' ? { ...mark, x, y } : mark));
+    if (!finish) return;
+    const baseline = noteMoveBaseline.current;
+    noteMoveBaseline.current = null;
+    if (!baseline || JSON.stringify(baseline) === JSON.stringify(marksRef.current)) return;
+    pastRef.current = [...pastRef.current.slice(-99), baseline];
+    futureRef.current = [];
+    setPast(pastRef.current);
+    setFuture([]);
+  };
   const editText = (id: string, text: string) => commitMarks(text
-    ? marksRef.current.map(mark => mark.id === id && mark.kind === 'text' ? { ...mark, text } : mark)
+    ? marksRef.current.map(mark => mark.id === id && (mark.kind === 'text' || mark.kind === 'note') ? { ...mark, text } : mark)
     : marksRef.current.filter(mark => mark.id !== id));
   /** Rub out only what is under the eraser: a piece of a pen line, one line of a highlight, or a text box. */
   const erase = (page: number, position: Point, box: Box) => {
@@ -644,7 +811,12 @@ export function PdfReader({ src, fileName, canEdit = false, startEditing = false
       const kept = mark.rects.filter(rect => !(position.x >= rect.x && position.x <= rect.x + rect.w && position.y >= rect.y && position.y <= rect.y + rect.h));
       return kept.length === mark.rects.length ? [mark] : kept.length ? [{ ...mark, rects: kept }] : [];
     }
-    if (mark.kind === 'pen') return erasePen(mark, position, box) ?? [mark];
+    if (mark.kind === 'pen' || mark.kind === 'tape') return erasePen(mark, position, box) ?? [mark];
+    if (mark.kind === 'image') {
+      const at = toPx({ x: mark.x, y: mark.y }, box), c = toPx(position, box);
+      const hit = c.x >= at.x - 6 && c.x <= at.x + box.w * .28 + 6 && c.y >= at.y - 6 && c.y <= at.y + box.h * .18 + 6;
+      return hit ? [] : [mark];
+    }
     const at = toPx({ x: mark.x, y: mark.y }, box), c = toPx(position, box);
     const width = Math.min(box.w * 0.32, mark.text.length * 8 + 10), height = mark.text.split('\n').length * 20 + 6;
     const hit = c.x >= at.x - 6 && c.x <= at.x + width + 6 && c.y >= at.y - 6 && c.y <= at.y + height + 6;
@@ -690,48 +862,47 @@ export function PdfReader({ src, fileName, canEdit = false, startEditing = false
     ['highlight', '▰', 'Highlight text'],
     ['pen', '✎', 'Draw with pen'],
     ['text', 'T', 'Add text box'],
+    ['note', '≡', 'Add note'],
     ['eraser', '⌫', 'Erase annotation'],
   ];
   /** Click a tool to switch it on; click the same tool again to switch it off (back to selecting text). */
-  const pickTool = (id: Mode) => { setPickerAt(null); if (id !== 'text') setActiveNote(null); setMode(current => current === id ? 'select' : id); };
+  const pickTool = (id: Mode) => {
+    if (id !== 'text') setActiveNote(null);
+    setMode(current => current === id ? 'select' : id);
+  };
   /** Pick a colour. If a text box is selected, that text box changes colour too. */
   const setColor = (target: ColorTarget, value: string) => {
     setColors(previous => ({ ...previous, [target]: value }));
-    if (target === 'text' && activeNote) commitMarks(marksRef.current.map(mark => mark.id === activeNote && mark.kind === 'text' ? { ...mark, color: value } : mark));
+    if ((target === 'text' || target === 'note') && activeNote) commitMarks(marksRef.current.map(mark => mark.id === activeNote && mark.kind === target ? { ...mark, color: value } : mark));
   };
   const selectNote = (id: string | null) => {
     setActiveNote(id);
     const mark = id ? marks.find(m => m.id === id) : undefined;
-    if (mark) setColors(previous => ({ ...previous, text: mark.color }));   // the palette shows the box's own colour
+    if (mark && mark.kind !== 'image') setColors(previous => ({ ...previous, [mark.kind === 'note' ? 'note' : 'text']: mark.color }));
   };
 
   useEffect(() => {
-    if (!pickerAt && !confirmClear && !askEdit) return;
+    if (!confirmClear && !askEdit) return;
     const onDown = (event: MouseEvent | TouchEvent) => {
       const target = event.target as Node;
-      if (pickerAt && pickerWrapRef.current && !pickerWrapRef.current.contains(target)) setPickerAt(null);
       if (confirmClear && clearWrapRef.current && !clearWrapRef.current.contains(target)) setConfirmClear(false);
       if (askEdit && editWrapRef.current && !editWrapRef.current.contains(target)) setAskEdit(false);
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        setPickerAt(null);
         setConfirmClear(false);
         setAskEdit(false);
       }
     };
-    const onResize = () => setPickerAt(null);
     document.addEventListener('mousedown', onDown);
     document.addEventListener('touchstart', onDown);
     document.addEventListener('keydown', onKey);
-    window.addEventListener('resize', onResize);
     return () => {
       document.removeEventListener('mousedown', onDown);
       document.removeEventListener('touchstart', onDown);
       document.removeEventListener('keydown', onKey);
-      window.removeEventListener('resize', onResize);
     };
-  }, [pickerAt, confirmClear, askEdit]);
+  }, [confirmClear, askEdit]);
   useEffect(() => {
     if (!marks.length && confirmClear) setConfirmClear(false);
   }, [marks.length, confirmClear]);
@@ -779,7 +950,6 @@ export function PdfReader({ src, fileName, canEdit = false, startEditing = false
     setAskEdit(false);
     setMode('select');
     setActiveNote(null);
-    setPickerAt(null);
     setConfirmClear(false);
   };
 
@@ -796,46 +966,31 @@ export function PdfReader({ src, fileName, canEdit = false, startEditing = false
             <path d="M12.5 8c-2.65 0-5.05.99-6.9 2.6L2 7v9h9l-3.62-3.62c1.39-1.16 3.16-1.88 5.12-1.88 3.54 0 6.55 2.31 7.6 5.5l2.37-.78C21.08 11.03 17.15 8 12.5 8Z" transform="translate(24 0) scale(-1 1)" />
           </svg>
         </button>
-        <button className={mode === 'select' ? 'on' : ''} aria-pressed={mode === 'select'} title="Select text" onClick={() => { setPickerAt(null); setActiveNote(null); setMode('select'); }}>↖<span>Select text</span></button>
-        {tools.map(([id, icon, label]) => <button key={id} className={mode === id ? 'on' : ''} aria-pressed={mode === id} title={mode === id ? `${label} (click again to switch off)` : label} onClick={() => pickTool(id)}>{icon}<span>{label}</span></button>)}
+        <button className={mode === 'select' ? 'on' : ''} aria-pressed={mode === 'select'} title="Select text" onClick={() => {  setActiveNote(null); setMode('select'); }}>↖<span>Select text</span></button>
+        {tools.map(([id, icon, label]) => <button key={id} className={mode === id ? 'on' : ''} aria-pressed={mode === id} title={mode === id ? `${label} (click again to switch off)` : label} onClick={() => pickTool(id)}><span className="pdf-tool-sign" aria-hidden="true"><b>{icon}</b></span><span>{label}</span></button>)}
       </>}
-      {paletteTarget && <span ref={pickerWrapRef} className="pdf-color-controls" role="group" aria-label="Annotation colors">
+      {paletteTarget && <span className="pdf-color-controls" role="group" aria-label="Annotation colors">
         <span className="pdf-colors" aria-label={`Preset colors for ${paletteTarget}`}>
-          {COLORS.map(value => <button key={value} className={colors[paletteTarget] === value ? 'on' : ''} style={{ backgroundColor: value }} aria-label={`Set ${paletteTarget} color to ${value}`} aria-pressed={colors[paletteTarget] === value} onMouseDown={event => event.preventDefault()} onClick={() => setColor(paletteTarget, value)} />)}
+          {favoriteColors.map((value, index) => <button key={`${value}-${index}`} className={colors[paletteTarget] === value ? 'on' : ''} style={{ backgroundColor: value }} aria-label={`Set ${paletteTarget} color to ${value}`} aria-pressed={colors[paletteTarget] === value} onMouseDown={event => event.preventDefault()} onClick={() => { setSelectedFavorite(index); setColor(paletteTarget, value); }} />)}
         </span>
-        <button type="button" className="pdf-gradient-picker" title="Custom color" aria-expanded={!!pickerAt} onClick={event => {
-          if (pickerAt) { setPickerAt(null); return; }
-          const r = event.currentTarget.getBoundingClientRect();
-          setHsl(hexToHsl(colors[paletteTarget]));
-          const left = Math.max(8, Math.min(r.left - 130, window.innerWidth - 308));
-          // Open directly above the palette button when there is room; otherwise place just below so it never covers the viewer bar.
-          if (r.top >= PICKER_HEIGHT + 12) {
-            setPickerAt({ bottom: window.innerHeight - r.top + 6, left });
-          } else {
-            setPickerAt({ top: Math.min(r.bottom + 6, window.innerHeight - PICKER_HEIGHT - 8), left });
-          }
-        }}>
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M12 2.8a9.2 9.2 0 1 0 0 18.4h1.2a2.1 2.1 0 0 0 1.5-3.5c-.8-.9-.2-2.2 1-2.2h1.5a3.1 3.1 0 0 0 3.1-3.1c0-5.3-4.1-9.6-8.3-9.6Z" fill="#fff" stroke="#71838a" strokeWidth="1.2" />
-            <circle cx="7.5" cy="11.5" r="1.5" fill="#f06464" />
-            <circle cx="9.5" cy="7.5" r="1.5" fill="#f4b942" />
-            <circle cx="14" cy="7" r="1.5" fill="#58b77a" />
-            <circle cx="17.5" cy="10" r="1.5" fill="#5688d8" />
-            <path d="M5 17 18.5 8" stroke={colors[paletteTarget]} strokeWidth="2" strokeLinecap="round" />
-          </svg>
-        </button>
-        {pickerAt && <div className="pdf-picker" role="dialog" aria-label="Custom color picker" style={pickerAt}>
-          <div className="pdf-picker__sliders">
-            {(['Color', 'Strength', 'Lightness'] as const).map((name, i) => <label key={name}><span>{name}</span>
-              <input type="range" min={0} max={i ? 100 : 360} value={hsl[i]} onChange={event => {
-                const next = hsl.map((v, j) => j === i ? Number(event.target.value) : v) as [number, number, number];
-                setHsl(next);
-                setColor(paletteTarget, hslHex(next[0], next[1], next[2]));
-              }} />
-            </label>)}
-          </div>
-          <div className="pdf-picker__side"><i style={{ background: colors[paletteTarget] }} /><button type="button" onClick={() => setPickerAt(null)}>Done</button></div>
-        </div>}
+        <>
+          <button
+            className="pdf-custom-plus__button"
+            type="button"
+            aria-label="Choose a custom color"
+            style={{ boxSizing: 'border-box', width: 25, height: 25, padding: 0, borderRadius: 6, border: '1px solid var(--line)', background: 'var(--mbox)', color: 'var(--ink)', fontFamily: 'Arial, sans-serif', fontSize: 15, fontWeight: 400, fontStyle: 'normal', lineHeight: '25px', cursor: 'pointer', WebkitTextStroke: 0 }}
+            onClick={() => customColorInputRef.current?.click()}
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6V5Z" />
+            </svg>
+          </button>
+          <input ref={customColorInputRef} type="color" hidden aria-label="Edit selected preset color" value={favoriteColors[selectedFavorite]} onChange={event => {
+            const value = event.target.value;
+            setFavoriteColors(previous => previous.map((color, index) => index === selectedFavorite ? value : color));
+            setColor(paletteTarget, value);
+          }} />
+        </>
       </span>}
       <div className="pdf-page-controls" aria-label="Page navigation">
         <button title="Previous page" aria-label="Previous page" disabled={!doc || currentPage <= 1} onClick={() => goToPage(currentPage - 1)}>↑</button>
@@ -843,9 +998,19 @@ export function PdfReader({ src, fileName, canEdit = false, startEditing = false
         <button title="Next page" aria-label="Next page" disabled={!doc || currentPage >= (doc.numPages || 1)} onClick={() => goToPage(currentPage + 1)}>↓</button>
       </div>
       <div className="pdf-zoom" aria-label="Zoom controls">
-        <button title="Zoom out" aria-label="Zoom out" disabled={zoom <= 0.6} onClick={() => setZoom(value => Math.max(0.6, Math.round((value - 0.2) * 10) / 10))}>−</button>
+        <button title="Zoom out" aria-label="Zoom out" disabled={zoom <= 0.6} onClick={() => setZoom(value => Math.max(0.6, Math.round((value - 0.1) * 10) / 10))}>−</button>
         <span>{Math.round(zoom * 100)}%</span>
-        <button title="Zoom in" aria-label="Zoom in" disabled={zoom >= 2.5} onClick={() => setZoom(value => Math.min(2.5, Math.round((value + 0.2) * 10) / 10))}>+</button>
+        <button
+          title="Zoom in"
+          aria-label="Zoom in"
+          disabled={zoom >= 2.5}
+          style={{ boxSizing: 'border-box', width: 25, height: 25, padding: 0, borderRadius: 6, border: '1px solid var(--line)', background: 'var(--mbox)', color: 'var(--ink)', fontFamily: 'Arial, sans-serif', fontSize: 15, fontWeight: 400, fontStyle: 'normal', lineHeight: '25px', WebkitTextStroke: 0 }}
+          onClick={() => setZoom(value => Math.min(2.5, Math.round((value + 0.1) * 10) / 10))}
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6V5Z" />
+          </svg>
+        </button>
       </div>
       <label className="pdf-search">⌕ <input value={query} onChange={event => {
         setQuery(event.target.value);
@@ -892,9 +1057,29 @@ export function PdfReader({ src, fileName, canEdit = false, startEditing = false
         onErase={erase}
         onEraseStart={eraseStart}
         onEraseEnd={eraseEnd}
+        onMoveNote={moveNote}
+        onMoveImage={moveImage}
+        onResizeImage={resizeImage}
         onSearchResults={reportSearch}
       />)}
     </div>
+    {noteModal && <div className="pdf-note-modal" role="dialog" aria-modal="true" aria-label="PDF note">
+      <div className="pdf-note-modal__panel">
+        <div className="pdf-note-modal__head"><b>Note</b><button type="button" aria-label="Close note" onClick={() => setNoteModal(null)}>×</button></div>
+        <input className="pdf-note-modal__title" value={noteModal.title} onChange={event => setNoteModal(previous => previous ? { ...previous, title: event.target.value } : previous)} placeholder="Short topic name…" maxLength={24} />
+        <textarea autoFocus value={noteModal.text} onChange={event => setNoteModal(previous => previous ? { ...previous, text: event.target.value } : previous)} placeholder="Write a long note…"/>
+        <div className="pdf-note-modal__acts">
+          <button type="button" onClick={() => setNoteModal(null)}>Cancel</button>
+          <button type="button" className="pdf-note-modal__save" onClick={() => {
+            const text = noteModal.text.trim();
+            const title = noteModal.title.trim();
+            if (noteModal.id) commitMarks(marksRef.current.map(mark => mark.id === noteModal.id && mark.kind === 'note' ? { ...mark, text, title } : mark));
+            else if (text) add({ id: markId(), kind: 'note', page: noteModal.page, color: colors.note, x: noteModal.x, y: noteModal.y, text, title });
+            setNoteModal(null);
+          }}>{noteModal.id ? 'Save' : 'Add note'}</button>
+        </div>
+      </div>
+    </div>}
     {canEdit && !editingEnabled && (
       <div ref={editWrapRef} className="pdf-edit-fab-wrap">
         {askEdit && (
@@ -1009,21 +1194,33 @@ export async function buildPdfBlob(src: string, fileName: string, includeMarks =
       if (angle === 270) return { x: box.x + box.width - v, y: box.y + box.height - u };
       return { x: box.x + u, y: box.y + box.height - v };
     };
-    const color = rgb(...hexParts(mark.color));
     if (mark.kind === 'highlight') {
+      const color = rgb(...hexParts(mark.color));
       for (const r of mark.rects) {
         const a = map(r.x, r.y), b = map(r.x + r.w, r.y + r.h);
         page.drawRectangle({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.abs(b.x - a.x), height: Math.abs(b.y - a.y), color, opacity: 0.48 });
       }
-    } else if (mark.kind === 'pen') {
+    } else if (mark.kind === 'pen' || mark.kind === 'tape') {
+      const color = rgb(...hexParts(mark.color));
       const thickness = Math.max(0.8, dispW * 0.0035);
       for (let i = 0; i < mark.points.length - 1; i++) {
         page.drawLine({
           start: map(mark.points[i].x, mark.points[i].y), end: map(mark.points[i + 1].x, mark.points[i + 1].y),
-          thickness, color, lineCap: LineCapStyle.Round,
+          thickness: mark.kind === 'tape' ? thickness * 2.4 : thickness,
+          color, opacity: mark.kind === 'tape' ? .62 : 1, lineCap: LineCapStyle.Round,
         });
       }
-    } else if (mark.kind === 'text') {
+    } else if (mark.kind === 'image') {
+      const base64 = mark.dataUrl.split(',')[1];
+      if (base64) {
+        const bytes = Uint8Array.from(atob(base64), char => char.charCodeAt(0));
+        const embedded = /^data:image\/png/i.test(mark.dataUrl) ? await pdf.embedPng(bytes) : await pdf.embedJpg(bytes);
+        const width = dispW * .28, height = width * embedded.height / embedded.width;
+        const start = map(mark.x, mark.y);
+        page.drawImage(embedded, { x: start.x, y: start.y - height, width, height });
+      }
+    } else if (mark.kind === 'text' || mark.kind === 'note') {
+      const color = rgb(...hexParts(mark.color));
       const size = 11, lineHeight = size * 1.25, pad = 3;
       const maxWidth = dispW * 0.32 - pad * 2;
       const lines: string[] = [];
