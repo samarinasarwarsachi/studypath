@@ -1517,9 +1517,12 @@ export function Profile({
 
   {usernameInvalid && <small className="username-feedback taken">Invalid character. Use letters, numbers, dot, dash or underscore.</small>}
 
-  <small className="username-hint">
-    3–30 characters. Letters, numbers, dot, dash and underscore only.
-  </small>
+ <small style={{ display: "block", textAlign: "right", opacity: 0.6 }}>
+  {(f.username || "").length}/30
+</small>
+{f.username && f.username.length < 3 && (
+  <small className="username-feedback taken">At least 3 characters.</small>
+)}
 
   {usernameChecking && (
     <small className="username-feedback checking">
