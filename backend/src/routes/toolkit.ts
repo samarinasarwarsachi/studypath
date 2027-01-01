@@ -829,7 +829,7 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
                    else null end,
               $7, $8, $9,
               case when $7 and $5::date is not null
-                   then ((($5::date + coalesce($6::time, time '09:00:00')) at time zone p.timezone) - ($8::int * interval '1 minute'))
+                   then ((($5::date + coalesce($6::time, time '00:00:00')) at time zone p.timezone) - ($8::int * interval '1 minute'))
                    else null end
          from user_profiles p
         where p.user_id = $1
@@ -970,7 +970,7 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
               reminder_offset_minutes = $10,
               remind_email = $11,
               remind_at = case when $9 and $6::date is not null
-                               then ((($6::date + coalesce($7::time, time '09:00:00')) at time zone p.timezone) - ($10::int * interval '1 minute'))
+                               then ((($6::date + coalesce($7::time, time '00:00:00')) at time zone p.timezone) - ($10::int * interval '1 minute'))
                                else null end,
               reminder_sent_at = case when not $9 then null
                                       when $12 then null

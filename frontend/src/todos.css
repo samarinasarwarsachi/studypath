@@ -937,10 +937,6 @@ body:has(.td-page) {
 
 /* ---- search bar (same style as the Notes page) ---- */
 .td-header__controls .bk-search { flex: 0 1 380px; width: 380px; }
-/* a little wider than on Notes, so "Recently added" stays on one line in the list */
-@media (min-width: 761px) {
-  .td-header__controls .bk-sort.dd.dd-toolbar .dd-trigger { min-width: 184px !important; }
-}
 @media (max-width: 720px) {
   .td-header__controls .bk-search { flex: 1 1 100%; width: 100%; }
 }
@@ -963,3 +959,89 @@ body:has(.td-page) {
 .td-quick input[aria-label="Schedule title"] { flex: 1 1 260px; }
 .td-quick label { display: flex; align-items: center; gap: 6px; font-size: 13px; }
 .td-quick p { width: 100%; margin: 0; color: #c0392b; font-size: 13px; }
+/* ---- create button beside the search bar, same height ---- */
+.td-header__controls { flex-wrap: wrap; }
+.td-header__controls .td-create-btn { align-self: stretch; height: auto; min-height: 44px; white-space: nowrap; }
+.td-confirm { text-align: center; overflow-wrap: anywhere; }
+
+/* ---- themed date / time pickers ---- */
+.pk { position: relative; min-width: 0; }
+.td-field .pk .pk-field { display: flex; justify-content: space-between; align-items: center; width: 100%; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--mbox); color: var(--ink); font: inherit; cursor: pointer; }
+.pk-panel { margin-top: 8px; padding: 12px; border: 1px solid var(--pill); border-radius: 18px; background: var(--mbox); box-shadow: 0 10px 24px rgba(0,0,0,.14); text-align: center; }
+.pk-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; color: var(--ink); }
+.pk-arrow { width: 32px; height: 32px; border: 0; border-radius: 50%; background: var(--pill); color: #fff; font-size: 18px; cursor: pointer; }
+.pk-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; margin-bottom: 10px; }
+.pk-grid small { font-weight: 800; color: var(--pill); }
+.pk-day { min-height: 32px; padding: 0; border: 0; border-radius: 10px; background: transparent; color: var(--ink); font: inherit; font-size: 13px; cursor: pointer; }
+.pk-day:hover:not(:disabled):not(.on) { background: color-mix(in srgb, var(--pill) 18%, transparent); }
+.pk-day.on { background: var(--pill); color: #fff; font-weight: 800; }
+.pk-day.out { opacity: .55; }
+.pk-day:disabled { opacity: .25; cursor: default; }
+.pk-time { display: flex; align-items: center; gap: 5px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 14px; background: var(--mbox); color: var(--ink); }
+.pk-time input, .td-field .pk-time input, .td-quick .pk-time input:not([type="checkbox"]) { width: 38px; flex: none; margin: 0; padding: 5px 0; border: 0; border-radius: 8px; background: transparent; color: var(--ink); text-align: center; font: inherit; font-weight: 700; }
+.pk-time input:focus { background: color-mix(in srgb, var(--pill) 18%, transparent); }
+.pk-ampm { display: flex; margin-left: auto; padding: 2px; border-radius: 999px; background: color-mix(in srgb, var(--pill) 16%, transparent); }
+.pk-ampm button { padding: 5px 11px; border: 0; border-radius: 999px; background: transparent; color: var(--ink); font: inherit; font-size: 12px; font-weight: 800; cursor: pointer; }
+.pk-ampm button.on { background: var(--pill); color: #fff; }
+.pk-clock { padding: 4px; border: 0; background: transparent; cursor: pointer; }
+.pk-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
+.pk-col { display: flex; flex-direction: column; gap: 3px; max-height: 190px; overflow-y: auto; scrollbar-width: thin; }
+.pk-col small { position: sticky; top: 0; background: var(--mbox); font-weight: 800; color: var(--pill); }
+.pk-col .pk-day { flex: none; }
+.pk-acts { display: flex; justify-content: center; gap: 8px; }
+.pk-panel .pill, .pk-acts .pill { margin: 0; }
+.td-quick { align-items: flex-start; }
+.td-quick .pk { width: 230px; }
+
+/* ---- the whole month and "Go to today" fit on one screen ---- */
+.td-cal__card { display: flex; flex-direction: column; box-sizing: border-box; height: calc(100dvh - var(--topbar-h, 57px) - 88px); min-height: 360px; padding: 12px; }
+.td-cal__card .td-cal__bar { margin-bottom: 6px; }
+.td-cal__card .td-cal__bar h1 { min-width: 0; flex: 0 1 240px; font-size: clamp(18px, 3vh, 26px); }
+.td-cal__arrow { width: 32px; height: 32px; flex: none; }
+.td-cal__card .td-cal__grid { flex: 1; min-height: 0; grid-template-rows: auto repeat(6, minmax(0, 1fr)); gap: 4px; }
+.td-cal__card .td-cal__day { min-height: 0; aspect-ratio: auto; overflow: hidden; padding: 3px 5px; }
+.td-cal__card .td-cal__day.is-today .td-cal__num { width: 22px; height: 22px; }
+.td-cal__card .td-cal__today { align-self: center; margin: 8px 0 0; background: var(--pill); color: #fff; }
+.td-cal__panel { scroll-margin-top: calc(var(--topbar-h, 57px) + 12px); }
+@media (max-height: 760px) { .td-cal__holiday { display: none; } .td-cal__count { font-size: 10px; } }
+
+/* ---- popup heading in line with the back button ---- */
+.mbox:has(.td-head) > .ci { position: absolute; top: 20px; left: 20px; }
+.mbox .td-head { display: flex; align-items: center; justify-content: center; min-height: 36px; margin: -6px 0 16px; padding: 0 44px; text-align: center; }
+@media (max-width: 760px) { .mbox:has(.td-head) > .ci { top: 14px; left: 14px; } }
+
+/* ---- task details ---- */
+.mbox .td-detail-desc { min-height: 74px; max-height: 116px; margin: 0; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.td-rem-lines span { display: block; }
+.td-warn { color: var(--sp-danger); font-weight: 700; }
+.td-channel-box .td-pref { text-align: center; margin-bottom: 4px; }
+
+/* ---- calendar dates: large and centred ---- */
+.td-cal__card .td-cal__day { position: relative; align-items: center; justify-content: center; }
+.td-cal__card .td-cal__num { font-size: clamp(18px, 3.2vh, 28px); line-height: 1; }
+.td-cal__card .td-cal__day.is-today .td-cal__num { width: 1.7em; height: 1.7em; }
+.td-cal__card .td-cal__count { position: absolute; top: 3px; right: 4px; margin: 0; }
+.td-cal__card .td-cal__holiday { position: absolute; left: 4px; right: 4px; bottom: 2px; width: auto; text-align: center; font-size: 10px; }
+.td-cal__create { margin: 8px 0 0; }
+
+/* ---- same header position on every view, with space above the tasks ---- */
+.td-header { align-items: flex-start; min-height: 64px; margin-bottom: 22px; }
+@media (min-width: 1201px) {
+  .td-header { flex-wrap: nowrap; }
+  .td-header__title { flex: 1 1 0; min-width: 0; }
+  .td-header__controls { flex: none; flex-wrap: nowrap; width: 700px; }
+  .td-header__controls .bk-search { flex: 1 1 0; width: auto; min-width: 0; }
+}
+@media (max-width: 1200px) {
+  .td-header { flex-wrap: wrap; }
+  .td-header__title { flex: 1 1 100%; }
+}
+
+/* ---- calendar: roomier list under the month ---- */
+.td-cal__panel { margin-top: 24px; padding-bottom: 28px; }
+.td-cal__panel .td-group__title { margin: 16px 0 10px; }
+.td-cal__panel .pill.td-cal__create { display: block; width: fit-content; margin: 20px auto 0; }
+
+.td-cal__panel .pill.td-cal__create { padding: 12px 28px; font-size: 15px; }
+
+.td-custom-off .dd { flex: 1; min-width: 0; }
