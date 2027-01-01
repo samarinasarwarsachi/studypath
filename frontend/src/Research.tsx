@@ -722,7 +722,7 @@ export function Research(_props: { me?: any }) {
           <span aria-hidden="true">›</span>
           <button className="fd-crumb cur">Unsorted</button>
         </div>
-      ) : (
+      ) : br.curId !== null && (
         <Crumbs br={br} />
       )}
 

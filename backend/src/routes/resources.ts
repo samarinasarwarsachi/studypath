@@ -402,13 +402,93 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
   }));
 
   // ---- Who can share it? Only members with sharing ON, holding the item, not blocked either way (FR-25/26)
-  // Text search and/or a research-field filter; sorted by member rank, newest paper, title or "file ready" first.
+  // Text search and/or a research-field filter; sorted by reliability, newest item, title or "file ready" first.
+  // Supports kind=book, kind=paper and kind=note (note metadata only, never private note contents).
+  const attachAvatarUrls = async (list: any[], viewerId: string) => {
+    const cache = new Map<string, Promise<string | null>>();
+    return Promise.all(list.map(async (row) => {
+      let avatar_url: string | null = null;
+      if (storage && row.avatar_storage_key && row.avatar_file_id) {
+        const key = `${row.avatar_file_id}:${viewerId}:${row.avatar_storage_key}`;
+        let p = cache.get(key);
+        if (!p) {
+          p = createFileDeliveryUrl({
+            id: row.avatar_file_id,
+            storage_key: row.avatar_storage_key,
+            storage_provider: row.avatar_storage_provider,
+            original_name: row.avatar_original_name,
+            mime_type: row.avatar_mime_type,
+          }, viewerId, storage).catch(() => null);
+          cache.set(key, p);
+        }
+        avatar_url = await p;
+      }
+      const {
+        avatar_file_id: _id,
+        avatar_storage_key: _key,
+        avatar_storage_provider: _prov,
+        avatar_original_name: _name,
+        avatar_mime_type: _mime,
+        ...rest
+      } = row;
+      return { ...rest, avatar_url };
+    }));
+  };
+
   r.get('/items/search', wrap(async (req, res) => {
-    const kind = kindOf(req.query.kind);
+    const kind = v.oneOf(req.query.kind, ['book', 'paper', 'note'], 'kind') as 'book' | 'paper' | 'note';
     const q = v.str(req.query.q ?? '', { name: 'q', max: 100 });
     const field = kind === 'paper' ? v.str(req.query.field ?? '', { name: 'field', max: 80 }) : '';
     const sort = v.oneOf(req.query.sort ?? 'rank', ['rank', 'newest', 'title', 'ready'], 'sort') as 'rank' | 'newest' | 'title' | 'ready';
     if (q.length < 2 && !field) return res.json([]);
+
+    // Reliability is the primary search signal, with rating volume before points.
+    // The same latest-3-per-requester / latest-20-overall calculation is used by profiles.
+    const best = `(coalesce((rt.rating->>'pct')::int, -1)) desc,
+                  (coalesce((rt.rating->>'rated')::int, 0)) desc,
+                  up.membership_points desc`;
+
+    if (kind === 'note') {
+      const noteOrder = {
+        rank: `${best}, n.title, u.username`,
+        newest: `n.updated_at desc nulls last, ${best}, n.title, u.username`,
+        title: `n.title, ${best}, u.username`,
+        ready: `(n.file_id is not null) desc, ${best}, n.title, u.username`,
+      }[sort];
+      const list = await rows(
+        `select n.id as resource_id, 'note'::text as kind, u.id as owner_id, n.title, ''::text as author,
+                u.username, u.full_name, t.name as tier, up.bio, up.status_text,
+                up.membership_points as points, coalesce(nullif(btrim(nc.title), ''), nc.course_code) as field,
+                nc.course_code, null::text as publication_name, null::int as year, null::text as doi,
+                (n.file_id is not null) as has_file,
+                (rt.rating->>'rated')::int as rated_count,
+                (rt.rating->>'pct')::int as accuracy_pct,
+                (rt.rating->>'response_seconds')::int as response_seconds,
+                rt.rating->>'status' as reliability_status,
+                rt.rating->>'calculated_at' as rating_calculated_at,
+                af.id as avatar_file_id, af.storage_key as avatar_storage_key,
+                af.storage_provider as avatar_storage_provider, af.original_name as avatar_original_name,
+                af.mime_type as avatar_mime_type
+           from notes n
+           join note_collections nc on nc.id = n.collection_id
+           join users u on u.id = nc.user_id and u.status = 'active'
+           join user_profiles up on up.user_id = u.id and up.resource_sharing_enabled
+           join membership_tiers t on t.id = up.tier_id
+           left join files af on af.id = up.avatar_file_id and af.deleted_at is null and af.status = 'ready'
+          cross join lateral (
+            select ${ratingJson('u.id', 'up.rank_reset_at')} as rating
+          ) rt
+          where u.id <> $1
+            and (n.title ilike $2 or nc.course_code ilike $2 or coalesce(nc.title, '') ilike $2)
+            and not exists (select 1 from blocks b
+                             where (b.blocker_id = u.id and b.blocked_id = $1)
+                                or (b.blocker_id = $1 and b.blocked_id = u.id))
+          order by ${noteOrder}
+          limit 50`,
+        [req.user.id, v.like(q)],
+      );
+      return res.json(await attachAvatarUrls(list, req.user.id));
+    }
 
     const params: unknown[] = [kind, req.user.id];
     let where = '';
@@ -419,11 +499,6 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
                       or array_to_string(ur.tags, ' ') ilike $${params.length})`;
     }
     if (field) { params.push(field); where += ` and lower(f.name) = lower($${params.length})`; }
-    // Reliability is the primary search signal, with rating volume before points.
-    // The same latest-3-per-requester / latest-20-overall calculation is used by profiles.
-    const best = `(coalesce((rt.rating->>'pct')::int, -1)) desc,
-                  (coalesce((rt.rating->>'rated')::int, 0)) desc,
-                  up.membership_points desc`;
     const order = {
       rank: `${best}, r.title, s.username`,
       newest: `r.year desc nulls last, ${best}, r.title, s.username`,
@@ -432,19 +507,26 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
     }[sort];
 
     // rated_count / accuracy_pct follow the same rule as the profile rating (see services/sharer-rating.ts).
-    res.json(await rows(
-      `select r.id as resource_id, s.owner_id, r.title, coalesce(r.author,'') as author, s.username, s.tier,
+    const list = await rows(
+      `select r.id as resource_id, r.type as kind, s.owner_id, r.title, coalesce(r.author,'') as author,
+              s.username, u.full_name, s.tier, up.bio, up.status_text,
               up.membership_points as points, f.name as field, r.publication_name, r.year, r.doi,
               (ur.file_id is not null) as has_file,
               (rt.rating->>'rated')::int as rated_count,
               (rt.rating->>'pct')::int as accuracy_pct,
+              (rt.rating->>'response_seconds')::int as response_seconds,
               rt.rating->>'status' as reliability_status,
-              rt.rating->>'calculated_at' as rating_calculated_at
+              rt.rating->>'calculated_at' as rating_calculated_at,
+              af.id as avatar_file_id, af.storage_key as avatar_storage_key,
+              af.storage_provider as avatar_storage_provider, af.original_name as avatar_original_name,
+              af.mime_type as avatar_mime_type
          from resources r
          join v_sharers s on s.resource_id = r.id
+         join users u on u.id = s.owner_id
          join user_profiles up on up.user_id = s.owner_id
          join user_resources ur on ur.resource_id = r.id and ur.user_id = s.owner_id
          left join research_fields f on f.id = r.field_id
+         left join files af on af.id = up.avatar_file_id and af.deleted_at is null and af.status = 'ready'
         cross join lateral (
           select ${ratingJson('s.owner_id', 'up.rank_reset_at')} as rating
         ) rt
@@ -453,7 +535,8 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
                            where (b.blocker_id = s.owner_id and b.blocked_id = $2)
                               or (b.blocker_id = $2 and b.blocked_id = s.owner_id))
         order by ${order}
-        limit 50`, params));
+        limit 50`, params);
+    res.json(await attachAvatarUrls(list, req.user.id));
   }));
 
   // ---- Send a request (FR-27)
@@ -503,35 +586,7 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
          left join files af on af.id = up.avatar_file_id and af.deleted_at is null and af.status = 'ready'
         where ${to ? 'rr.owner_id' : 'rr.requester_id'} = $1
         order by rr.created_at desc limit 100`, [req.user.id]);
-    const cache = new Map<string, Promise<string | null>>();
-    const out = await Promise.all(list.map(async (row) => {
-      let avatar_url: string | null = null;
-      if (row.avatar_storage_key && row.avatar_file_id) {
-        const key = `${row.avatar_file_id}:${req.user.id}:${row.avatar_storage_key}`;
-        let p = cache.get(key);
-        if (!p) {
-          p = createFileDeliveryUrl({
-            id: row.avatar_file_id,
-            storage_key: row.avatar_storage_key,
-            storage_provider: row.avatar_storage_provider,
-            original_name: row.avatar_original_name,
-            mime_type: row.avatar_mime_type,
-          }, req.user.id, storage).catch(() => null);
-          cache.set(key, p);
-        }
-        avatar_url = await p;
-      }
-      const {
-        avatar_file_id: _id,
-        avatar_storage_key: _key,
-        avatar_storage_provider: _prov,
-        avatar_original_name: _name,
-        avatar_mime_type: _mime,
-        ...rest
-      } = row;
-      return { ...rest, avatar_url };
-    }));
-    res.json(out);
+    res.json(await attachAvatarUrls(list, req.user.id));
   }));
 
   // ---- What needs my attention? Small counters for the Books / Research pages (no personal data, only my own rows)

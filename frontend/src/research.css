@@ -7,19 +7,13 @@
 .bk-toolbar .bk-search.rh-searchbar .dd.bare{height:100%;display:flex;align-items:center}
 .bk-toolbar .bk-search.rh-searchbar .dd.bare .dd-trigger{height:100%;max-width:155px;padding:0 10px 0 12px;font-size:12.5px;display:inline-flex;align-items:center;gap:6px}
 .bk-toolbar .bk-search.rh-searchbar .search-clear{flex:none}
-.rh-toolbar--root{display:flex;align-items:center;justify-content:flex-start;gap:10px;flex-wrap:nowrap}
-.rh-toolbar--root .rh-searchbar{flex:0 1 480px !important;max-width:480px !important;width:480px;box-sizing:border-box}
-.rh-toolbar--root .rh-searchbar input{font-size:12.5px}
-.rh-toolbar--root .rh-searchbar .dd.bare .dd-trigger{max-width:120px;padding:0 8px 0 10px;font-size:12px}
-.rh-toolbar--root .bk-toolbar__controls{flex:0 0 auto;flex-wrap:nowrap}
-.rh-toolbar--root .nt-new-folder{flex:0 0 auto;margin-left:0}
-.rh-toolbar--folder{justify-content:flex-start;gap:10px}
-.rh-toolbar--folder .rh-searchbar{flex:0 1 480px !important;max-width:480px !important;width:480px}
-.rh-toolbar--folder .rh-searchbar input{font-size:12.5px}
-.rh-toolbar--folder .rh-searchbar .dd.bare .dd-trigger{max-width:120px;padding:0 8px 0 10px;font-size:12px}
-.rh-toolbar--folder .bk-toolbar__controls{margin-left:auto}
-.rh-toolbar--root .bk-seg,.rh-toolbar--root .bk-view,.rh-toolbar--folder .bk-seg,.rh-toolbar--folder .bk-view{height:40px;padding:0}
-.rh-toolbar--root .bk-seg button,.rh-toolbar--root .bk-view button,.rh-toolbar--folder .bk-seg button,.rh-toolbar--folder .bk-view button{height:40px}
+/* Keep Research toolbar aligned and styled identically to Books (.bk-toolbar / .bk-seg / .bk-view / .bk-sort / .nt-new-folder) */
+.rh-toolbar--root,.rh-toolbar--folder{display:flex;align-items:center;justify-content:flex-start;gap:10px;flex-wrap:wrap}
+.rh-toolbar--root .rh-searchbar,.rh-toolbar--folder .rh-searchbar{flex:0 1 515px !important;max-width:515px !important;min-width:0;box-sizing:border-box}
+.rh-toolbar--root .rh-searchbar input,.rh-toolbar--folder .rh-searchbar input{font-size:12.5px}
+.rh-toolbar--root .rh-searchbar .dd.bare .dd-trigger,.rh-toolbar--folder .rh-searchbar .dd.bare .dd-trigger{max-width:120px;padding:0 8px 0 10px;font-size:12px}
+.rh-toolbar--root .bk-toolbar__controls,.rh-toolbar--folder .bk-toolbar__controls{margin-left:auto;flex:0 0 auto}
+.rh-toolbar--root .nt-new-folder{flex:0 0 auto;margin-left:8px}
 
 /* Compact paper metadata & chips inside unified .bk-card (Grid) and .bk-table (List) */
 .rh-card__chips{display:flex;flex:1;flex-wrap:nowrap;align-items:center;gap:5px;min-width:0;overflow:hidden;white-space:nowrap}
