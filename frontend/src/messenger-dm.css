@@ -320,6 +320,34 @@ button.m-reacts-row:hover{background:var(--soft)}
 .m-profile-card{display:flex;flex-direction:column;align-items:center;text-align:center;gap:8px;padding:8px 6px}
 .m-profile-card h3{margin:2px 0 0;font-size:20px}
 .m-profile-stats{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin-top:6px}
+.m-profile-handle{color:var(--ink2);font-size:13px}
+.m-profile-bio{width:100%;max-width:440px;margin:4px 0 0;color:var(--ink2);font-size:14px;line-height:1.5;overflow-wrap:anywhere}
+.m-profile-loading{margin:12px 0;text-align:center;color:var(--ink2);font-size:13px}
+.m-profile-error{display:grid;gap:9px;margin:12px 0;padding:12px;border:1px solid color-mix(in srgb,#d14b4b 35%,var(--line));border-radius:12px;color:#b43e3e;font-size:13px;line-height:1.45}
+.m-profile-error button{justify-self:start;padding:0;border:0;background:none;color:var(--pill);font:inherit;font-weight:750;cursor:pointer}
+.m-profile-rating{display:flex;justify-content:center;width:100%;margin-top:2px}
+.reliability-pill{display:inline-flex;align-items:center;gap:5px;max-width:100%;padding:5px 10px;border:1px solid transparent;border-radius:999px;font-size:12px;font-weight:650;line-height:1.3;white-space:nowrap}
+.reliability-pill svg{flex:none;width:14px;height:14px}
+.reliability-pill.is-high{background:#eaf3df;color:#355d1c}
+.reliability-pill.is-mid{background:#e5f1fb;color:#225c8b}
+.reliability-pill.is-low{background:#fff0dc;color:#805015}
+.reliability-pill.is-new{background:#efebff;color:#5144a0}
+.reliability-pill.is-none{background:#f0f0f0;color:#585858}
+[data-theme="dark"] .reliability-pill.is-high,[data-theme="obsidian"] .reliability-pill.is-high,[data-theme="lavender"] .reliability-pill.is-high{background:#273c24;color:#c0e8a9}
+[data-theme="dark"] .reliability-pill.is-mid,[data-theme="obsidian"] .reliability-pill.is-mid,[data-theme="lavender"] .reliability-pill.is-mid{background:#1d3445;color:#a9d6f7}
+[data-theme="dark"] .reliability-pill.is-low,[data-theme="obsidian"] .reliability-pill.is-low,[data-theme="lavender"] .reliability-pill.is-low{background:#49351e;color:#f2ca8b}
+[data-theme="dark"] .reliability-pill.is-new,[data-theme="obsidian"] .reliability-pill.is-new,[data-theme="lavender"] .reliability-pill.is-new{background:#322d50;color:#c7bcff}
+[data-theme="dark"] .reliability-pill.is-none,[data-theme="obsidian"] .reliability-pill.is-none,[data-theme="lavender"] .reliability-pill.is-none{background:#34373b;color:#d0d2d4}
+
+/* People search results show the public profile summary before opening a chat. */
+.m-search-person{align-items:flex-start;margin:3px 0}
+.m-search-person .av{margin-top:2px}
+.m-search-person__content{display:grid;flex:1;min-width:0;gap:5px}
+.m-search-person__heading{display:flex;align-items:baseline;gap:8px;min-width:0}
+.m-search-person__heading b{overflow:hidden;color:var(--ink);font-size:15px;text-overflow:ellipsis;white-space:nowrap}
+.m-search-person__heading small{overflow:hidden;color:var(--ink2);font-size:12px;text-overflow:ellipsis;white-space:nowrap}
+.m-search-person__connection{font-weight:600}
+.m-search-person__foot{display:flex;align-items:center;margin-top:1px}
 
 /* Modal sizing override inside DM */
 @media(max-width:720px){

@@ -11,6 +11,42 @@ export type Rating = {
   calculated_at?: string;
 };
 
+export function ReliabilityPill({ rating }: { rating: Rating | null | undefined }) {
+  const { key, label } = ratingLevel(rating?.pct ?? null, rating?.rated ?? 0);
+  const status = rating?.status || label;
+  const text = key === "new" && rating?.rated
+    ? `${status} · ${rating.rated} request${rating.rated === 1 ? "" : "s"}`
+    : key === "none"
+      ? status
+      : `${rating?.pct ?? 0}% · ${status}`;
+
+  return (
+    <span className={`reliability-pill is-${key}`} aria-label={`Reliability: ${text}`}>
+      {key !== "none" && (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          {key === "low" ? (
+            <>
+              <path d="M12 3 22 20H2L12 3Z" />
+              <path d="M12 9v4m0 3h.01" />
+            </>
+          ) : key === "new" ? (
+            <>
+              <path d="m12 3 1.4 5.6L19 10l-5.6 1.4L12 17l-1.4-5.6L5 10l5.6-1.4L12 3Z" />
+              <path d="m19 15 .7 2.3L22 18l-2.3.7L19 21l-.7-2.3L16 18l2.3-.7L19 15Z" />
+            </>
+          ) : (
+            <>
+              <path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z" />
+              <path d="m9 12 2 2 4-4" />
+            </>
+          )}
+        </svg>
+      )}
+      <span>{text}</span>
+    </span>
+  );
+}
+
 const StarIcon = () => (
   <svg className="rating-card__star" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
     <path d="M12 2.4l2.9 6.03 6.62.92-4.82 4.65 1.16 6.59L12 17.44l-5.86 3.15 1.16-6.59L2.48 9.35l6.62-.92L12 2.4Z" />

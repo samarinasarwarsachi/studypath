@@ -7,6 +7,7 @@ import { notify, notifyNewMessage } from '../services/notify.js';
 import { decrypt, encrypt } from '../services/crypto.js';
 import { createFileDeliveryUrl } from '../services/storage-delivery.js';
 import { limit, byUser } from '../middleware/limits.js';
+import { ratingJson } from '../services/sharer-rating.js';
 import * as v from '../middleware/validate.js';
 import type { AppDependencies } from '../types/app.js';
 
@@ -253,10 +254,28 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
   r.get('/users/search', wrap(async (req, res) => {
     const q = v.str(req.query.q ?? '', { name: 'q', max: 100 });
     if (q.length < 2) return res.json([]);
-    res.json(await rows(
-      `select id, username from users
-        where status = 'active' and id <> $1 and (username ilike $2 or email = $3)
-        order by username limit 20`, [req.user.id, v.like(q), q.toLowerCase()]));
+    const list = await rows(
+      `select u.id, u.username, u.full_name, p.status_text as status,
+              ${ratingJson('u.id', 'p.rank_reset_at')} as rating,
+              ${AVATAR_SELECT}
+         from users u
+         join user_profiles p on p.user_id = u.id
+         left join files af on af.id = p.avatar_file_id and af.deleted_at is null and af.status = 'ready'
+        where u.status = 'active' and u.id <> $1
+          and (
+            u.username ilike $2
+            or coalesce(u.full_name, '') ilike $2
+            or u.email = $3
+          )
+          and not exists (
+            select 1 from blocks b
+             where (b.blocker_id = $1 and b.blocked_id = u.id)
+                or (b.blocker_id = u.id and b.blocked_id = $1)
+          )
+        order by u.username limit 20`,
+      [req.user.id, v.like(q), q.toLowerCase()],
+    );
+    res.json(await attachAvatars(list, req.user.id, storage));
   }));
 
   // Search ONLY connected members (accepted DM conversations or accepted/completed resource requests) for the DM sidebar.
@@ -292,6 +311,7 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
           group by id
        )
        select u.id, u.username, u.full_name, p.status_text as status, t.name as tier,
+              ${ratingJson('u.id', 'p.rank_reset_at')} as rating,
               case when cv.user_low_id = $1 then cv.nickname_high else cv.nickname_low end as nickname_other,
               d.has_chat,
               ${AVATAR_SELECT}

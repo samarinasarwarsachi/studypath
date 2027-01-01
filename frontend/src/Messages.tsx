@@ -35,6 +35,7 @@ import { VoiceBubble, VoiceRecorderBar, useVoiceRecorder } from "./Voice";
 import { MessagesWelcome } from "./MessagesWelcome";
 import { gifBody, gifUrlOf, isEmojiOnly, isVoiceName } from "./chatMedia";
 import { CHAT_READ_EVENT, isUnread, markChatRead } from "./chatRead";
+import { ReliabilityPill, type Rating } from "./ProfileRating";
 import {
   ChatEmojiModal,
   ChatInfoPanel,
@@ -3009,6 +3010,7 @@ type ConnectedMember = {
   id: string;
   username: string;
   full_name?: string | null;
+  rating?: Rating | null;
   nickname_other?: string | null;
   avatar_url?: string | null;
   status?: string | null;
@@ -3191,21 +3193,26 @@ export function Messages({ me }: { me: any }) {
           has_chat: !!c.chat,
         }));
     }
-    let registered: Array<{ id: string; username: string }> = [];
+    let registered: ConnectedMember[] = [];
     try {
-      const res = await api<Array<{ id: string; username: string }>>(
+      const res = await api<ConnectedMember[]>(
         "/users/search?" + new URLSearchParams({ q: searchTerm }).toString(),
       );
-      registered = L(res) as Array<{ id: string; username: string }>;
+      registered = L(res) as ConnectedMember[];
     } catch {
       registered = [];
     }
     const merged = new Map<string, ConnectedMember>();
     connected.forEach((member) => merged.set(member.id, member));
     registered.forEach((member) => {
-      if (!merged.has(member.id)) {
-        merged.set(member.id, member);
-      }
+      const existing = merged.get(member.id);
+      merged.set(member.id, {
+        ...member,
+        ...existing,
+        full_name: existing?.full_name || member.full_name,
+        rating: existing?.rating ?? member.rating,
+        avatar_url: existing?.avatar_url ?? member.avatar_url,
+      });
     });
     return [...merged.values()];
   };
@@ -3235,7 +3242,6 @@ export function Messages({ me }: { me: any }) {
 
   const chatOnly = contacts.filter((c) => !c.chat); // connected, but no message yet
   const disconnectedMembers = L(disconnections);
-  const disconnectedIds = new Set(disconnectedMembers.map((member) => member.id));
   const activeChats = chats.filter((c) => !c.is_restricted);
   const restrictedChats = chats.filter((c) => !!c.is_restricted);
   const unreadCount = activeChats.filter((c) => c.unread && !c.is_muted).length;
@@ -3600,12 +3606,12 @@ export function Messages({ me }: { me: any }) {
             <input
               ref={searchRef}
               value={q}
-              placeholder="Search connected members or username"
+              placeholder="Search by name or username"
               onChange={(e) => {
                 setQ(e.target.value);
                 setTab("chats");
               }}
-              aria-label="Search connected members or registered username"
+              aria-label="Search connected members or registered users by name or username"
             />
             {q && (
               <button aria-label="Clear search" onClick={() => setQ("")}>
@@ -3630,23 +3636,37 @@ export function Messages({ me }: { me: any }) {
               {matchedMembers.map((member) => {
                 const existing = contactMap.get(member.id);
                 const isConnected = !!existing || !!member.has_chat;
-                const sub = disconnectedIds.has(member.id)
-                  ? `Disconnected user · @${member.username}`
-                  : !isConnected
-                    ? `Registered user · @${member.username}`
-                  : member.nickname_other && member.nickname_other !== member.username
-                    ? `@${member.username}`
-                    : member.full_name && member.full_name !== member.username
-                      ? `${member.full_name} · @${member.username}`
-                      : undefined;
-                return contactRow(
-                  {
-                    id: member.id,
-                    username: member.username,
-                    avatar_url: member.avatar_url || existing?.avatar_url || null,
-                    chat: existing?.chat ?? (member.nickname_other ? { nickname_other: member.nickname_other } : undefined),
-                  },
-                  sub,
+                const profileName = member.full_name || member.username;
+                return (
+                  <button
+                    key={member.id}
+                    type="button"
+                    className={"m-crow m-search-person" + (member.id === uid ? " on" : "")}
+                    aria-current={member.id === uid ? "true" : undefined}
+                    aria-label={`Open chat with ${profileName}`}
+                    onMouseEnter={() => prefetch("/messages/" + member.id, "/conversations/" + member.id)}
+                    onFocus={() => prefetch("/messages/" + member.id, "/conversations/" + member.id)}
+                    onClick={() => openChat(member.id, member.username)}
+                  >
+                    <Avatar
+                      n={profileName}
+                      src={member.avatar_url || existing?.avatar_url || null}
+                    />
+                    <span className="m-search-person__content">
+                      <span className="m-search-person__heading">
+                        <b>{profileName}</b>
+                        <small>
+                          @{member.username}
+                          {isConnected && <span className="m-search-person__connection"> · Connected</span>}
+                        </small>
+                      </span>
+                      <span className="m-search-person__foot">
+                        <span className="m-search-person__rating">
+                          <ReliabilityPill rating={member.rating} />
+                        </span>
+                      </span>
+                    </span>
+                  </button>
                 );
               })}
             </div>

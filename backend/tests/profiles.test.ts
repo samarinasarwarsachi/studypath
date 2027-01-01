@@ -107,8 +107,19 @@ test('public profile hides private fields and blocked members', { skip }, async 
   assert.equal(r.data.mine, false);
   for (const key of ['email', 'role', 'membership_points', 'storage_key']) assert.ok(!(key in r.data), key);
   assert.equal((await call('rafi', 'GET', '/users/nobody/profile')).status, 404);
+
+  await q('update users set full_name = $2 where id = $1', [user.nadia.id, 'Nadia Profile']);
+  const search = await call('rafi', 'GET', '/users/search?q=Profile');
+  const searchedMember = search.data.find((member: any) => member.id === user.nadia.id);
+  assert.ok(searchedMember);
+  assert.equal(searchedMember.full_name, 'Nadia Profile');
+  assert.ok(!('bio' in searchedMember));
+  assert.ok(searchedMember.rating && typeof searchedMember.rating.rated === 'number');
+
   await q('insert into blocks(blocker_id, blocked_id) values ($1,$2)', [user.nadia.id, user.mitu.id]);
   assert.equal((await call('mitu', 'GET', `/users/${user.nadia.username}/profile`)).status, 404);
+  const blockedSearch = await call('mitu', 'GET', '/users/search?q=Profile');
+  assert.equal(blockedSearch.data.some((member: any) => member.id === user.nadia.id), false);
 });
 
 test('rating submission is requester-only, concurrent/duplicate-safe and locks after 7 days', { skip }, async () => {
