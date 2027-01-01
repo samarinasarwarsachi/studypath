@@ -475,6 +475,7 @@ CREATE TABLE resource_requests (
   status               request_status NOT NULL DEFAULT 'pending',
   created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
   responded_at         TIMESTAMPTZ,       -- accept / reject time
+  cancelled_at         TIMESTAMPTZ,       -- cancel time (requester)
   sent_at              TIMESTAMPTZ,       -- file sent time (speed = sent - responded)
   delivered_message_id BIGINT REFERENCES messages(id) ON DELETE SET NULL,
   rating               rating_value,

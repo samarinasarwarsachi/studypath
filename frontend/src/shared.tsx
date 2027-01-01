@@ -22,21 +22,22 @@ export const LoadError = ({ e, onRetry }: { e?: string; onRetry: () => void }) =
 export const Okay = ({ text }: { text?: React.ReactNode }) => text ? <p className="okmsg" role="status">{text}</p> : null;
 export const TierBadge = ({ name }: { name: string }) => <span className={'tier ' + name.toLowerCase()}>{name}</span>;
 
-/** One scale for every place a rating is shown. A percentage is only judged after a few ratings, so one vote cannot mislead. */
+/** One scale for every place a rating is shown. */
 export const ratingLevel = (pct: number | null, rated: number) =>
   rated === 0 || pct === null ? { key: 'none', label: 'Not rated yet' }
-  : rated < 3 ? { key: 'new', label: 'New sharer' }
+  : rated <= 2 ? { key: 'new', label: 'New sharer' }
   : pct >= 90 ? { key: 'high', label: 'Highly reliable' }
-  : pct >= 60 ? { key: 'mid', label: 'Mostly reliable' }
-  : { key: 'low', label: 'Often wrong' };
+  : pct >= 70 ? { key: 'mid', label: 'Mostly reliable' }
+  : { key: 'low', label: 'Low reliability' };
 
 /** Trust signal next to a sharer's name. */
-export const Reliability = ({ pct, rated }: { pct: number | null; rated: number }) => {
+export const Reliability = ({ pct, rated, status }: { pct: number | null; rated: number; status?: string | null }) => {
   const { key, label } = ratingLevel(pct, rated);
-  const text = key === 'none' ? label
-    : key === 'new' ? `${label} · ${rated} rating${rated === 1 ? '' : 's'}`
-    : `✓ ${pct}% accurate · ${rated} ratings`;
-  return <small className={'rel-badge ' + (key === 'none' ? 'new' : key)} title={label}>{text}</small>;
+  const displayLabel = status || label;
+  const text = key === 'none' ? displayLabel
+    : key === 'new' ? `${pct ?? 0}% · ${displayLabel} (${rated} request${rated === 1 ? '' : 's'})`
+    : `✓ ${pct}% · ${displayLabel} (${rated} requests)`;
+  return <small className={'rel-badge ' + (key === 'none' ? 'new' : key)} title={displayLabel}>{text}</small>;
 };
 
 /* ---------------------------------------------------------------------------------------------

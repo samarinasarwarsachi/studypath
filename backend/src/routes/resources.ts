@@ -9,7 +9,7 @@ import { config } from '../config.js';
 import { limit, byUser } from '../middleware/limits.js';
 import * as v from '../middleware/validate.js';
 import type { AppDependencies } from '../types/app.js';
-import { countedRatings } from '../services/sharer-rating.js';
+import { ratingJson } from '../services/sharer-rating.js';
 
 /** Books, research papers, and the request -> accept -> send -> save -> rate workflow (UC-07..09). */
 /** Puts the requested file into the chat of the two members and marks the request as sent. Runs inside a transaction. */
@@ -48,6 +48,16 @@ async function deliver(
 export default function resourceRoutes({ storage }: Pick<AppDependencies, 'storage'>) {
   const r = Router();
   const kindOf = q => v.oneOf(q, ['book', 'paper'], 'kind');
+  let cancelledAtSupported = false;
+  const hasCancelledAt = async (db: { one: typeof one }) => {
+    if (cancelledAtSupported) return true;
+    const found = await db.one(
+      `select 1 from information_schema.columns
+        where table_schema = 'public' and table_name = 'resource_requests' and column_name = 'cancelled_at'`,
+    );
+    if (found) cancelledAtSupported = true;
+    return Boolean(found);
+  };
 
   // ---- Research metadata validators (papers)
   const DOI_RE = /^10\.\d{4,9}\/\S+$/i;
@@ -401,9 +411,11 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
                       or array_to_string(ur.tags, ' ') ilike $${params.length})`;
     }
     if (field) { params.push(field); where += ` and lower(f.name) = lower($${params.length})`; }
-    // Most accurate first. One right and one wrong are assumed for everyone, so a single rating cannot
-    // put a newcomer above someone with a long good record. Points only break ties.
-    const best = '(rt.right_count + 1.0) / (rt.rated + 2) desc, rt.rated desc, up.membership_points desc';
+    // Reliability is the primary search signal, with rating volume before points.
+    // The same latest-3-per-requester / latest-20-overall calculation is used by profiles.
+    const best = `(coalesce((rt.rating->>'pct')::int, -1)) desc,
+                  (coalesce((rt.rating->>'rated')::int, 0)) desc,
+                  up.membership_points desc`;
     const order = {
       rank: `${best}, r.title, s.username`,
       newest: `r.year desc nulls last, ${best}, r.title, s.username`,
@@ -416,16 +428,18 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
       `select r.id as resource_id, s.owner_id, r.title, coalesce(r.author,'') as author, s.username, s.tier,
               up.membership_points as points, f.name as field, r.publication_name, r.year, r.doi,
               (ur.file_id is not null) as has_file,
-              rt.rated as rated_count,
-              round(100.0 * rt.right_count / nullif(rt.rated, 0))::int as accuracy_pct
+              (rt.rating->>'rated')::int as rated_count,
+              (rt.rating->>'pct')::int as accuracy_pct,
+              rt.rating->>'status' as reliability_status,
+              rt.rating->>'calculated_at' as rating_calculated_at
          from resources r
          join v_sharers s on s.resource_id = r.id
          join user_profiles up on up.user_id = s.owner_id
          join user_resources ur on ur.resource_id = r.id and ur.user_id = s.owner_id
          left join research_fields f on f.id = r.field_id
         cross join lateral (
-          select count(*)::int as rated, (count(*) filter (where e.accuracy = 'right'))::int as right_count
-            ${countedRatings('s.owner_id', 'up.rank_reset_at')}) rt
+          select ${ratingJson('s.owner_id', 'up.rank_reset_at')} as rating
+        ) rt
         where r.type = $1 and s.owner_id <> $2 ${where}
           and not exists (select 1 from blocks b
                            where (b.blocker_id = s.owner_id and b.blocked_id = $2)
@@ -535,11 +549,22 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
     }[action];
 
     await tx(async t => {
+      const canSaveCancelTime = action === 'cancel' && await hasCancelledAt(t);
       const row = await t.one(
-        `update resource_requests
-            set status = $3::request_status, responded_at = case when $4 then now() else responded_at end
-          where id = $1 and ${spec.who} = $2 and status = any($5::request_status[])
-          returning requester_id, owner_id`, [id, req.user.id, spec.status, action !== 'cancel', spec.from]);
+        canSaveCancelTime
+          ? `update resource_requests
+                set status = $3::request_status,
+                    responded_at = case when $4 then now() else responded_at end,
+                    cancelled_at = now()
+              where id = $1 and ${spec.who} = $2 and status = any($5::request_status[])
+              returning requester_id, owner_id`
+          : `update resource_requests
+                set status = $3::request_status,
+                    responded_at = case when $4 then now() else responded_at end
+              where id = $1 and ${spec.who} = $2 and status = any($5::request_status[])
+              returning requester_id, owner_id`,
+        [id, req.user.id, spec.status, action !== 'cancel', spec.from],
+      );
       if (!row) {
         const exists = await t.one('select status, requester_id, owner_id from resource_requests where id = $1', [id]);
         if (!exists || ![exists.requester_id, exists.owner_id].includes(req.user.id)) notFound('Request');
@@ -659,10 +684,22 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
     const result = await tx(async t => {
       const rr = await t.one(
         `select id, owner_id, requester_id, status, rating,
+                sent_at,
                 greatest(0, extract(epoch from (sent_at - responded_at)))::int as response_seconds
            from resource_requests where id = $1 and requester_id = $2 for update`, [id, req.user.id]);
       if (!rr) notFound('Request');
       if (rr.status !== 'sent' || rr.rating) bad('This request cannot be rated', 409);
+      if (!rr.sent_at) bad('This request has not been delivered', 409);
+      const clock = await t.one(`select now() as now`);
+      if (new Date(rr.sent_at).getTime() <= new Date(clock.now).getTime() - 7 * 24 * 60 * 60 * 1000) {
+        await t.query(
+          `update resource_requests
+              set rating = 'right'::rating_value, rated_at = now(), status = 'fulfilled'
+            where id = $1`,
+          [id],
+        );
+        return { locked: true };
+      }
 
       // Serialise ratings of the same owner/requester pair so two simultaneous ratings cannot both slip under the cap.
       await t.query('select pg_advisory_xact_lock(hashtext($1))', [rr.owner_id + ':' + rr.requester_id]);
@@ -682,6 +719,13 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
         [rr.owner_id, id, accuracy, rr.response_seconds, s.accuracyPoints, s.speedBonus, s.pointsDelta]);
       return { ok: true, points_delta: s.pointsDelta, capped };
     });
+    if (result.locked) {
+      return res.status(409).json({
+        ok: false,
+        locked: true,
+        message: 'The 7-day rating window has ended. The file was locked as correct.',
+      });
+    }
     res.json(result);
   }));
 

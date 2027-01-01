@@ -13,6 +13,12 @@ import { errorHandler } from '../src/middleware/errors.js';
 import { authService } from '../src/services/auth.js';
 import { resolveOtpExpirySeconds } from '../src/config.js';
 import {
+  deliveredRequestScore,
+  limitReliabilityRequests,
+  reliabilityStatus,
+  scoreReliabilityRequest,
+} from '../src/services/sharer-rating.js';
+import {
   decryptChatContent,
   encryptChatContent,
   parseChatEncryptionConfig,
@@ -49,6 +55,92 @@ test('membership scoring follows proposal section 4.8', () => {
     speedBonus: 0,
     pointsDelta: -10,
   });
+});
+
+test('reliability delivery-time boundaries', () => {
+  const created = new Date('2027-01-01T00:00:00Z');
+  assert.equal(deliveredRequestScore(created, '2027-01-01T24:00:00Z'), 100);
+  assert.equal(deliveredRequestScore(created, '2027-01-02T00:00:01Z'), 80);
+  assert.equal(deliveredRequestScore(created, '2027-01-04T00:00:00Z'), 80);
+  assert.equal(deliveredRequestScore(created, '2027-01-04T00:00:01Z'), 50);
+  assert.equal(deliveredRequestScore(created, '2027-01-08T00:00:00Z'), 50);
+  assert.equal(deliveredRequestScore(created, '2027-01-08T00:00:01Z'), 30);
+  assert.equal(deliveredRequestScore(created, '2027-01-09T00:00:00Z'), 30);
+  assert.equal(deliveredRequestScore(created, '2026-12-31T23:59:59Z'), 0);
+});
+
+test('reliability single-request scoring covers every outcome and 7-day window', () => {
+  const now = new Date('2027-01-20T00:00:00Z');
+  const created = '2027-01-01T00:00:00Z';
+
+  // Explicitly rated right / wrong
+  assert.equal(scoreReliabilityRequest({ status: 'fulfilled', created_at: created, sent_at: '2027-01-01T24:00:00Z', rating: 'right' }, now), 100);
+  assert.equal(scoreReliabilityRequest({ status: 'fulfilled', created_at: created, sent_at: '2027-01-02T00:00:01Z', rating: 'right' }, now), 80);
+  assert.equal(scoreReliabilityRequest({ status: 'fulfilled', created_at: created, sent_at: '2027-01-04T00:00:01Z', rating: 'right' }, now), 50);
+  assert.equal(scoreReliabilityRequest({ status: 'fulfilled', created_at: created, sent_at: '2027-01-08T00:00:01Z', rating: 'right' }, now), 30);
+  assert.equal(scoreReliabilityRequest({ status: 'fulfilled', created_at: created, sent_at: '2027-01-01T01:00:00Z', rating: 'wrong' }, now), 0);
+
+  // Delivered within 7d, unrated, rating window still open -> excluded
+  assert.equal(scoreReliabilityRequest({ status: 'sent', created_at: '2027-01-15T00:00:00Z', sent_at: '2027-01-16T00:00:00Z', rating: null }, now), null);
+  // Delivered within 7d, unrated, rating window ended (7 days from delivery) -> locked as correct
+  assert.equal(scoreReliabilityRequest({ status: 'sent', created_at: '2027-01-10T00:00:00Z', sent_at: '2027-01-13T00:00:00Z', rating: null }, now), 80);
+
+  // Delivered late (>7d), unrated, rating window STILL open -> stays 0 until window ends
+  assert.equal(scoreReliabilityRequest({ status: 'sent', created_at: '2027-01-05T00:00:00Z', sent_at: '2027-01-15T00:00:00Z', rating: null }, now), 0);
+  // Delivered late (>7d), unrated, rating window ENDED -> locks as correct (30)
+  assert.equal(scoreReliabilityRequest({ status: 'sent', created_at: '2027-01-01T00:00:00Z', sent_at: '2027-01-09T00:00:00Z', rating: null }, now), 30);
+
+  // No file within 7 days (pending / accepted) -> 0 after 7d, excluded before 7d
+  assert.equal(scoreReliabilityRequest({ status: 'pending', created_at: '2027-01-14T00:00:00Z' }, now), null);
+  assert.equal(scoreReliabilityRequest({ status: 'pending', created_at: '2027-01-13T00:00:00Z' }, now), 0);
+  assert.equal(scoreReliabilityRequest({ status: 'accepted', created_at: '2027-01-13T00:00:00Z' }, now), 0);
+
+  // Rejected before/at 7d -> excluded even if created long ago; rejected after 7d -> 0
+  assert.equal(scoreReliabilityRequest({ status: 'rejected', created_at: created, responded_at: '2027-01-08T00:00:00Z' }, now), null);
+  assert.equal(scoreReliabilityRequest({ status: 'rejected', created_at: created, responded_at: '2027-01-08T00:00:01Z' }, now), 0);
+  assert.equal(scoreReliabilityRequest({ status: 'rejected', created_at: created, responded_at: null }, now), null);
+
+  // Cancelled before/at 7d -> excluded even if created long ago; cancelled after 7d -> 0
+  assert.equal(scoreReliabilityRequest({ status: 'cancelled', created_at: created, cancelled_at: '2027-01-08T00:00:00Z' }, now), null);
+  assert.equal(scoreReliabilityRequest({ status: 'cancelled', created_at: created, cancelled_at: '2027-01-08T00:00:01Z' }, now), 0);
+  assert.equal(scoreReliabilityRequest({ status: 'cancelled', created_at: created, cancelled_at: null }, now), null);
+});
+
+test('reliability labels follow rating count and percentage thresholds', () => {
+  assert.equal(reliabilityStatus(0, null), 'Not rated yet');
+  assert.equal(reliabilityStatus(1, 100), 'New sharer');
+  assert.equal(reliabilityStatus(2, 70), 'New sharer');
+  assert.equal(reliabilityStatus(3, 90), 'Highly reliable');
+  assert.equal(reliabilityStatus(3, 89), 'Mostly reliable');
+  assert.equal(reliabilityStatus(3, 70), 'Mostly reliable');
+  assert.equal(reliabilityStatus(3, 69), 'Low reliability');
+});
+
+test('reliability aggregation keeps latest 3 per requester then latest 20 overall', () => {
+  const requests = [];
+  for (let requester = 1; requester <= 3; requester++) {
+    for (let n = 1; n <= 5; n++) {
+      requests.push({
+        id: requester * 100 + n,
+        requester_id: `r${requester}`,
+        created_at: new Date(Date.UTC(2027, 0, requester, n)).toISOString(),
+        score: 100,
+      });
+    }
+  }
+  const limited = limitReliabilityRequests(requests);
+  assert.equal(limited.length, 9);
+  assert.equal(limited.filter((item) => item.requester_id === 'r1').length, 3);
+  assert.equal(limited.filter((item) => item.requester_id === 'r2').length, 3);
+  assert.equal(limited.filter((item) => item.requester_id === 'r3').length, 3);
+
+  const many = Array.from({ length: 30 }, (_, index) => ({
+    id: index + 1,
+    requester_id: `r${index}`,
+    created_at: new Date(Date.UTC(2027, 0, 1, index)).toISOString(),
+    score: 100,
+  }));
+  assert.equal(limitReliabilityRequests(many).length, 20);
 });
 
 test('pair cap (R13): a capped rating records accuracy but moves no points', () => {

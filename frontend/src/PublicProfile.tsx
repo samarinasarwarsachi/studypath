@@ -38,28 +38,36 @@ export default function PublicProfile() {
   const name = member.full_name || member.username;
 
   return (
-    <div className="profile-top">
-      <div className="card profile-hero">
-        <div className="profile-avatar">
-          <div className="avbig">
-            {member.avatar_url && !broken
-              ? <img src={member.avatar_url} alt="" onError={() => setBroken(true)} />
-              : <span>{name.slice(0, 1).toUpperCase()}</span>}
-          </div>
-        </div>
-        <div className="profile-hero-info">
-          <h1>{name}</h1>
-          <p className="profile-username">@{member.username}</p>
-          <p className="profile-bio">{member.bio || "No bio added yet."}</p>
-          <div className="profile-actions-row">
-            {member.status && <span className="profile-chip">{member.status}</span>}
+    <div className="profile-view">
+      <div className="profile-top">
+        <div className="card profile-hero profile-hero--public">
+          <div className="profile-hero__head">
+            <div className="profile-avatar">
+              <div className="avbig">
+                {member.avatar_url && !broken
+                  ? <img src={member.avatar_url} alt="" onError={() => setBroken(true)} />
+                  : <span>{name.slice(0, 1).toUpperCase()}</span>}
+              </div>
+            </div>
+            <div className="profile-hero__identity">
+              <h1>{name}</h1>
+              <p className="profile-handle-row">
+                <span className="profile-username">@{member.username}</span>
+              </p>
+            </div>
             {member.mine
-              ? <Link className="pill sm" to="/profile">Go to my profile</Link>
-              : <Link className="pill sm" to={`/messages/${member.id}`} state={{ name: member.username }}>Message</Link>}
+              ? <Link className="profile-edit-btn" to="/profile">Go to my profile</Link>
+              : <Link className="profile-edit-btn" to={`/messages/${member.id}`} state={{ name: member.username }}>Message</Link>}
           </div>
+          <p className="profile-bio">{member.bio || "No bio added yet."}</p>
+          {member.status && (
+            <div className="profile-actions-row">
+              <span className={`profile-chip${member.status === "Open For Research" ? " is-research" : ""}`}>{member.status}</span>
+            </div>
+          )}
         </div>
+        <RatingCard rating={member.rating} sharing={member.sharing} />
       </div>
-      <RatingCard rating={member.rating} sharing={member.sharing} />
     </div>
   );
 }

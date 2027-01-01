@@ -13,7 +13,7 @@ describe('multipart category limits', () => {
       name: 'large-image.png',
       size: CATEGORY_LIMITS.image + 1,
       type: 'image/png',
-    }, 'image')).toThrow(/15 MiB image limit/);
+    }, 'image')).toThrow(/30 MiB image limit/);
   });
 });
 

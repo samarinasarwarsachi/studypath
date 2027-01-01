@@ -58,32 +58,145 @@ before(async () => {
 });
 after(async () => { server?.close(); await pool?.end(); });
 
-async function rate(right: boolean, points: number) {
+async function rate(right: boolean, points: number, hoursToDeliver = 1, createdDaysAgo = 0) {
   const [{ id: resource }] = await q(`insert into resources(type, title) values ('book', 'T' || random()) returning id`);
-  const [{ id: request }] = await q(`insert into resource_requests(requester_id, owner_id, resource_id, status, responded_at, sent_at, rating)
-    values ($1,$2,$3,'fulfilled',now(),now(),$4) returning id`, [user.rafi.id, user.nadia.id, resource, right ? 'right' : 'wrong']);
+  const [{ id: request }] = await q(
+    `insert into resource_requests(requester_id, owner_id, resource_id, status, created_at, responded_at, sent_at, rating)
+     values ($1,$2,$3,'fulfilled',
+             now() - ($5::int * interval '1 day') - ($6::int * interval '1 hour'),
+             now() - ($5::int * interval '1 day'),
+             now() - ($5::int * interval '1 day'),
+             $4)
+     returning id`,
+    [user.rafi.id, user.nadia.id, resource, right ? 'right' : 'wrong', createdDaysAgo, hoursToDeliver],
+  );
   await q(`insert into membership_events(owner_id, request_id, accuracy, response_seconds, accuracy_points, speed_bonus, points_delta)
     values ($1,$2,$3,600,$4,0,$4)`, [user.nadia.id, request, right ? 'right' : 'wrong', points]);
+  return request;
 }
 
-test('rating: unrated is null, capped ratings are ignored', { skip }, async () => {
+test('rating: unrated is null, latest 3 per requester replaces points cap, status and calculated_at included', { skip }, async () => {
   let r = await call('nadia', 'GET', '/me/rating');
-  assert.deepEqual(r.data, { rated: 0, right: 0, pct: null, response_seconds: null });
-  await rate(true, 10); await rate(true, 10); await rate(false, -10);
-  await rate(true, 0); await rate(true, 0); // over the pair limit
+  assert.equal(r.data.rated, 0);
+  assert.equal(r.data.right, 0);
+  assert.equal(r.data.pct, null);
+  assert.equal(r.data.status, 'Not rated yet');
+  assert.ok(r.data.calculated_at);
+
+  // Older 2 requests should be ignored once 3 newer requests exist from the same requester (regardless of points cap).
+  await rate(false, -10, 1, 10);
+  await rate(false, -10, 1, 9);
+  await rate(true, 10, 12, 3);  // <=24h => 100
+  await rate(true, 0, 48, 2);   // >24h..<=72h => 80 (0 points, still counted!)
+  await rate(false, 0, 1, 1);   // wrong => 0 (0 points, still counted!)
+
   r = await call('nadia', 'GET', '/me/rating');
-  assert.deepEqual(r.data, { rated: 3, right: 2, pct: 67, response_seconds: 600 });
+  assert.equal(r.data.rated, 3);
+  assert.equal(r.data.right, 2);
+  assert.equal(r.data.pct, 60); // avg(100, 80, 0) = 60
+  assert.equal(r.data.status, 'Low reliability');
+  assert.ok(r.data.calculated_at);
 });
 
 test('public profile hides private fields and blocked members', { skip }, async () => {
   const r = await call('rafi', 'GET', `/users/${user.nadia.username}/profile`);
   assert.equal(r.status, 200, JSON.stringify(r.data));
-  assert.equal(r.data.rating.pct, 67);
+  assert.equal(r.data.rating.pct, 60);
+  assert.equal(r.data.rating.status, 'Low reliability');
+  assert.ok(r.data.rating.calculated_at);
   assert.equal(r.data.mine, false);
   for (const key of ['email', 'role', 'membership_points', 'storage_key']) assert.ok(!(key in r.data), key);
   assert.equal((await call('rafi', 'GET', '/users/nobody/profile')).status, 404);
   await q('insert into blocks(blocker_id, blocked_id) values ($1,$2)', [user.nadia.id, user.mitu.id]);
   assert.equal((await call('mitu', 'GET', `/users/${user.nadia.username}/profile`)).status, 404);
+});
+
+test('rating submission is requester-only, concurrent/duplicate-safe and locks after 7 days', { skip }, async () => {
+  const [{ id: resource }] = await q(`insert into resources(type,title) values ('book','Rating lock') returning id`);
+  const [{ id: active }] = await q(
+    `insert into resource_requests(requester_id,owner_id,resource_id,status,responded_at,sent_at)
+     values ($1,$2,$3,'sent',now()-interval '2 hours',now()) returning id`,
+    [user.rafi.id, user.nadia.id, resource],
+  );
+  // Owner and unrelated third party cannot rate.
+  assert.equal((await call('nadia', 'POST', `/requests/${active}/rate`, { right: true })).status, 404);
+  assert.equal((await call('mitu', 'POST', `/requests/${active}/rate`, { right: true })).status, 404);
+
+  // Concurrent duplicate submissions: exactly one succeeds, one returns 409.
+  const [first, second] = await Promise.all([
+    call('rafi', 'POST', `/requests/${active}/rate`, { right: true }),
+    call('rafi', 'POST', `/requests/${active}/rate`, { right: false }),
+  ]);
+  assert.deepEqual([first.status, second.status].sort(), [200, 409]);
+  assert.equal((await call('rafi', 'POST', `/requests/${active}/rate`, { right: false })).status, 409);
+
+  const [{ id: expired }] = await q(
+    `insert into resource_requests(requester_id,owner_id,resource_id,status,responded_at,sent_at)
+     values ($1,$2,$3,'sent',now()-interval '8 days',now()-interval '8 days') returning id`,
+    [user.rafi.id, user.nadia.id, resource],
+  );
+  const locked = await call('rafi', 'POST', `/requests/${expired}/rate`, { right: false });
+  assert.equal(locked.status, 409);
+  assert.equal(locked.data.locked, true);
+  const [stored] = await q(`select rating,rated_at,status from resource_requests where id=$1`, [expired]);
+  assert.equal(stored.rating, 'right');
+  assert.equal(stored.status, 'fulfilled');
+  assert.ok(stored.rated_at);
+});
+
+test('rating outcomes: rejected/cancelled before vs after 7d, late delivery window, latest 20 overall', { skip }, async () => {
+  await q('delete from resource_requests where owner_id = $1', [user.mitu.id]);
+  const makeResource = async () => (await q(`insert into resources(type,title) values ('book','Outcome ' || random()) returning id`))[0].id;
+
+  // Rejected before 7d (even if created 10d ago) -> excluded
+  await q(
+    `insert into resource_requests(requester_id,owner_id,resource_id,status,created_at,responded_at)
+     values ($1,$2,$3,'rejected',now()-interval '10 days',now()-interval '9 days')`,
+    [user.rafi.id, user.mitu.id, await makeResource()],
+  );
+  // Cancelled before 7d (even if created 10d ago) -> excluded
+  await q(
+    `insert into resource_requests(requester_id,owner_id,resource_id,status,created_at,cancelled_at)
+     values ($1,$2,$3,'cancelled',now()-interval '10 days',now()-interval '8 days')`,
+    [user.rafi.id, user.mitu.id, await makeResource()],
+  );
+  // Delivered within 7d, unrated, window still open -> excluded
+  await q(
+    `insert into resource_requests(requester_id,owner_id,resource_id,status,created_at,responded_at,sent_at)
+     values ($1,$2,$3,'sent',now()-interval '2 days',now()-interval '1 day',now()-interval '1 day')`,
+    [user.rafi.id, user.mitu.id, await makeResource()],
+  );
+  let r = await call('mitu', 'GET', '/me/rating');
+  assert.equal(r.data.rated, 0);
+  assert.equal(r.data.status, 'Not rated yet');
+
+  // Late delivery (>7d), unrated, rating window STILL open -> stays 0
+  await q(
+    `insert into resource_requests(requester_id,owner_id,resource_id,status,created_at,responded_at,sent_at)
+     values ($1,$2,$3,'sent',now()-interval '10 days',now()-interval '2 days',now()-interval '2 days')`,
+    [user.rafi.id, user.mitu.id, await makeResource()],
+  );
+  // Rejected after 7d -> 0
+  await q(
+    `insert into resource_requests(requester_id,owner_id,resource_id,status,created_at,responded_at)
+     values ($1,$2,$3,'rejected',now()-interval '12 days',now()-interval '4 days')`,
+    [user.rafi.id, user.mitu.id, await makeResource()],
+  );
+  r = await call('mitu', 'GET', '/me/rating');
+  assert.equal(r.data.rated, 2);
+  assert.equal(r.data.pct, 0);
+  assert.equal(r.data.status, 'New sharer');
+
+  // Cancelled after 7d -> 0 (3rd eligible request from rafi)
+  await q(
+    `insert into resource_requests(requester_id,owner_id,resource_id,status,created_at,cancelled_at)
+     values ($1,$2,$3,'cancelled',now()-interval '15 days',now()-interval '7 days')`,
+    [user.rafi.id, user.mitu.id, await makeResource()],
+  );
+  r = await call('mitu', 'GET', '/me/rating');
+  assert.equal(r.data.rated, 3);
+  assert.equal(r.data.pct, 0);
+  assert.equal(r.data.status, 'Low reliability');
 });
 
 test('my activity: only mine, type and date filters, comment keeps its playlist', { skip }, async () => {
@@ -126,7 +239,7 @@ test('search puts a long good record above a single rating', { skip }, async () 
   for (const who of ['nadia', 'mitu']) await q('insert into user_resources(user_id, resource_id) values ($1,$2)', [user[who].id, resource]);
   await q('delete from blocks');
   const r = await call('rafi', 'GET', '/items/search?kind=book&q=order%20check');
-  // nadia has 2 of 3 right, mitu has points but no ratings
+  // nadia has pct 60 (3 requests), mitu has pct 0 (3 requests)
   assert.deepEqual(r.data.map((x: any) => x.username), [user.nadia.username, user.mitu.username], JSON.stringify(r.data));
 });
 

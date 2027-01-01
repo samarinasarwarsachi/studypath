@@ -1209,32 +1209,54 @@ a.card:hover {
   line-height: 1.35;
 }
 /* ---------- Profile page ---------- */
+html, body { overflow-x: hidden; }
 .profile-top {
   display: grid;
-  grid-template-columns: 1.35fr 0.95fr;
+  grid-template-columns: minmax(0, 2fr) minmax(270px, 1fr);
   gap: 16px;
   margin: 8px 0 16px;
+  align-items: stretch;
 }
+.profile-left { display:grid; align-content:start; gap:16px; min-width:0; }
 .profile-hero {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 26px;
-  padding: 26px 28px;
+  gap: 18px;
+  min-height:194px;
+  padding: 18px 20px;
   margin: 0;
   border: 1px solid var(--line);
 }
 .profile-avatar {
-  flex: 0 0 148px;
+  position: relative;
+  flex: 0 0 82px;
   min-width: 0;
   text-align: center;
 }
 .profile-avatar .avbig {
-  width: 122px;
-  height: 122px;
-  font-size: 56px;
+  width:64px;
+  height:64px;
+  font-size:28px;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.16);
 }
+.profile-avatar-camera {
+  position:absolute;
+  right:0;
+  bottom:2px;
+  display:grid;
+  width:36px;
+  height:36px;
+  place-items:center;
+  border:3px solid var(--mbox);
+  border-radius:50%;
+  background:var(--pill);
+  color:var(--tx);
+  box-shadow:0 5px 12px rgba(0,0,0,.12);
+  cursor:pointer;
+  overflow:hidden;
+}
+.profile-avatar-camera svg { width:16px; height:16px; }
 .avatar-crop-window {
   width: min(280px, 72vw);
   aspect-ratio: 1;
@@ -1282,7 +1304,7 @@ a.card:hover {
 }
 .profile-hero-info h1 {
   margin: 0 0 4px;
-  font-size: clamp(22px, 2.5vw, 28px);
+  font-size: 18px;
   line-height: 1.15;
   overflow-wrap: anywhere;
 }
@@ -1290,13 +1312,13 @@ a.card:hover {
 .profile-email {
   margin: 2px 0;
   color: var(--ink2);
-  font-size: 13.5px;
+  font-size:12px;
 }
 .profile-bio {
   max-width: 560px;
-  margin: 12px 0 16px;
-  font-size: 14px;
-  line-height: 1.5;
+  margin: 8px 0 10px;
+  font-size:12.5px;
+  line-height:1.45;
 }
 .profile-actions-row {
   display: grid;
@@ -1664,7 +1686,8 @@ a.card:hover {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 18px 16px;
+  min-height:64px;
+  padding:12px 16px;
   border-radius: 18px;
   border: 1px solid rgba(255, 255, 255, 0.2);
   background: linear-gradient(145deg, var(--tile), var(--tile2));
@@ -1848,14 +1871,15 @@ a.card:hover {
 
 /* ---------- Messages-style Search Pill on Welcome Page ---------- */
 .home-search-pill {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
   background: var(--mbox);
   border: 1.5px solid var(--line);
   border-radius: 999px;
-  padding: 0 14px;
-  margin: 0 0 22px;
+  padding: 5px 6px 5px 16px;
+  margin: 0 0 12px;
   color: var(--ink);
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
@@ -1875,21 +1899,56 @@ a.card:hover {
   background: transparent !important;
   box-shadow: none !important;
   outline: none !important;
-  padding: 11px 0;
+  padding: 7px 0;
   border-radius: 0;
   font-size: 14px;
 }
-.home-search-pill button {
-  display: flex;
+.home-search-pill__clear {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
   border: 0;
   background: none;
-  color: var(--ink);
+  color: var(--ink2);
   cursor: pointer;
-  padding: 4px;
+  padding: 0;
   border-radius: 50%;
+  transition: background 0.15s ease, color 0.15s ease;
 }
-.home-search-pill button:hover {
+.home-search-pill__clear:hover {
   background: var(--soft);
+  color: var(--ink);
+}
+.home-search-pill__submit {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--pill);
+  color: #fff;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.15s ease, filter 0.15s ease;
+}
+.home-search-pill__submit:hover:not(:disabled) {
+  background: var(--pill-hover, var(--pill));
+  filter: brightness(1.05);
+}
+.home-search-pill__submit:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.home-search-pill__submit:disabled {
+  opacity: 0.65;
+  cursor: default;
 }
 .home-search-pill:focus-within {
   border-color: var(--pill);
@@ -1897,7 +1956,7 @@ a.card:hover {
 }
 /* ---------- Inline Messages-style Search Results ---------- */
 .home-search-results {
-  margin: -8px 0 20px;
+  margin: 0 0 20px;
   padding: 14px 16px 16px;
   border: 1px solid var(--card-border, var(--line));
   border-radius: 20px;

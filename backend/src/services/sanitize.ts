@@ -258,3 +258,16 @@ export function sanitizeNoteHtml(dirtyHtml: string): string {
 
   return sanitizeHtml(dirtyHtml, NOTE_SANITIZE_OPTIONS);
 }
+
+export function noteImageFileIds(html: string): number[] {
+  if (!html) return [];
+  const ids = new Set<number>();
+  for (const tag of html.match(/<img\b[^>]*>/gi) ?? []) {
+    const match = tag.match(/\bdata-file-id\s*=\s*(?:"([^"]+)"|'([^']+)')/i);
+    const raw = match?.[1] ?? match?.[2];
+    if (!raw || !/^\d+$/.test(raw)) continue;
+    const id = Number(raw);
+    if (Number.isSafeInteger(id) && id > 0) ids.add(id);
+  }
+  return [...ids];
+}

@@ -22,14 +22,28 @@ type Page = { items: Item[]; total: number; next_offset: number | null };
 
 const TABS = [["all", "All"], ["comment", "Comments"], ["question", "Questions"], ["answer", "Answers"]] as const;
 
-/** YYYY-MM-DD in the browser's own time zone. */
-const isoDay = (date: Date) =>
-  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+const dhakaParts = (date = new Date()) => {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Dhaka",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  const value = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((part) => part.type === type)?.value || "";
+  return { year: Number(value("year")), month: Number(value("month")), day: Number(value("day")) };
+};
 
-const daysAgo = (count: number) => {
-  const date = new Date();
-  date.setDate(date.getDate() - count);
-  return isoDay(date);
+/** YYYY-MM-DD in Asia/Dhaka, for date inputs and quick presets. */
+const dhakaIsoDay = (date = new Date()) => {
+  const { year, month, day } = dhakaParts(date);
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+};
+
+const daysAgoDhaka = (count: number) => {
+  const { year, month, day } = dhakaParts();
+  const shifted = new Date(Date.UTC(year, month - 1, day - count));
+  return `${shifted.getUTCFullYear()}-${String(shifted.getUTCMonth() + 1).padStart(2, "0")}-${String(shifted.getUTCDate()).padStart(2, "0")}`;
 };
 
 const linkTo = (item: Item) => {
@@ -76,10 +90,15 @@ export function MyActivity() {
     load(0);
   }, [load, invalid]);
 
-  const preset = (start: string) => { setFrom(start); setTo(start ? isoDay(new Date()) : ""); };
+  const preset = (start: string) => { setFrom(start); setTo(start ? dhakaIsoDay() : ""); };
+  const todayDhaka = dhakaIsoDay();
+  const is7Days = from === daysAgoDhaka(6) && to === todayDhaka;
+  const is30Days = from === daysAgoDhaka(29) && to === todayDhaka;
   const days = new Map<string, Item[]>();
   for (const item of page?.items ?? []) {
-    const key = new Date(item.created_at).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+    const key = new Intl.DateTimeFormat("en-GB", {
+      day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Dhaka",
+    }).format(new Date(item.created_at));
     days.set(key, [...(days.get(key) ?? []), item]);
   }
 
@@ -87,7 +106,7 @@ export function MyActivity() {
     <section className="card activity" aria-label="My Activity">
       <header className="activity__head">
         <h2>My Activity</h2>
-        {page && <small>{page.total} item{page.total === 1 ? "" : "s"}</small>}
+        {page && <span className="profile-count-pill">{page.total} item{page.total === 1 ? "" : "s"}</span>}
       </header>
 
       <div className="activity__filters">
@@ -97,11 +116,17 @@ export function MyActivity() {
           ))}
         </div>
         <div className="activity__dates">
-          <label>From <input type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} /></label>
-          <label>To <input type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} /></label>
-          <button type="button" className="activity__quick" onClick={() => preset(daysAgo(6))}>Last 7 days</button>
-          <button type="button" className="activity__quick" onClick={() => preset(daysAgo(29))}>Last 30 days</button>
-          {(from || to) && <button type="button" className="activity__quick" onClick={() => preset("")}>Clear</button>}
+          <label className="activity__datebox">
+            <span>From</span>
+            <input type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} />
+          </label>
+          <label className="activity__datebox">
+            <span>To</span>
+            <input type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} />
+          </label>
+          <button type="button" className={`activity__quick${is7Days ? " is-active" : ""}`} onClick={() => preset(daysAgoDhaka(6))}>Last 7 days</button>
+          <button type="button" className={`activity__quick${is30Days ? " is-active" : ""}`} onClick={() => preset(daysAgoDhaka(29))}>Last 30 days</button>
+          {(from || to) && <button type="button" className="activity__quick activity__clear" onClick={() => preset("")}>Clear</button>}
         </div>
       </div>
 
@@ -133,7 +158,9 @@ export function MyActivity() {
                     <small>
                       {[item.course_title, item.video_title].filter(Boolean).join(" › ") || "Lecture no longer available"}
                       {" · "}
-                      {new Date(item.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
+                      {new Intl.DateTimeFormat([], {
+                        hour: "numeric", minute: "2-digit", timeZone: "Asia/Dhaka",
+                      }).format(new Date(item.created_at))}
                       {item.pending && " · Waiting to be checked"}
                     </small>
                   </span>

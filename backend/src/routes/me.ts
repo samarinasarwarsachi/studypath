@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { prepareStorageAccountCleanup } from '../services/storage-account-cleanup.js';
 import { Router } from 'express';
-import { one, query, tx } from '../db.js';
+import { one, query, rows, tx } from '../db.js';
 import { wrap, bad, notFound } from '../middleware/errors.js';
 import { limit, byUser } from '../middleware/limits.js';
 import * as v from '../middleware/validate.js';
@@ -72,14 +72,33 @@ export default function meRoutes({ auth, storage }: Pick<AppDependencies, 'auth'
   };
 
   r.get('/me', wrap(async (req, res) => {
-    const [streak, data] = await Promise.all([
+    const [streak, data, week] = await Promise.all([
       query(TOUCH_STREAK, [req.user.id]),
       profile(req.user.id, storage),
+      rows(
+        `with p as (
+           select (now() at time zone timezone)::date as today
+             from user_profiles where user_id = $1
+         ),
+         week as (
+           select today - (((extract(dow from today)::int + 6) % 7))::int + i as activity_date
+             from p cross join generate_series(0,6) i
+         )
+         select w.activity_date,
+                exists (
+                  select 1 from user_activity_days a
+                   where a.user_id = $1 and a.activity_date = w.activity_date
+                ) as active
+           from week w
+          order by w.activity_date`,
+        [req.user.id],
+      ),
     ]);
     if (data && streak.rows[0]) {
       data.streak = streak.rows[0].streak_current;
       data.streak_best = streak.rows[0].streak_best;
     }
+    if (data) data.streak_week = week.map((day: any) => !!day.active);
     res.json(data);
   }));
 // Check username availability while editing profile

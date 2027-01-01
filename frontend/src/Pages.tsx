@@ -331,6 +331,9 @@ export function Home({ me }: { me: any }) {
   const [busyReqKey, setBusyReqKey] = useState<string | null>(null);
   const [searchMsg, setSearchMsg] = useState("");
   const [searchErr, setSearchErr] = useState("");
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const searchReqId = useRef(0);
+  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [busyTodoId, setBusyTodoId] = useState<number | null>(null);
   const [recentReads, setRecentReads] = useState<RecentReadEntry[]>(() => getRecentReads());
 
@@ -393,53 +396,87 @@ export function Home({ me }: { me: any }) {
       api(
         "/items/search?" +
           new URLSearchParams({ kind, q: searchTerm }).toString(),
-      )
-        .then((r) => L(r).map((x: any) => ({ ...x, kind })))
-        .catch((): any[] => []);
+      ).then((r) => L(r).map((x: any) => ({ ...x, kind })));
 
-    const [b, p] = await Promise.all([
-      filterKind === "paper" ? Promise.resolve([]) : look("book"),
-      filterKind === "book" ? Promise.resolve([]) : look("paper"),
-    ]);
-    return [...b, ...p];
+    const targets: ("book" | "paper")[] =
+      filterKind === "paper"
+        ? ["paper"]
+        : filterKind === "book"
+          ? ["book"]
+          : ["book", "paper"];
+
+    const settled = await Promise.allSettled(targets.map(look));
+    const found: any[] = [];
+    const failures: string[] = [];
+    for (const s of settled) {
+      if (s.status === "fulfilled") found.push(...s.value);
+      else failures.push(msgOf(s.reason));
+    }
+    if (failures.length === settled.length) {
+      throw new Error(failures[0] || "Could not search right now.");
+    }
+    return found;
   };
 
   useEffect(() => {
+    if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
     if (term.length < 2 || !isBackendSearchKind) {
+      searchReqId.current++;
       setHolders([]);
       setSearching(false);
       return;
     }
 
-    let live = true;
+    const reqId = ++searchReqId.current;
     setSearching(true);
-    const timer = setTimeout(async () => {
+    setSearchErr("");
+    searchTimerRef.current = setTimeout(async () => {
       try {
         const found = await searchItems(term, kindF);
-        if (live) setHolders(found);
+        if (reqId === searchReqId.current) setHolders(found);
+      } catch (err) {
+        if (reqId === searchReqId.current) {
+          setHolders([]);
+          setSearchErr(msgOf(err));
+        }
       } finally {
-        if (live) setSearching(false);
+        if (reqId === searchReqId.current) setSearching(false);
       }
     }, 300);
 
     return () => {
-      live = false;
-      clearTimeout(timer);
+      if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
     };
   }, [term, kindF, isBackendSearchKind]);
 
   const onSearch = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (term.length < 2 || !isBackendSearchKind) {
+    if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+    setSearchMsg("");
+    if (term.length < 2) {
       setHolders([]);
+      setSearchErr(term.length === 0 ? "Type a book, paper, or topic to search." : "Type at least 2 characters to search.");
+      searchInputRef.current?.focus();
       return;
     }
+    if (!isBackendSearchKind) {
+      setHolders([]);
+      setSearchErr("");
+      return;
+    }
+    const reqId = ++searchReqId.current;
     setSearching(true);
+    setSearchErr("");
     try {
       const found = await searchItems(term, kindF);
-      setHolders(found);
+      if (reqId === searchReqId.current) setHolders(found);
+    } catch (err) {
+      if (reqId === searchReqId.current) {
+        setHolders([]);
+        setSearchErr(msgOf(err));
+      }
     } finally {
-      setSearching(false);
+      if (reqId === searchReqId.current) setSearching(false);
     }
   };
 
@@ -452,6 +489,7 @@ export function Home({ me }: { me: any }) {
         tier: string;
         rated: number;
         pct: number | null;
+        status: string | null;
         items: any[];
       }
     >();
@@ -463,6 +501,7 @@ export function Home({ me }: { me: any }) {
         tier: h.tier,
         rated: h.rated_count ?? 0,
         pct: h.accuracy_pct ?? null,
+        status: h.reliability_status ?? null,
         items: [] as any[],
       };
       entry.items.push(h);
@@ -593,31 +632,43 @@ export function Home({ me }: { me: any }) {
       >
         <Icon n="search" s={18} />
         <input
+          ref={searchInputRef}
           value={q}
           placeholder="Find members by book, paper or topic"
           aria-label="Find members by the books and research papers they have"
           onChange={(e) => {
             setQ(e.target.value);
+            setSearchErr("");
             if (!e.target.value.trim()) {
               setSearchMsg("");
-              setSearchErr("");
             }
           }}
         />
         {q && (
           <button
             type="button"
+            className="home-search-pill__clear"
             aria-label="Clear search"
             onClick={() => {
+              if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+              searchReqId.current++;
               setQ("");
               setHolders([]);
+              setSearching(false);
               setSearchMsg("");
               setSearchErr("");
+              searchInputRef.current?.focus();
             }}
           >
             <Icon n="x" s={16} />
           </button>
         )}
+        <button
+          type="submit"
+          className="home-search-pill__submit"
+        >
+          {searching ? "Searching…" : "Search"}
+        </button>
       </form>
 
       {/* Always-visible Search Results Box */}
@@ -687,7 +738,7 @@ export function Home({ me }: { me: any }) {
                       <div className="home-hold__who">
                         <b><Link to={`/users/${encodeURIComponent(o.username)}`}>{o.username}</Link></b>
                         <span>
-                          <Reliability pct={o.pct} rated={o.rated} />
+                          <Reliability pct={o.pct} rated={o.rated} status={o.status} />
                         </span>
                       </div>
                       <button
@@ -1210,6 +1261,11 @@ export function Profile({
 
   const streak = Number(me.streak || 0);
   const streakBest = Number(me.streak_best ?? streak);
+  const streakWeek = Array.isArray(me.streak_week) && me.streak_week.length === 7
+    ? me.streak_week.map((active: unknown) => !!active)
+    : null;
+  const totalLibraryItems =
+    L(myCourses).length + L(myBooks).length + L(myPapers).length + L(myNotes).length;
   const library = [
     {
       title: "My Courses",
@@ -1250,91 +1306,79 @@ export function Profile({
   ];
 
   return (
-    <div>
+    <div className="profile-view">
       <div className="profile-top">
-        <div className="card profile-hero">
-          <div className="profile-avatar">
-            <div className="avbig">
-              {me.avatar_url && failedAvatarUrl !== me.avatar_url ? (
-                <img
-                  src={me.avatar_url}
-                  alt="Profile"
-                  onError={() => {
-                    setFailedAvatarUrl(me.avatar_url);
-                    onAvatarError?.(me.avatar_url);
+        <div className="profile-left">
+          <div className="card profile-hero profile-hero--own">
+            <div className="profile-hero__head">
+              <div className="profile-avatar">
+                <div className="avbig">
+                  {me.avatar_url && failedAvatarUrl !== me.avatar_url ? (
+                    <img
+                      src={me.avatar_url}
+                      alt="Profile"
+                      onError={() => {
+                        setFailedAvatarUrl(me.avatar_url);
+                        onAvatarError?.(me.avatar_url);
+                      }}
+                    />
+                  ) : (
+                    <span>{(me.full_name || me.username || "?").slice(0, 1).toUpperCase()}</span>
+                  )}
+                </div>
+                <label className="profile-avatar-camera avatar-upload" aria-label={busy ? "Uploading profile photo" : "Change profile photo"}>
+                  {busy ? <Dots /> : (
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M4 7h3l2-2h6l2 2h3v12H4z" />
+                      <circle cx="12" cy="13" r="3" />
+                    </svg>
+                  )}
+                  <input
+                    type="file"
+                    accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                    disabled={busy}
+                    onChange={(e) => {
+                      selectAvatarFile(e.target.files?.[0]);
+                      e.currentTarget.value = "";
+                    }}
+                  />
+                </label>
+                <MultipartUploadStatus
+                  progress={multipart.progress}
+                  paused={multipart.paused}
+                  onPause={multipart.pause}
+                  onResume={multipart.resume}
+                  onCancel={() => {
+                    void multipart.cancel().catch((e) =>
+                      setEr(e instanceof Error ? e.message : "Could not cancel avatar upload"),
+                    );
                   }}
                 />
-              ) : (
-                <span>
-                  {(me.full_name || me.username || "?")
-                    .slice(0, 1)
-                    .toUpperCase()}
-                </span>
-              )}
-            </div>
+              </div>
 
-            <label className="pill alt sm avatar-upload">
-              {busy ? <span>Uploading<Dots /></span> : "Change Photo"}
-              <input
-                type="file"
-                accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
-                disabled={busy}
-                onChange={(e) => {
-                  selectAvatarFile(e.target.files?.[0]);
-                  e.currentTarget.value = "";
-                }}
-              />
-            </label>
+              <div className="profile-hero__identity">
+                <h1>{me.full_name || me.username}</h1>
+                <p className="profile-handle-row">
+                  <span className="profile-username">@{me.username}</span>
+                  {me.email && (
+                    <>
+                      <span className="profile-meta-dot" aria-hidden="true">·</span>
+                      <span className="profile-email">{me.email}</span>
+                    </>
+                  )}
+                </p>
+              </div>
 
-            <MultipartUploadStatus
-              progress={multipart.progress}
-              paused={multipart.paused}
-              onPause={multipart.pause}
-              onResume={multipart.resume}
-              onCancel={() => {
-                void multipart
-                  .cancel()
-                  .catch((e) =>
-                    setEr(
-                      e instanceof Error
-                        ? e.message
-                        : "Could not cancel avatar upload",
-                    ),
-                  );
-              }}
-            />
-          </div>
-
-          <div className="profile-hero-info">
-            <h1>{me.full_name || me.username}</h1>
-            <p className="profile-username">@{me.username}</p>
-            <p className="profile-email">{me.email}</p>
-
-            <p className="profile-bio">
-              {me.bio ||
-                "No bio added yet. Add a short summary of your study focuses and academic goals."}
-            </p>
-
-            <div className="profile-actions-row">
-              <span className="profile-chip">{me.status || "Studying"}</span>
-              <button type="button" role="switch" aria-checked={!!me.sharing} aria-label={`Resource sharing is ${me.sharing ? "on" : "off"}. Click to turn it ${me.sharing ? "off" : "on"}.`} title={`Click to turn sharing ${me.sharing ? "off" : "on"}`} className={`profile-chip profile-share-chip${me.sharing ? " is-on" : ""}`} onClick={() => changeSharing(!me.sharing)}>
-                <span>Sharing</span>
-                <span className="profile-share-state">{me.sharing ? "ON" : "OFF"}</span>
-                <span className="profile-switch-track" aria-hidden="true"><i /></span>
-              </button>
               <button
                 type="button"
-                className="pill sm"
+                className="profile-edit-btn"
                 onClick={() => {
                   setEr("");
                   setF({
                     full_name: me.full_name || "",
                     username: me.username || "",
                     bio: me.bio || "",
-                    status:
-                      me.status === "Open For Research"
-                        ? "Open For Research"
-                        : "Not Open For Research",
+                    status: me.status === "Open For Research" ? "Open For Research" : "Not Open For Research",
                   });
                   setEd(true);
                 }}
@@ -1342,6 +1386,55 @@ export function Profile({
                 Edit Profile
               </button>
             </div>
+
+            <p className="profile-bio">
+              {me.bio || "No bio added yet. Add a short summary of your study focuses and academic goals."}
+            </p>
+
+            <div className="profile-actions-row">
+              <span className={`profile-chip${me.status === "Open For Research" ? " is-research" : ""}`}>
+                {me.status || "Studying"}
+              </span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={!!me.sharing}
+                aria-label={`Resource sharing is ${me.sharing ? "on" : "off"}. Click to turn it ${me.sharing ? "off" : "on"}.`}
+                title={`Click to turn sharing ${me.sharing ? "off" : "on"}`}
+                className={`profile-chip profile-share-chip${me.sharing ? " is-on" : ""}`}
+                onClick={() => changeSharing(!me.sharing)}
+              >
+                <span>Sharing</span>
+                <span className="profile-share-state">{me.sharing ? "ON" : "OFF"}</span>
+                <span className="profile-switch-track" aria-hidden="true"><i /></span>
+              </button>
+            </div>
+          </div>
+
+          <div className="card profile-streak">
+            <div className="profile-streak__summary">
+              <span className="profile-streak__flame" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M12 22c4 0 7-3 7-7 0-4.5-3.5-7.5-5-11-.5 2-2 3.5-3 4-.2-1.8-1-3.5-2.5-5C7.5 6.5 5 10 5 15c0 4 3 7 7 7Z" />
+                  <path d="M12 22c1.7 0 3-1.3 3-3 0-1.8-1.3-3-3-5-1.7 2-3 3.2-3 5 0 1.7 1.3 3 3 3Z" />
+                </svg>
+              </span>
+              <div>
+                <b>{streak} day{streak === 1 ? "" : "s"}</b>
+                <span>Current streak</span>
+              </div>
+            </div>
+            <div className="profile-streak__week" aria-label={streakWeek ? "Weekly study activity" : "Weekly activity unavailable"}>
+              {["M","T","W","T","F","S","S"].map((label, index) => (
+                <span key={`${label}-${index}`} className={streakWeek?.[index] ? "is-active" : ""}>
+                  <i />
+                  <small>{label}</small>
+                </span>
+              ))}
+            </div>
+            {streakWeek
+              ? <small className="profile-streak__best">Best: {streakBest} day{streakBest === 1 ? "" : "s"}</small>
+              : <small className="profile-streak__best">Weekly history unavailable · Best: {streakBest} day{streakBest === 1 ? "" : "s"}</small>}
           </div>
         </div>
 
@@ -1350,14 +1443,13 @@ export function Profile({
 
       <Err e={er} />
 
-      <div className="card profile-streak">
-        <b>{streak} day{streak === 1 ? "" : "s"}</b>
-        <span>Current streak</span>
-        <small>Best: {streakBest} day{streakBest === 1 ? "" : "s"}</small>
-      </div>
-
       <section className="profile-library">
-        <h2>My Library</h2>
+        <div className="profile-library__head">
+          <h2>My Library</h2>
+          <span className="profile-count-pill">
+            {totalLibraryItems} item{totalLibraryItems === 1 ? "" : "s"}
+          </span>
+        </div>
         <div className="profile-lib-grid">
           {library.map((item) => (
             <Link key={item.to} className="profile-lib-card" to={item.to}>
@@ -1366,7 +1458,7 @@ export function Profile({
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
-                  strokeWidth="2"
+                  strokeWidth="1.9"
                   strokeLinecap="round"
                   strokeLinejoin="round"
                 >
@@ -1378,6 +1470,11 @@ export function Profile({
               <span className="profile-lib-meta">
                 <b>{item.title}</b>
                 <small>{item.count}</small>
+              </span>
+              <span className="profile-lib-go" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="m9 6 6 6-6 6" />
+                </svg>
               </span>
             </Link>
           ))}
