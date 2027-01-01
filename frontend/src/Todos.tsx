@@ -3,8 +3,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Dots } from './Dots';
 import { api, useLoad } from './api';
 import { ActionMenu, Dropdown, type DropdownOption } from './Dropdown';
+import { Icon } from './icons';
 import { Err, L, LoadError, Modal, Okay, msgOf } from './shared';
 import { TodoCalendar } from './TodoCalendar';
+import './books.css'; // same search bar + sort dropdown look as the Notes page
 import './todos.css';
 
 type SidebarView = 'today' | 'upcoming' | 'overdue' | 'personal' | 'all' | 'completed' | 'calendar';
@@ -34,8 +36,8 @@ export type TodoTask = {
 };
 
 const SORT_OPTIONS: DropdownOption[] = [
-  { value: 'due', label: 'Due soonest' },
   { value: 'recent', label: 'Recently added' },
+  { value: 'due', label: 'Due soon' },
 ];
 
 const REMINDER_PRESETS = [
@@ -252,7 +254,7 @@ function TaskFormModal({
           <label htmlFor="td-desc">Notes (optional)</label>
           <textarea
             id="td-desc"
-            rows={2}
+            rows={4}
             maxLength={2000}
             placeholder="Questions 1–12, page 88…"
             value={description}
@@ -442,14 +444,14 @@ function TaskDetailsModal({
   task,
   todayIso,
   onClose,
-  onToggle,
+  onComplete,
   onEdit,
   onDelete,
 }: {
   task: TodoTask;
   todayIso: string;
   onClose: () => void;
-  onToggle: () => void;
+  onComplete: () => void;
   onEdit: () => void;
   onDelete: () => void;
 }) {
@@ -512,15 +514,19 @@ function TaskDetailsModal({
       </div>
 
       <div className="td-modal-acts">
-        <button type="button" className="pill alt" onClick={onEdit}>
-          Edit
-        </button>
+        {!task.done && (
+          <button type="button" className="pill alt" onClick={onEdit}>
+            Edit
+          </button>
+        )}
         <button type="button" className="pill danger" onClick={onDelete}>
           Delete
         </button>
-        <button type="button" className="pill" onClick={onToggle}>
-          {task.done ? 'Mark Pending' : 'Mark Complete'}
-        </button>
+        {!task.done && (
+          <button type="button" className="pill" onClick={onComplete}>
+            Mark Complete
+          </button>
+        )}
       </div>
     </Modal>
   );
@@ -530,14 +536,14 @@ function TaskDetailsModal({
 function TaskRow({
   task,
   todayIso,
-  onToggle,
+  onComplete,
   onOpen,
   onEdit,
   onDelete,
 }: {
   task: TodoTask;
   todayIso: string;
-  onToggle: () => void;
+  onComplete: () => void;
   onOpen: () => void;
   onEdit: () => void;
   onDelete: () => void;
@@ -552,11 +558,12 @@ function TaskRow({
       <button
         type="button"
         className={`td-check${task.done ? ' is-checked' : ''}`}
-        aria-label={task.done ? `Mark "${task.text}" pending` : `Mark "${task.text}" complete`}
+        aria-label={task.done ? `"${task.text}" is completed` : `Mark "${task.text}" complete`}
         aria-pressed={task.done}
+        disabled={task.done}
         onClick={e => {
           e.stopPropagation();
-          onToggle();
+          onComplete();
         }}
       >
         {task.done ? '✓' : ''}
@@ -585,8 +592,12 @@ function TaskRow({
             name={task.text}
             actions={[
               { label: 'Task details', onClick: onOpen },
-              { label: 'Edit task', onClick: onEdit },
-              { label: task.done ? 'Mark pending' : 'Mark complete', onClick: onToggle },
+              ...(task.done
+                ? []
+                : [
+                    { label: 'Edit task', onClick: onEdit },
+                    { label: 'Mark complete', onClick: onComplete },
+                  ]),
               { label: 'Delete', onClick: onDelete, danger: true },
             ]}
           />
@@ -783,12 +794,13 @@ export function Todos({ me }: { me?: any }) {
     };
   }, [filteredTasks, view, todayIso]);
 
-  const toggleDone = async (task: TodoTask) => {
+  const completeTask = async (task: TodoTask) => {
+    if (task.done) return;
     setMsg('');
     try {
       const updated = await api<TodoTask>('/todos/' + task.id, {
         method: 'PATCH',
-        body: { done: !task.done },
+        body: { done: true },
       });
       if (detailTask?.id === task.id) setDetailTask(updated);
       refreshAll();
@@ -878,14 +890,14 @@ export function Todos({ me }: { me?: any }) {
               </div>
 
               <div className="td-header__controls">
-                <div className="td-search-pill">
+                <div className="search bk-search">
                   <input
                     aria-label="Search tasks"
-                    placeholder="Search tasks"
+                    placeholder="Search tasks…"
                     value={q}
                     onChange={e => setQ(e.target.value)}
                   />
-                  {q && (
+                  {q ? (
                     <button
                       type="button"
                       className="search-clear"
@@ -894,17 +906,19 @@ export function Todos({ me }: { me?: any }) {
                     >
                       ×
                     </button>
+                  ) : (
+                    <span aria-hidden="true"><Icon n="search" s={17} /></span>
                   )}
                 </div>
 
-                <div className="td-sortseg" role="group" aria-label="Sort tasks">
-                  {([['due', 'Due soon'], ['recent', 'Recently added']] as const).map(([value, label]) => (
-                    <button key={value} type="button" className={sort === value ? 'on' : ''}
-                      aria-pressed={sort === value} onClick={() => setSort(value)}>
-                      {label}
-                    </button>
-                  ))}
-                </div>
+                <Dropdown
+                  variant="pill"
+                  className="bk-sort"
+                  label="Sort tasks"
+                  value={sort}
+                  options={SORT_OPTIONS}
+                  onChange={v => setSort(v as TaskSort)}
+                />
               </div>
             </header>
 
@@ -927,7 +941,7 @@ export function Todos({ me }: { me?: any }) {
                   key={task.id}
                   task={task}
                   todayIso={todayIso}
-                  onToggle={() => { void toggleDone(task); }}
+                  onComplete={() => { void completeTask(task); }}
                   onOpen={() => setDetailTask(task)}
                   onEdit={() => setFormModal({ open: true, task })}
                   onDelete={() => { void deleteTask(task); }}
@@ -946,6 +960,7 @@ export function Todos({ me }: { me?: any }) {
 
             {/* Grouped Task List */}
             {!loading && sections.length === 0 ? (
+              <div className="td-empty-wrap">
               <div className="td-empty">
                 <h3>{tasks.length === 0 ? 'Nothing on your list yet' : 'No tasks in this view'}</h3>
                 <p>
@@ -956,6 +971,7 @@ export function Todos({ me }: { me?: any }) {
                 <button type="button" className="pill td-create-btn" onClick={() => openCreate()}>
                   Create A New Schedule
                 </button>
+              </div>
               </div>
             ) : (
               <div className="td-groups">
@@ -970,7 +986,7 @@ export function Todos({ me }: { me?: any }) {
                           key={task.id}
                           task={task}
                           todayIso={todayIso}
-                          onToggle={() => { void toggleDone(task); }}
+                          onComplete={() => { void completeTask(task); }}
                           onOpen={() => setDetailTask(task)}
                           onEdit={() => setFormModal({ open: true, task })}
                           onDelete={() => { void deleteTask(task); }}
@@ -1019,7 +1035,7 @@ export function Todos({ me }: { me?: any }) {
           task={detailTask}
           todayIso={todayIso}
           onClose={() => setDetailTask(null)}
-          onToggle={() => { void toggleDone(detailTask); }}
+          onComplete={() => { void completeTask(detailTask); }}
           onEdit={() => {
             const target = detailTask;
             setDetailTask(null);

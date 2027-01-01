@@ -888,12 +888,12 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
     const b = req.body ?? {};
     const hasFields = Object.keys(b).length > 0;
 
-    // Empty PATCH body toggles completion (backward-compatible with simple checkbox calls)
+    // Empty PATCH body marks the task complete (backward-compatible with simple checkbox calls)
     if (!hasFields && req.method === 'PATCH') {
       const toggled = await one(
         `update todo_tasks
-            set is_done = not is_done,
-                completed_at = case when not is_done then now() else null end
+            set is_done = true,
+                completed_at = coalesce(completed_at, now())
           where id = $1 and user_id = $2
           returning id, is_done as done, completed_at`,
         [taskId, req.user.id],
@@ -926,7 +926,8 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
     let nextDone = cur.is_done;
     if (b.done !== undefined) {
       if (typeof b.done !== 'boolean') bad('done must be true or false');
-      nextDone = b.done;
+      // Completion is one-way: a finished task can't go back to pending.
+      nextDone = cur.is_done || b.done;
     }
 
     const nextReminderEnabled = b.reminder_enabled !== undefined
