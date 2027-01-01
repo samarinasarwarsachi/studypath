@@ -6,7 +6,6 @@
  *  • Sticky Toolbar with all formatting controls
  *  • Tiptap StarterKit + Underline + TextStyle + Color + Highlight + TextAlign
  *    + FontSize + Placeholder + Link + TaskList + Table + NoteImage
- *  • Can insert the current profile photo by attaching its existing file record
  *  • Image upload: toolbar file picker, drag-and-drop onto paper, clipboard paste
  *    – Shows inline "Uploading…" placeholder; error toast on failure
  *    – Stores <img data-file-id="N"> in content; signed URLs are refreshed on load
@@ -18,7 +17,6 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Dots } from "./Dots";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { useEditor, EditorContent } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
@@ -167,16 +165,6 @@ async function uploadImage(
   });
 }
 
-/** Reuse an already-uploaded image and let the API add this user's Note reference. */
-async function attachExistingImage(
-  fileId: number | string,
-): Promise<{ id: number; url: string | null; state: "available" | "unavailable" }> {
-  return api<{ id: number; url: string | null; state: "available" | "unavailable" }>("/notes/images", {
-    method: "POST",
-    body: { file_id: fileId },
-  });
-}
-
 async function refreshImageUrl(
   editor: NonNullable<ReturnType<typeof useEditor>>,
   fileId: string,
@@ -253,7 +241,7 @@ function Skeleton() {
 
 // ─── Main component ───────────────────────────────────────────────────────────
 
-export default function NoteEditor({ avatarFileId = null }: { avatarFileId?: number | string | null }) {
+export default function NoteEditor() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const location = useLocation();
@@ -379,18 +367,6 @@ export default function NoteEditor({ avatarFileId = null }: { avatarFileId?: num
   }, [editor]);
 
   const imagePollControllers = useRef(new Set<AbortController>());
-  const imageOperationQueue = useRef<Promise<void>>(Promise.resolve());
-  const withImageOperationQueue = useCallback(async (operation: () => Promise<void>) => {
-    const previous = imageOperationQueue.current;
-    let release!: () => void;
-    imageOperationQueue.current = new Promise<void>(resolve => { release = resolve; });
-    await previous;
-    try {
-      await operation();
-    } finally {
-      release();
-    }
-  }, []);
   const startImageUrlRefresh = useCallback((targetEditor: NonNullable<typeof editor>, fileId: string) => {
     const controller = new AbortController();
     imagePollControllers.current.add(controller);
@@ -597,8 +573,6 @@ export default function NoteEditor({ avatarFileId = null }: { avatarFileId?: num
         /^image\/(png|jpeg|gif|webp)$/.test(f.type),
       );
       if (!imageFiles.length) return;
-      await withImageOperationQueue(async () => {
-      if (isLocked) return;
       setImgError("");
       setUploading((n) => n + 1);
 
@@ -685,9 +659,9 @@ export default function NoteEditor({ avatarFileId = null }: { avatarFileId?: num
           setImgError(err?.message || `Failed to upload "${file.name}"`);
         }
       }
-      });
+      setUploading((n) => n - 1);
     },
-    [isLocked, markDirty, multipart.upload, startImageUrlRefresh, withImageOperationQueue],
+    [isLocked, markDirty, multipart.upload, startImageUrlRefresh],
   );
 
   // "3 / 10" badge while scrolling
@@ -701,57 +675,6 @@ export default function NoteEditor({ avatarFileId = null }: { avatarFileId?: num
     window.clearTimeout(pageTimer.current);
     pageTimer.current = window.setTimeout(() => setScrollPage(null), 1200);
   };
-
-  const handleInsertProfilePhoto = useCallback(async () => {
-    if (isLocked || !avatarFileId) return;
-
-    await withImageOperationQueue(async () => {
-      if (isLocked || !avatarFileId) return;
-      const ed = editorRef.current;
-      if (!ed) return;
-
-      setImgError("");
-      ed.chain().focus().insertContent(
-        '<p><em class="ne-img-uploading">Adding profile photo…</em></p>'
-      ).run();
-
-      const removePlaceholder = (target: NonNullable<typeof editorRef.current>) => {
-        const { tr, doc } = target.state;
-        doc.descendants((node, pos) => {
-          if (node.type.name === "paragraph" && node.firstChild?.text === "Adding profile photo…") {
-            tr.delete(pos, pos + node.nodeSize);
-          }
-        });
-        target.view.dispatch(tr);
-      };
-
-      try {
-        const { id: fileId, url } = await attachExistingImage(avatarFileId);
-        const activeEditor = editorRef.current;
-        if (!activeEditor || activeEditor.isDestroyed) return;
-
-        removePlaceholder(activeEditor);
-        activeEditor.chain().focus().insertContent({
-          type: "noteImage",
-          attrs: {
-            src: url || null,
-            alt: "Profile photo",
-            "data-file-id": fileId,
-            align: "left",
-            width: null,
-            scanState: url ? "available" : "unavailable",
-          },
-        }).run();
-
-        markDirty();
-        if (!url) startImageUrlRefresh(activeEditor, String(fileId));
-      } catch (error) {
-        const activeEditor = editorRef.current;
-        if (activeEditor && !activeEditor.isDestroyed) removePlaceholder(activeEditor);
-        setImgError(error instanceof Error ? error.message : "Could not add your profile photo");
-      }
-    });
-  }, [avatarFileId, isLocked, markDirty, startImageUrlRefresh, withImageOperationQueue]);
 
   // ── drag-and-drop images onto the paper ───────────────────────────────────
   const paperRef = useRef<HTMLDivElement>(null);
@@ -1169,7 +1092,7 @@ export default function NoteEditor({ avatarFileId = null }: { avatarFileId?: num
             role={saveStatus === "error" ? "button" : undefined}
             title={saveStatus === "error" ? "Click to retry saving" : undefined}
           >
-            {saveStatus === "saving" && <span>● Saving<Dots /></span>}
+            {saveStatus === "saving" && "● Saving…"}
             {saveStatus === "saved" && "✓ Saved"}
             {saveStatus === "error" && "⚠ Failed – Retry"}
           </span>
@@ -1183,7 +1106,6 @@ export default function NoteEditor({ avatarFileId = null }: { avatarFileId?: num
           zoom={zoom}
           onZoom={changeZoom}
           onImageUpload={isLocked ? undefined : handleImageFiles}
-          onInsertProfilePhoto={isLocked || !avatarFileId ? undefined : handleInsertProfilePhoto}
         />
       </div>
 
