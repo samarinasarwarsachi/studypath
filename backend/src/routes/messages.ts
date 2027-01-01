@@ -145,6 +145,7 @@ async function attachAvatars<T extends Record<string, any>>(
       return { ...rest, avatar_url };
     }),
   );
+
 }
 
 /** A GIF is stored as a normal text message: "::gif::<https link>". Only GIPHY's own image hosts are accepted. */
@@ -180,6 +181,11 @@ const textToHtml = (text: string) => String(text || '').split(/\n{2,}/)
  */
 async function openConversation(t, me: string, other: string) {
   const pair = `user_low_id = least($1::uuid,$2::uuid) and user_high_id = greatest($1::uuid,$2::uuid)`;
+  const disconnected = !!(await t.one(
+    `select 1 from disconnected_connections
+      where user_low_id = least($1::uuid,$2::uuid) and user_high_id = greatest($1::uuid,$2::uuid)`,
+    [me, other],
+  ));
   const connected = !!(await t.one('select 1 from v_connections where user_id = $1 and peer_id = $2 limit 1', [me, other]));
   let conv = await t.one(
     `select id, user_low_id, user_high_id, status, initiated_by,
@@ -187,6 +193,27 @@ async function openConversation(t, me: string, other: string) {
        from conversations where ${pair} for update`,
     [me, other],
   );
+
+  if (disconnected) {
+    await t.query(
+      `delete from disconnected_connections
+        where user_low_id = least($1::uuid,$2::uuid) and user_high_id = greatest($1::uuid,$2::uuid)`,
+      [me, other],
+    );
+    if (!conv) {
+      conv = await t.one(
+        `insert into conversations(user_low_id,user_high_id,status,initiated_by)
+         values (least($1::uuid,$2::uuid),greatest($1::uuid,$2::uuid),'pending',$1)
+         returning id,user_low_id,user_high_id,status,initiated_by,
+                   muted_until_low,muted_until_high,restricted_low,restricted_high,disappearing_seconds`,
+        [me, other],
+      );
+    } else {
+      await t.query(`update conversations set status='pending',initiated_by=$2 where id=$1`, [conv.id, me]);
+      conv = { ...conv, status: 'pending', initiated_by: me };
+    }
+    return { conv, isRequest: true, accepted: false };
+  }
 
   if (!conv) {
     if (!connected) {
@@ -242,11 +269,21 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
          select c.peer_id as id, false as has_chat
            from v_connections c
           where c.user_id = $1
+            and not exists (
+              select 1 from disconnected_connections d
+               where d.user_low_id = least($1::uuid,c.peer_id)
+                 and d.user_high_id = greatest($1::uuid,c.peer_id)
+            )
          union
          select case when cv.user_low_id = $1 then cv.user_high_id else cv.user_low_id end as id, true as has_chat
            from conversations cv
           where $1 in (cv.user_low_id, cv.user_high_id)
             and cv.status = 'accepted'
+            and not exists (
+              select 1 from disconnected_connections d
+               where d.user_low_id = least($1::uuid,case when cv.user_low_id=$1 then cv.user_high_id else cv.user_low_id end)
+                 and d.user_high_id = greatest($1::uuid,case when cv.user_low_id=$1 then cv.user_high_id else cv.user_low_id end)
+            )
        ),
        dedup as (
          select id, bool_or(has_chat) as has_chat
@@ -287,6 +324,48 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
     );
     res.json(await attachAvatars(list, req.user.id, storage));
   }));
+  r.delete('/connections/:uid', wrap(async (req, res) => {
+    const target = v.uuid(req.params.uid, 'user id');
+    if (target === req.user.id) bad('You cannot disconnect yourself');
+    if (!(await one('select 1 from users where id=$1', [target]))) notFound('User');
+    await tx(async t => {
+      await t.query(
+        `insert into disconnected_connections(user_low_id,user_high_id,disconnected_by)
+         values (least($1::uuid,$2::uuid),greatest($1::uuid,$2::uuid),$1)
+         on conflict (user_low_id,user_high_id) do update set disconnected_by=$1,disconnected_at=now()`,
+        [req.user.id, target],
+      );
+      await t.query(
+        `update resource_requests
+          set status='cancelled', rating=null, rated_at=null
+         where status in ('accepted','sent','fulfilled')
+           and ((requester_id=$1 and owner_id=$2) or (requester_id=$2 and owner_id=$1))`,
+        [req.user.id, target],
+      );
+      await t.query(
+        `update conversations set status='declined',initiated_by=$1
+          where user_low_id=least($1::uuid,$2::uuid) and user_high_id=greatest($1::uuid,$2::uuid)`,
+        [req.user.id, target],
+      );
+    });
+    res.json({ ok: true });
+  }));
+
+  r.get('/disconnections', wrap(async (req, res) => {
+    const list = await rows(
+      `select u.id, u.username, u.full_name, p.status_text as status, t.name as tier,
+              ${AVATAR_SELECT}
+         from disconnected_connections d
+         join users u on u.id = case when d.user_low_id=$1 then d.user_high_id else d.user_low_id end
+         join user_profiles p on p.user_id=u.id
+         join membership_tiers t on t.id=p.tier_id
+         left join files af on af.id=p.avatar_file_id and af.deleted_at is null and af.status='ready'
+        where $1 in (d.user_low_id,d.user_high_id)
+        order by u.username`,
+      [req.user.id],
+    );
+    res.json(await attachAvatars(list, req.user.id, storage));
+  }));
 
   // Inbox: one row per ACCEPTED conversation, newest first, with unread flag (FR-33).
   // Message requests that are still waiting (or declined) live under /message-requests.
@@ -301,6 +380,11 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
               order by created_at desc, id desc limit 1
            ) m
           where $1 in (c.user_low_id, c.user_high_id) and c.status = 'accepted'
+            and not exists (
+              select 1 from disconnected_connections d
+               where d.user_low_id = least($1::uuid,case when c.user_low_id=$1 then c.user_high_id else c.user_low_id end)
+                 and d.user_high_id = greatest($1::uuid,case when c.user_low_id=$1 then c.user_high_id else c.user_low_id end)
+            )
             and not exists (
               select 1 from blocks b
                where (b.blocker_id = $1 and b.blocked_id = case when c.user_low_id = $1 then c.user_high_id else c.user_low_id end)
@@ -407,13 +491,18 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
   // State of my conversation with one person, including Messenger-style chat customization & privacy settings.
   r.get('/conversations/:uid', wrap(async (req, res) => {
     const other = v.uuid(req.params.uid, 'user id');
-    const [conv, connectedRow, otherUser] = await Promise.all([
+    const [conv, connectedRow, disconnectedRow, otherUser] = await Promise.all([
       one(
         `select * from conversations
           where user_low_id = least($1::uuid,$2::uuid) and user_high_id = greatest($1::uuid,$2::uuid)`,
         [req.user.id, other],
       ),
       one('select 1 from v_connections where user_id = $1 and peer_id = $2 limit 1', [req.user.id, other]),
+      one(
+        `select 1 from disconnected_connections
+          where user_low_id = least($1::uuid,$2::uuid) and user_high_id = greatest($1::uuid,$2::uuid)`,
+        [req.user.id, other],
+      ),
       one(
         `select u.username, ${AVATAR_SELECT}
            from users u
@@ -423,7 +512,8 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
         [other],
       ),
     ]);
-    const connected = !!connectedRow;
+    const connected = !!connectedRow || conv?.status === 'accepted';
+    const disconnected = !!disconnectedRow;
     const otherName = otherUser?.username || 'Member';
     const [withAvatar] = otherUser ? await attachAvatars([otherUser], req.user.id, storage) : [{ avatar_url: null }];
     const other_avatar_url = withAvatar?.avatar_url || null;
@@ -432,6 +522,7 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
         status: connected ? 'accepted' : 'none',
         i_started: false,
         connected,
+        disconnected,
         other_avatar_url,
         settings: {
           theme_id: 'default',
@@ -483,6 +574,7 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
       status: conv.status,
       i_started: conv.initiated_by === req.user.id,
       connected,
+      disconnected,
       other_avatar_url,
       settings: formatConversationSettings(conv, req.user.id, req.user.username, otherName),
       pinned_count: pinnedMeta?.n || 0,
@@ -1333,7 +1425,13 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
          join user_profiles p on p.user_id = u.id
          join membership_tiers t on t.id = p.tier_id
          left join files af on af.id = p.avatar_file_id and af.deleted_at is null and af.status = 'ready'
-        where c.user_id = $1 order by u.username`, [req.user.id]);
+        where c.user_id = $1
+          and not exists (
+            select 1 from disconnected_connections d
+             where d.user_low_id = least($1::uuid,c.peer_id)
+               and d.user_high_id = greatest($1::uuid,c.peer_id)
+          )
+        order by u.username`, [req.user.id]);
     res.json(await attachAvatars(list, req.user.id, storage));
   }));
 

@@ -36,7 +36,6 @@ export function MessagesWelcome() {
           onPointerMove={moveScene}
           onPointerLeave={resetScene}
         >
-          <div className="m-welcome__orbit" />
           <div className="m-welcome__float m-welcome__float--book"><Icon n="book" s={30} /></div>
           <div className="m-welcome__float m-welcome__float--people"><Icon n="users" s={29} /></div>
           <div className="m-welcome__spark m-welcome__spark--one"><Icon n="star" s={17} /></div>
