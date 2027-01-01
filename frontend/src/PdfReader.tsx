@@ -32,30 +32,6 @@ const INITIAL_COLORS: Record<ColorTarget, string> = {
   text: COLORS[0],
   note: '#fff2ad',
 };
-const moveImage = (id: string, x: number, y: number, finish = false) => {
-  if (!imageMoveBaseline.current) imageMoveBaseline.current = marksRef.current;
-  replaceMarks(marksRef.current.map(mark => mark.id === id && mark.kind === 'image' ? { ...mark, x, y } : mark));
-  if (!finish) return;
-  const baseline = imageMoveBaseline.current;
-  imageMoveBaseline.current = null;
-  if (!baseline || JSON.stringify(baseline) === JSON.stringify(marksRef.current)) return;
-  pastRef.current = [...pastRef.current.slice(-99), baseline];
-  futureRef.current = [];
-  setPast(pastRef.current);
-  setFuture([]);
-};
-const resizeImage = (id: string, width: number, height: number, finish = false) => {
-  if (!imageResizeBaseline.current) imageResizeBaseline.current = marksRef.current;
-  replaceMarks(marksRef.current.map(mark => mark.id === id && mark.kind === 'image' ? { ...mark, width, height } : mark));
-  if (!finish) return;
-  const baseline = imageResizeBaseline.current;
-  imageResizeBaseline.current = null;
-  if (!baseline || JSON.stringify(baseline) === JSON.stringify(marksRef.current)) return;
-  pastRef.current = [...pastRef.current.slice(-99), baseline];
-  futureRef.current = [];
-  setPast(pastRef.current);
-  setFuture([]);
-};
 const markId = () => crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
 const clamp = (v: number) => Math.max(0, Math.min(100, v));
 const clampSize = (v: number) => Math.max(5, Math.min(80, v));
@@ -629,6 +605,31 @@ export function PdfReader({ src, fileName, canEdit = false, startEditing = false
   const editable = canEdit && editingEnabled;
   // The colour palette belongs to the tool that is switched on. With no drawing tool on, there is nothing to colour.
   const paletteTarget: ColorTarget | null = editable && (mode === 'highlight' || mode === 'pen' || mode === 'text' || mode === 'note') ? mode : editable && activeNote ? (marks.find(mark => mark.id === activeNote)?.kind === 'note' ? 'note' : 'text') : null;
+
+  const moveImage = (id: string, x: number, y: number, finish = false) => {
+    if (!imageMoveBaseline.current) imageMoveBaseline.current = marksRef.current;
+    replaceMarks(marksRef.current.map(mark => mark.id === id && mark.kind === 'image' ? { ...mark, x, y } : mark));
+    if (!finish) return;
+    const baseline = imageMoveBaseline.current;
+    imageMoveBaseline.current = null;
+    if (!baseline || JSON.stringify(baseline) === JSON.stringify(marksRef.current)) return;
+    pastRef.current = [...pastRef.current.slice(-99), baseline];
+    futureRef.current = [];
+    setPast(pastRef.current);
+    setFuture([]);
+  };
+  const resizeImage = (id: string, width: number, height: number, finish = false) => {
+    if (!imageResizeBaseline.current) imageResizeBaseline.current = marksRef.current;
+    replaceMarks(marksRef.current.map(mark => mark.id === id && mark.kind === 'image' ? { ...mark, width, height } : mark));
+    if (!finish) return;
+    const baseline = imageResizeBaseline.current;
+    imageResizeBaseline.current = null;
+    if (!baseline || JSON.stringify(baseline) === JSON.stringify(marksRef.current)) return;
+    pastRef.current = [...pastRef.current.slice(-99), baseline];
+    futureRef.current = [];
+    setPast(pastRef.current);
+    setFuture([]);
+  };
 
   useEffect(() => {
     setEditingEnabled(startEditing); // "Write" opens with the tools already on
