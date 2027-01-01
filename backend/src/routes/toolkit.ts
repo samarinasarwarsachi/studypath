@@ -2,7 +2,7 @@ import { Router } from 'express';
 import multer from 'multer';
 import { one, rows, query, tx } from '../db.js';
 import { wrap, bad, notFound, HttpError } from '../middleware/errors.js';
-import { upload, saveUpload, discardFile, inspectUpload } from '../services/files.js';
+import { upload, saveUpload, discardFile, inspectUpload, withOwnName } from '../services/files.js';
 import { createFileDeliveryUrl } from '../services/storage-delivery.js';
 import { colorToHex } from './me.js';
 import { encrypt, decrypt } from '../services/crypto.js';
@@ -531,6 +531,7 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
         [fileId, req.user.id],
       );
       if (!fileRow) notFound('Ready file');
+      fileRow = await withOwnName({ one }, fileRow, req.user.id);
       if (!['legacy', 'lecture_notes'].includes(fileRow.file_category)) {
         bad('File category does not match a study document', 409);
       }
@@ -591,6 +592,7 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
       );
       if (!fileRow || !IMAGE_MIMES.has(fileRow.mime_type)
         || !['image','legacy'].includes(fileRow.file_category)) notFound('Ready image');
+      fileRow = await withOwnName({ one }, fileRow, req.user.id);
     } else {
       if (!req.file) bad('No image file provided');
       const info = inspectUpload(req.file);

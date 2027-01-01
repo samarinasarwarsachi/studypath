@@ -60,6 +60,12 @@ export function inspectUpload(file) {
  */
 export async function saveUpload({ db, storage, userId, file, idempotencyKey = undefined }) {
   const info = inspectUpload(file);
+  // Identical contents share one stored row, so the returned name and type must be this uploader's own.
+  const row = await storeUpload({ db, storage, userId, file, idempotencyKey, info });
+  return row && { ...row, original_name: info.cleanName, mime_type: info.mime };
+}
+
+async function storeUpload({ db, storage, userId, file, idempotencyKey, info }) {
   const canonical = await db.one(
     `select * from public.files
       where sha256=$1
@@ -228,4 +234,15 @@ export async function discardFile({ db, storage, fileRow, userId = undefined }) 
       ).catch(() => {});
     }
   }
+}
+
+/** For a file attached by id: swap the stored (first uploader's) name for the name this user uploaded or received it under. */
+export async function withOwnName(db, fileRow, userId) {
+  const ref = await db.one(
+    `select display_name from public.file_references
+      where file_id=$1 and user_id=$2 and display_name is not null
+      order by (reference_kind='upload') desc, id desc limit 1`,
+    [fileRow.id, userId],
+  );
+  return ref ? { ...fileRow, original_name: ref.display_name } : fileRow;
 }

@@ -536,10 +536,19 @@ export default function storageRoutes(_deps: AppDependencies) {
       `delete from public.storage_scan_jobs where file_id=$1`,
       [file.id],
     ).catch(() => undefined);
-    file = await one(
-      `select * from public.resolve_global_file_deduplication($1,$2,$3,$4,$5,$6)`,
-      [file.id, req.user.id, validatedSha256, session.id, session.original_name, session.mime_type],
-    );
+    // Deduplication requires the session to carry the checksum, which the browser does not send. Lend it the one
+    // computed above, then restore it so that retrying initiate with the same key still matches the session.
+    const setSessionSha256 = (value: string | null) => query(
+      'update public.storage_upload_sessions set expected_sha256=$2 where id=$1', [session.id, value]);
+    await setSessionSha256(validatedSha256);
+    try {
+      file = await one(
+        `select * from public.resolve_global_file_deduplication($1,$2,$3,$4,$5,$6)`,
+        [file.id, req.user.id, validatedSha256, session.id, session.original_name, session.mime_type],
+      );
+    } finally {
+      await setSessionSha256(session.expected_sha256);
+    }
     await query(
       `update public.storage_upload_sessions
        set state='finalized', file_id=$3, updated_at=now()
@@ -587,13 +596,19 @@ export default function storageRoutes(_deps: AppDependencies) {
   r.get('/storage/files/:id/download', wrap(async (req, res) => {
     const fileId = v.id(req.params.id, 'file id');
     const file = await one(`
-      select f.id, f.owner_id, f.storage_key, f.storage_provider, f.original_name,
+      select f.id, f.owner_id, f.storage_key, f.storage_provider,
+             coalesce(fr.display_name, f.original_name) as original_name,
              f.mime_type, f.status, f.deleted_at
         from public.files f
+        left join lateral (
+          select r.display_name from public.file_references r
+           where r.file_id=f.id and r.user_id=$2
+           order by r.id desc limit 1
+        ) fr on true
        where f.id=$1
          and f.deleted_at is null
          and f.status='ready'
-    `, [fileId]);
+    `, [fileId, req.user.id]);
     if (!file) notFound('File');
 
     const authorized = await one(`

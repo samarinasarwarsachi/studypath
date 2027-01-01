@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { one, rows, query, tx } from '../db.js';
 import { wrap, bad, notFound, HttpError } from '../middleware/errors.js';
-import { upload, saveUpload, discardFile } from '../services/files.js';
+import { upload, saveUpload, discardFile, withOwnName } from '../services/files.js';
 import { createFileDeliveryUrl } from '../services/storage-delivery.js';
 import { notify } from '../services/notify.js';
 import { scoreRequest } from '../services/membership.js';
@@ -15,7 +15,7 @@ import { ratingJson } from '../services/sharer-rating.js';
 /** Puts the requested file into the chat of the two members and marks the request as sent. Runs inside a transaction. */
 async function deliver(
   t: any, id: number,
-  rr: { owner_id: string; requester_id: string; title: string; kind: string },
+  rr: { owner_id: string; requester_id: string; title: string; kind: string; resource_id: number },
   fileId: number, username: string,
 ) {
   const conv = await t.one(
@@ -28,7 +28,14 @@ async function deliver(
     [conv.id, rr.owner_id, `Here is the file you requested: ${rr.title}`, fileId, rr.kind === 'book' ? 'book' : null]);
   await t.query(`update conversations set last_message_at = now(), status = 'accepted' where id = $1`, [conv.id]);
   await t.query(`update resource_requests set status = 'sent', sent_at = now(), delivered_message_id = $2 where id = $1`, [id, msg.id]);
-  const fileMetadata = await t.one('select original_name, mime_type from files where id=$1', [fileId]);
+  const fileMetadata = await t.one(
+    `select coalesce(fr.display_name, f.original_name) as original_name,
+            coalesce(fr.mime_type, f.mime_type) as mime_type
+       from files f
+       left join public.file_references fr
+         on fr.file_id=f.id and fr.user_id=$2 and fr.reference_kind='library' and fr.source_id=$3
+      where f.id=$1`,
+    [fileId, rr.owner_id, rr.resource_id.toString()]);
   await t.query(
     `insert into public.file_references(file_id,user_id,reference_kind,source_id,display_name,mime_type)
      values
@@ -335,6 +342,7 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
         [fileId, req.user.id],
       );
       if (!fileRow) notFound('Ready file');
+      fileRow = await withOwnName({ one }, fileRow, req.user.id);
       const expectedCategory = item.type === 'book' ? 'textbook' : 'paper';
       if (!['legacy', expectedCategory].includes(fileRow.file_category)) {
         bad('File category does not match this library item', 409);
@@ -607,6 +615,7 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
           [fileId, req.user.id],
         );
         if (!fileRow) notFound('Ready file');
+        fileRow = await withOwnName({ one }, fileRow, req.user.id);
       } else if (req.file) {
         fileRow = await saveUpload({ db, storage, userId: req.user.id, file: req.file, idempotencyKey: req.headers['idempotency-key'] });
         fileIsNew = true;
@@ -647,10 +656,14 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
     const id = v.id(req.params.id);
     await tx(async t => {
       const source = await t.one(
-        `select rr.requester_id, rr.resource_id, rr.id, f.id as file_id, f.original_name, f.mime_type
+        `select rr.requester_id, rr.resource_id, rr.id, f.id as file_id,
+                coalesce(fr.display_name, f.original_name) as original_name,
+                coalesce(fr.mime_type, f.mime_type) as mime_type
            from resource_requests rr
            join messages m on m.id = rr.delivered_message_id
            join files f on f.id = m.file_id and f.deleted_at is null and f.status = 'ready'
+           left join public.file_references fr
+             on fr.file_id=f.id and fr.user_id=rr.requester_id and fr.reference_kind='dm' and fr.source_id=m.id::text
           where rr.id = $1 and rr.requester_id = $2 and rr.status in ('sent','fulfilled')
           for update of rr`, [id, req.user.id]);
       if (!source) bad('Nothing to save yet', 409);

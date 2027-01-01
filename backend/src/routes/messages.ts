@@ -2,7 +2,7 @@ import { Router } from 'express';
 import crypto from 'node:crypto';
 import { one, rows, query, tx } from '../db.js';
 import { wrap, bad, notFound } from '../middleware/errors.js';
-import { upload, saveUpload, discardFile, inspectUpload } from '../services/files.js';
+import { upload, saveUpload, discardFile, inspectUpload, withOwnName } from '../services/files.js';
 import { notify, notifyNewMessage } from '../services/notify.js';
 import { decrypt, encrypt } from '../services/crypto.js';
 import { createFileDeliveryUrl } from '../services/storage-delivery.js';
@@ -984,6 +984,7 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
         [fileId, req.user.id],
       );
       if (!fileRow) notFound('Ready file');
+      fileRow = await withOwnName({ one }, fileRow, req.user.id);
     } else {
       fileRow = req.file ? await saveUpload({ db, storage, userId: req.user.id, file: req.file, idempotencyKey: req.headers['idempotency-key'] }) : null;
     }
@@ -1252,10 +1253,10 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
           [req.user.id, rid, m.file_id, folderId, hasFolderId]);
         await t.query(
           `insert into public.file_references(file_id,user_id,reference_kind,source_id,display_name,mime_type)
-           select f.id,$2,'library',$3,f.original_name,f.mime_type
+           select f.id,$2,'library',$3,coalesce($4,f.original_name),f.mime_type
              from public.files f where f.id=$1
            on conflict do nothing`,
-          [saved.file_id, req.user.id, rid.toString()],
+          [saved.file_id, req.user.id, rid.toString(), saved.file_id === m.file_id ? m.original_name : null],
         );
         return rid;
       });
