@@ -14,6 +14,7 @@ import {
   useNavigate,
   useParams,
 } from "react-router-dom";
+import PublicProfile from "./PublicProfile";
 import { CHAT_READ_EVENT, isUnread } from "./chatRead";
 import { Dots } from "./Dots";
 import { api, logout, prefetch, SESSION_CLEARED_EVENT } from "./api";
@@ -307,6 +308,7 @@ function Shell({
                   "/profile",
                   <P.Profile me={me} setMe={setMe} onAvatarError={refreshAvatar} />,
                 )}
+                {R("/users/:username", <PublicProfile />)}
                 {R("/notifications", <P.Notifications />)}
                 {R("/courses", <P.Courses />)}
                 {R("/courses/:id", <P.Course />)}

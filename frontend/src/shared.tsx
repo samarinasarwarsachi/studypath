@@ -22,13 +22,22 @@ export const LoadError = ({ e, onRetry }: { e?: string; onRetry: () => void }) =
 export const Okay = ({ text }: { text?: React.ReactNode }) => text ? <p className="okmsg" role="status">{text}</p> : null;
 export const TierBadge = ({ name }: { name: string }) => <span className={'tier ' + name.toLowerCase()}>{name}</span>;
 
-/** Trust signal next to a sharer's name: how often their files were rated right (shown only after a few ratings so one vote cannot mislead). */
-export const Reliability = ({ pct, rated }: { pct: number | null; rated: number }) =>
-  rated === 0 || pct === null
-    ? <small className="rel-badge new" title="No rated requests yet">New sharer</small>
-    : <small className={'rel-badge ' + (rated >= 3 ? (pct >= 90 ? 'high' : pct >= 60 ? 'mid' : 'low') : 'new')} title={`${pct}% of ${rated} rated file${rated === 1 ? '' : 's'} were marked right`}>
-        ✓ {pct}% right · {rated} shared
-      </small>;
+/** One scale for every place a rating is shown. A percentage is only judged after a few ratings, so one vote cannot mislead. */
+export const ratingLevel = (pct: number | null, rated: number) =>
+  rated === 0 || pct === null ? { key: 'none', label: 'Not rated yet' }
+  : rated < 3 ? { key: 'new', label: 'New sharer' }
+  : pct >= 90 ? { key: 'high', label: 'Highly reliable' }
+  : pct >= 60 ? { key: 'mid', label: 'Mostly reliable' }
+  : { key: 'low', label: 'Often wrong' };
+
+/** Trust signal next to a sharer's name. */
+export const Reliability = ({ pct, rated }: { pct: number | null; rated: number }) => {
+  const { key, label } = ratingLevel(pct, rated);
+  const text = key === 'none' ? label
+    : key === 'new' ? `${label} · ${rated} rating${rated === 1 ? '' : 's'}`
+    : `✓ ${pct}% accurate · ${rated} ratings`;
+  return <small className={'rel-badge ' + (key === 'none' ? 'new' : key)} title={label}>{text}</small>;
+};
 
 /* ---------------------------------------------------------------------------------------------
    File viewer (replaces the old pop-up approach).

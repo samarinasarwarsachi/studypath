@@ -25,6 +25,7 @@ export default function Lectures({
   video,
   question,
   comment,
+  target,
 }: {
   playlistId: number;
   onCount?: (count: number) => void;
@@ -35,6 +36,8 @@ export default function Lectures({
   question?: number | null;
   /** Opened from a notification: show this comment. */
   comment?: number | null;
+  /** Opened from My Activity: the answer or reply to show, e.g. "answer-12". */
+  target?: string | null;
 }) {
   const [list, setList] = useState<Lecture[] | null>(null);
   const [current, setCurrent] = useState<string | null>(null);
@@ -158,7 +161,7 @@ export default function Lectures({
 
       {current && (
         <div className="lectures__talk">
-          <Discussion key={current} playlistId={playlistId} videoId={current} focus={question} commentFocus={comment} />
+          <Discussion key={current} playlistId={playlistId} videoId={current} focus={question} commentFocus={comment} target={target} />
         </div>
       )}
       <small className="lectures__legal">

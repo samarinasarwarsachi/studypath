@@ -109,9 +109,8 @@ test('ranking: stored file, search order, request -> send -> rate, score card, l
   r = await call('GET', '/requests?dir=from', { token: b.token });
   assert.equal(r.data[0].resource_id, rid); assert.equal(r.data[0].peer_id, a.id); // lets the UI show "Requested" after a reload
   assert.equal((await call('PATCH', `/requests/${reqId}`, { token: a.token, body: { action: 'accept' } })).status, 200);
-  assert.deepEqual(await overview(a), { incoming_pending: 0, awaiting_my_file: 1, outgoing_open: 0, to_rate: 0 });
-  r = await call('POST', `/requests/${reqId}/send`, { token: a.token });
-  assert.equal(r.status, 200, JSON.stringify(r.data));
+  // the stored copy is sent automatically on accept
+  assert.deepEqual(await overview(a), { incoming_pending: 0, awaiting_my_file: 0, outgoing_open: 0, to_rate: 0 });
   assert.equal((await overview(b)).to_rate, 1);
   r = await call('POST', `/requests/${reqId}/rate`, { token: b.token, body: { right: true } });
   assert.equal(r.status, 200); assert.equal(r.data.points_delta, 15);
@@ -236,7 +235,6 @@ test('fair play: pair cap stops point farming, search shows reliability, admin c
     assert.equal(r.status, 201, JSON.stringify(r.data));
     const id = r.data.id;
     assert.equal((await call('PATCH', `/requests/${id}`, { token: owner.token, body: { action: 'accept' } })).status, 200);
-    assert.equal((await call('POST', `/requests/${id}/send`, { token: owner.token })).status, 200);
     r = await call('POST', `/requests/${id}/rate`, { token: req.token, body: { right: true } });
     assert.equal(r.status, 200, JSON.stringify(r.data));
     deltas.push(r.data.points_delta);
@@ -246,13 +244,13 @@ test('fair play: pair cap stops point farming, search shows reliability, admin c
   assert.equal(deltas[3], 0);
 
   r = await call('GET', '/membership', { token: owner.token });
-  assert.equal(r.data.stats.right_count, 4, 'capped ratings still count towards accuracy');
+  assert.equal(r.data.stats.right_count, 4, 'the score card still lists capped ratings');
   assert.equal(r.data.points, deltas.reduce((a, b) => a + b, 0));
   assert.equal(r.data.history[0].points_delta, 0);
 
   // reliability is visible to people searching
   r = await call('GET', '/items/search?kind=book&q=cap%20test', { token: req.token });
-  assert.equal(r.data[0].rated_count, 4); assert.equal(r.data[0].accuracy_pct, 100);
+  assert.equal(r.data[0].rated_count, 3, 'a capped rating does not count for others'); assert.equal(r.data[0].accuracy_pct, 100);
 
   // admin reset: students cannot, a reason is required, history before the reset is no longer counted
   assert.equal((await call('POST', `/admin/users/${owner.id}/reset-rank`, { token: req.token, body: { reason: 'please' } })).status, 403);

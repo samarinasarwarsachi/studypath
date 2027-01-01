@@ -1,0 +1,54 @@
+/* Profile: accuracy card, streak strip, My Activity. Colours come from the active theme. */
+.rating-card { display:flex; flex-direction:column; justify-content:center; align-items:center; gap:8px; margin:0; text-align:center; color:var(--ink); }
+.rating-card h2 { margin:0; font-size:1rem; font-weight:600; }
+.rating-card p { margin:0; }
+.rating-card__value { font-size:3.4rem; font-weight:800; line-height:1; letter-spacing:-.04em; }
+.rating-card__value span { font-size:1.6rem; margin-left:2px; }
+.rating-card__empty { font-size:1.6rem; font-weight:800; }
+.rating-card__bar { width:min(220px,80%); height:8px; border-radius:99px; background:var(--line); overflow:hidden; }
+.rating-card__bar i { display:block; height:100%; border-radius:inherit; background:var(--level); }
+.rating-card__level { padding:4px 14px; border-radius:99px; border:1.5px solid var(--level); font-weight:700; font-size:.82rem; }
+.rating-card.is-high { --level:#1f9d63; }
+.rating-card.is-mid { --level:#d98c0b; }
+.rating-card.is-low { --level:#d23b3b; }
+.rating-card__detail { font-size:.86rem; opacity:.85; }
+.rating-card__sharing { font-size:.84rem; font-weight:700; opacity:.75; }
+.rating-card__sharing::before { content:""; display:inline-block; width:8px; height:8px; margin-right:6px; border-radius:50%; background:currentColor; }
+.rating-card__sharing.is-on { color:#1f9d63; opacity:1; }
+
+.profile-streak { display:flex; align-items:baseline; flex-wrap:wrap; gap:6px 14px; color:var(--ink); }
+.profile-streak b { font-size:1.6rem; }
+.profile-streak span { font-weight:600; }
+.profile-streak small { margin-left:auto; opacity:.8; }
+
+.activity { margin-top:22px; color:var(--ink); }
+.activity__head { display:flex; align-items:baseline; justify-content:space-between; gap:12px; }
+.activity__head h2 { margin:0; }
+.activity__filters { display:flex; flex-wrap:wrap; justify-content:space-between; gap:12px; margin:14px 0; }
+.activity__tabs { display:inline-flex; gap:4px; padding:4px; border-radius:99px; background:var(--line); }
+.activity__tabs button, .activity__quick { border:0; border-radius:99px; padding:7px 14px; font:inherit; font-size:.85rem; font-weight:600; color:var(--ink); background:transparent; cursor:pointer; }
+.activity__tabs button[aria-pressed="true"] { background:var(--pill); color:var(--tx); }
+.activity__dates { display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-size:.85rem; font-weight:600; }
+.activity__dates input { font:inherit; color:var(--ink); background:var(--input-bg); border:1px solid var(--line); border-radius:10px; padding:5px 8px; width:auto; margin:0; }
+.activity__quick { border:1px solid var(--line); }
+.activity__day h3 { margin:16px 0 8px; font-size:.82rem; text-transform:uppercase; letter-spacing:.06em; opacity:.7; }
+.activity__day ul { list-style:none; margin:0; padding:0; display:grid; gap:8px; }
+.activity__row { display:flex; align-items:center; gap:14px; padding:12px 14px; border:1px solid var(--line); border-radius:14px; background:var(--soft); color:inherit; text-decoration:none; }
+a.activity__row:hover, a.activity__row:focus-visible { background:var(--soft-hover); border-color:var(--pill); }
+.activity__tag { flex:0 0 76px; text-align:center; padding:4px 0; border-radius:99px; background:var(--badge-bg); color:var(--badge-tx); font-size:.74rem; font-weight:700; }
+.activity__tag.is-answer { border:1.5px solid var(--pill); background:transparent; }
+.activity__tag.is-question { background:var(--pill); color:var(--tx); }
+.activity__main { flex:1; min-width:0; display:grid; gap:2px; }
+.activity__main b { font-weight:600; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow-wrap:anywhere; }
+.activity__main small { opacity:.72; overflow-wrap:anywhere; }
+.activity__go { flex:none; font-size:.82rem; font-weight:700; white-space:nowrap; }
+.activity__empty { text-align:center; opacity:.75; padding:18px 0; }
+.activity__more { display:block; margin:16px auto 0; }
+.talk__user { color:inherit; text-decoration:none; }
+.talk__user:hover { text-decoration:underline; }
+
+@media (max-width:640px) {
+  .activity__row { flex-wrap:wrap; gap:8px; }
+  .activity__main { flex-basis:100%; }
+  .activity__go { margin-left:auto; }
+}

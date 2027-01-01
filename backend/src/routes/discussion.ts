@@ -62,8 +62,16 @@ export default function discussionRoutes(deps?: Partial<Pick<AppDependencies, 's
     // Newest comments first, with full nested reply trees oldest first at each level.
   r.get('/videos/:videoId/comments', wrap(async (req, res) => {
     const raw = await rows(
-      `with recursive top as (
-         select id from video_comments where video_id = $1 and parent_id is null order by id desc limit 100
+      `with recursive chain as (
+         select id, parent_id from video_comments where video_id = $1 and id = $4::bigint
+         union all
+         select c.id, c.parent_id from video_comments c join chain h on c.id = h.parent_id
+       ),
+       top as (
+         (select id from video_comments where video_id = $1 and parent_id is null order by id desc limit 100)
+         union
+         -- A linked comment's thread is loaded even when it is older than the newest 100.
+         select id from chain where parent_id is null
        ),
        tree as (
          select id from top
@@ -81,7 +89,7 @@ export default function discussionRoutes(deps?: Partial<Pick<AppDependencies, 's
          left join files f on f.id = up.avatar_file_id and f.deleted_at is null and f.status = 'ready'
         where m.id in (select id from tree)
         order by m.id`,
-      [videoOf(req.params.videoId), req.user.id, req.user.role === 'admin']);
+      [videoOf(req.params.videoId), req.user.id, req.user.role === 'admin', req.query.focus ? v.id(req.query.focus) : null]);
     const found = await attachAvatars(raw, req.user.id, storage);
     const byId = new Map<number, any>();
     for (const c of found) byId.set(c.id, { ...c, replies: [] });
@@ -106,7 +114,10 @@ export default function discussionRoutes(deps?: Partial<Pick<AppDependencies, 's
     const repliedTo = parent ? await one('select user_id from video_comments where id = $1 and video_id = $2', [parent, videoId]) : null;
     if (parent && !repliedTo) notFound('Comment');
     await tx(async t => {
-      const comment = await t.one('insert into video_comments(video_id, user_id, body, parent_id) values ($1,$2,$3,$4) returning id', [videoId, req.user.id, body, parent]);
+      const comment = await t.one(
+        `insert into video_comments(video_id, user_id, body, parent_id, playlist_id)
+         values ($1,$2,$3,$4,(select playlist_id from playlist_videos where playlist_id = $5 and video_id = $1 limit 1))
+         returning id`, [videoId, req.user.id, body, parent, playlist]);
       // 'new_answer' is reused: the notification type list has no separate value for comment replies.
       if (repliedTo && repliedTo.user_id !== req.user.id) {
         await t.query(

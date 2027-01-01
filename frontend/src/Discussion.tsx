@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import React, { useEffect, useRef, useState } from "react";
 import { Dots } from "./Dots";
 import { api } from "./api";
@@ -143,7 +144,7 @@ function Item({
       </div>
       <div className="talk__body">
         <div className="talk__meta">
-          <b>@{item.username}</b>{" "}
+          <Link className="talk__user" to={`/users/${encodeURIComponent(item.username)}`}><b>@{item.username}</b></Link>{" "}
           <small>{ago(item.created_at)}{item.edited_at ? " (edited)" : ""}</small>
         </div>
         {draft === null ? (
@@ -323,13 +324,21 @@ const childrenOf = (kind: Kind, node: any): any[] => (kind === "question" ? node
 const holds = (node: any, id: number): boolean =>
   (node.replies || []).some((c: any) => Number(c.id) === id || holds(c, id));
 
+/** Whether the linked answer or reply (for example "reply-7") is somewhere below this node. */
+const leadsTo = (kind: Kind, node: any, target: string): boolean =>
+  childrenOf(kind, node).some((c: any) => {
+    const next: Kind = kind === "question" ? "answer" : "reply";
+    return `${next}-${c.id}` === target || leadsTo(next, c, target);
+  });
+
 const childKind: Record<Kind, Kind> = { comment: "comment", question: "answer", answer: "reply", reply: "reply" };
 
 /** One thread. Comments and Q&A share it, so they look and behave the same. */
 function ThreadNode({
-  kind, node, depth, path, send, activeReply, setActiveReply, answerId, note, onReplyPosted, focused = false, commentFocus,
+  kind, node, depth, path, send, activeReply, setActiveReply, answerId, note, onReplyPosted, focused = false, commentFocus, target,
 }: {
   focused?: boolean;
+  target?: string | null;
   commentFocus?: number | null;
   kind: Kind;
   node: any;
@@ -344,7 +353,7 @@ function ThreadNode({
 }) {
   // Also open a thread that has the linked comment somewhere under it.
   const leadsToFocus = !!commentFocus && holds(node, commentFocus);
-  const [expanded, setExpanded] = useState(focused || leadsToFocus);
+  const [expanded, setExpanded] = useState(focused || leadsToFocus || (!!target && leadsTo(kind, node, target)));
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!focused) return;
@@ -449,7 +458,8 @@ function ThreadNode({
                 setActiveReply={setActiveReply}
                 answerId={ownAnswer}
                 commentFocus={commentFocus}
-                focused={childKind[kind] === "comment" && Number(child.id) === commentFocus}
+                target={target}
+                focused={(childKind[kind] === "comment" && Number(child.id) === commentFocus) || `${childKind[kind]}-${child.id}` === target}
                 onReplyPosted={() => {
                   if (depth === 0) setExpanded(true);
                   onReplyPosted?.();
@@ -474,7 +484,7 @@ function ThreadNode({
 
 function Comments({ videoId, playlistId, focus }: { videoId: string; playlistId: number; focus?: number | null }) {
   const path = `/videos/${encodeURIComponent(videoId)}/comments`;
-  const { list, error, send: request } = useList(path, 5000);
+  const { list, error, send: request } = useList(focus ? `${path}?focus=${focus}` : path, 5000);
   // The server notes the playlist so a reply notification can link back to it.
   const send: Send = (url, method, body) => request(url, method, url === path ? { ...body, playlist_id: playlistId } : body);
   const [activeReply, setActiveReply] = useState<string | null>(null);
@@ -496,7 +506,7 @@ function Comments({ videoId, playlistId, focus }: { videoId: string; playlistId:
   );
 }
 
-function Questions({ playlistId, videoId, focus }: { playlistId: number; videoId: string; focus?: number | null }) {
+function Questions({ playlistId, videoId, focus, target }: { playlistId: number; videoId: string; focus?: number | null; target?: string | null }) {
   const base = `/playlists/${playlistId}/videos/${encodeURIComponent(videoId)}/questions`;
   const [typed, setTyped] = useState("");
   const [search, setSearch] = useState("");
@@ -554,7 +564,7 @@ function Questions({ playlistId, videoId, focus }: { playlistId: number; videoId
           </p>
         )}
         {list.map((q) => (
-          <ThreadNode key={q.id} kind="question" node={q} depth={0} focused={Number(q.id) === focus} path={base} send={send}
+          <ThreadNode key={q.id} kind="question" node={q} depth={0} focused={!target && Number(q.id) === focus} target={target} path={base} send={send}
             activeReply={activeReply} setActiveReply={setActiveReply}
             note={search && !q.this_lecture ? <small>From another lecture in this course</small> : null} />
         ))}
@@ -563,11 +573,11 @@ function Questions({ playlistId, videoId, focus }: { playlistId: number; videoId
   );
 }
 
-export default function Discussion({ playlistId, videoId, focus, commentFocus }: { playlistId: number; videoId: string; focus?: number | null; commentFocus?: number | null }) {
+export default function Discussion({ playlistId, videoId, focus, commentFocus, target }: { playlistId: number; videoId: string; focus?: number | null; commentFocus?: number | null; target?: string | null }) {
   return (
     <div className="talk">
       <Comments videoId={videoId} playlistId={playlistId} focus={commentFocus} />
-      <Questions playlistId={playlistId} videoId={videoId} focus={focus} />
+      <Questions playlistId={playlistId} videoId={videoId} focus={focus} target={target} />
     </div>
   );
 }

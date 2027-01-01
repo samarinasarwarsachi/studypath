@@ -33,7 +33,6 @@ import {
   RECENT_READS_EVENT,
   REQ_LABEL,
   Reliability,
-  TierBadge,
   getRecentReads,
   NOTIFICATIONS_READ_EVENT,
   msgOf,
@@ -44,6 +43,8 @@ import {
   useRequestStatus,
   type RecentReadEntry,
 } from "./shared";
+import { RatingCard } from "./ProfileRating";
+import { MyActivity } from "./MyActivity";
 
 const L = (x: any): any[] => (Array.isArray(x) ? x : []);
 const TIME_ZONE_OPTIONS: string[] = (() => {
@@ -684,9 +685,8 @@ export function Home({ me }: { me: any }) {
                     <div className="home-hold__top">
                       <Av n={o.username} />
                       <div className="home-hold__who">
-                        <b>{o.username}</b>
+                        <b><Link to={`/users/${encodeURIComponent(o.username)}`}>{o.username}</Link></b>
                         <span>
-                          <TierBadge name={o.tier} />
                           <Reliability pct={o.pct} rated={o.rated} />
                         </span>
                       </div>
@@ -996,7 +996,7 @@ export function Profile({
     return () => URL.revokeObjectURL(avatarCropSrc);
   }, [avatarCropSrc]);
 
-  const [mem, refreshMembership, membershipError] = useLoad("/membership", [], true);
+  const [rating, reloadRating, ratingError] = useLoad("/me/rating", [], true);
   const [myCourses] = useLoad("/my-courses");
   const [myBooks] = useLoad("/items?kind=book");
   const [myPapers] = useLoad("/items?kind=paper");
@@ -1208,32 +1208,8 @@ export function Profile({
     setAvatarCropSrc(URL.createObjectURL(file));
   };
 
-  const tier = mem?.tier || me.tier || "Bronze";
-  const points = Number(mem?.points ?? me.points ?? 0);
-  const progress = mem?.progress;
-  const tiers = L(mem?.tiers).length
-    ? L(mem?.tiers)
-    : [
-        { name: "Bronze", min_points: 0 },
-        { name: "Silver", min_points: 50 },
-        { name: "Golden", min_points: 150 },
-      ];
-  const membershipLoaded = !!mem && !Array.isArray(mem) && typeof mem === "object";
-  const rightCount = membershipLoaded ? Number(mem?.stats?.right_count ?? 0) : null;
-  const wrongCount = membershipLoaded ? Number(mem?.stats?.wrong_count ?? 0) : null;
-  const ratedTotal = rightCount === null || wrongCount === null ? null : rightCount + wrongCount;
-  const rightRate =
-    ratedTotal !== null && ratedTotal > 0 ? `${Math.round((rightCount! / ratedTotal) * 100)}%` : "—";
   const streak = Number(me.streak || 0);
   const streakBest = Number(me.streak_best ?? streak);
-  const rankValue = membershipLoaded && Number.isFinite(Number(mem.rank)) ? `#${mem.rank}` : "—";
-  const pointsValue = Number(mem?.points ?? me.points ?? 0);
-  const membershipErrorMessage = membershipError
-    ? membershipLoaded
-      ? "Showing saved membership metrics. The latest refresh failed."
-      : "Membership metrics could not be loaded."
-    : "";
-
   const library = [
     {
       title: "My Courses",
@@ -1369,74 +1345,16 @@ export function Profile({
           </div>
         </div>
 
-        <div className="profile-tier-card">
-          <div className="profile-tier-head">
-            <span className="profile-tier-medal" aria-hidden="true">
-              {TIER_MEDAL[tier] || "🏅"}
-            </span>
-            <div>
-              <h2>{tier} member</h2>
-              <p>
-                {points} point{points === 1 ? "" : "s"}
-                {progress?.next
-                  ? ` · ${progress.pointsToNext} to ${progress.next}`
-                  : " · Top tier"}
-              </p>
-            </div>
-          </div>
-
-          <div className="profile-tier-bar" aria-label="Tier progress">
-            <i style={{ width: `${progress?.percent ?? 0}%` }} />
-          </div>
-
-          <div className="profile-tier-steps">
-            {tiers.map((t: any) => (
-              <span key={t.name} className={t.name === tier ? "is-cur" : ""}>
-                {t.name} · {t.min_points}
-              </span>
-            ))}
-          </div>
-        </div>
+        <RatingCard rating={rating} error={ratingError} onRetry={() => void reloadRating()} />
       </div>
 
       <Err e={er} />
 
-      <div className="profile-stats">
-        <div className="card profile-stat">
-          <b>{rankValue}</b>
-          <span>Community rank</span>
-          {!membershipLoaded && !membershipError && <small className="profile-stat-note">Loading<Dots /></small>}
-        </div>
-        <div className="card profile-stat">
-          <b>{pointsValue}</b>
-          <span>Membership points</span>
-        </div>
-        <div className="card profile-stat">
-          <b>{ratedTotal === null ? String.fromCharCode(0x2014) : ratedTotal}</b>
-          <span>Rated shares</span>
-          <small className="profile-stat-note">
-            {ratedTotal === null ? membershipError ? "Unavailable" : <span>Loading<Dots /></span> : ratedTotal === 0 ? "No ratings yet. Since last admin rank reset." : "Since last admin rank reset."}
-          </small>
-        </div>
-        <div className="card profile-stat">
-          <b>{rightRate}</b>
-          <span>Right-resource rate</span>
-          <small className="profile-stat-note">
-            {ratedTotal === null ? membershipError ? "Unavailable" : <span>Loading<Dots /></span> : ratedTotal === 0 ? "No ratings yet. Since last admin rank reset." : "Since last admin rank reset."}
-          </small>
-        </div>
-        <div className="card profile-stat profile-streak-stat">
-          <b>{streak} day{streak === 1 ? "" : "s"}</b>
-          <span>Current streak</span>
-          <small className="profile-stat-note">Best: {streakBest} day{streakBest === 1 ? "" : "s"}</small>
-        </div>
+      <div className="card profile-streak">
+        <b>{streak} day{streak === 1 ? "" : "s"}</b>
+        <span>Current streak</span>
+        <small>Best: {streakBest} day{streakBest === 1 ? "" : "s"}</small>
       </div>
-      {membershipErrorMessage && (
-        <div className="profile-metrics-status" role={membershipLoaded ? "status" : "alert"}>
-          <span>{membershipErrorMessage}</span>
-          <button type="button" className="am__link" onClick={() => void refreshMembership()}>Retry</button>
-        </div>
-      )}
 
       <section className="profile-library">
         <h2>My Library</h2>
@@ -1465,6 +1383,8 @@ export function Profile({
           ))}
         </div>
       </section>
+
+      <MyActivity />
 
       {me.role === "admin" && (
         <div className="profile-admin">
@@ -2552,7 +2472,7 @@ export function Items({ kind }: { kind: "book" | "paper" }) {
                 <b>{x.title}</b> {x.author}
                 <br />
                 <small>
-                  {x.username} · {x.tier}
+                  {x.username}
                 </small>
               </span>
               <button
@@ -3236,6 +3156,7 @@ export function Course() {
               video={params.get("video")}
               question={Number(params.get("question")) || null}
               comment={Number(params.get("comment")) || null}
+              target={params.get("reply") ? `reply-${params.get("reply")}` : params.get("answer") ? `answer-${params.get("answer")}` : null}
             />
           </>
         )}
@@ -4215,7 +4136,7 @@ export function Settings({ me, setMe }: { me: any; setMe: (profile: any) => void
                       <br />
 
                       <small>
-                        @{u.username} · {u.status} · {u.tier}
+                        @{u.username} · {u.status}
                       </small>
                     </div>
                   </div>

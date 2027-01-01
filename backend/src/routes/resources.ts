@@ -9,6 +9,7 @@ import { config } from '../config.js';
 import { limit, byUser } from '../middleware/limits.js';
 import * as v from '../middleware/validate.js';
 import type { AppDependencies } from '../types/app.js';
+import { countedRatings } from '../services/sharer-rating.js';
 
 /** Books, research papers, and the request -> accept -> send -> save -> rate workflow (UC-07..09). */
 /** Puts the requested file into the chat of the two members and marks the request as sent. Runs inside a transaction. */
@@ -400,28 +401,31 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
                       or array_to_string(ur.tags, ' ') ilike $${params.length})`;
     }
     if (field) { params.push(field); where += ` and lower(f.name) = lower($${params.length})`; }
+    // Most accurate first. One right and one wrong are assumed for everyone, so a single rating cannot
+    // put a newcomer above someone with a long good record. Points only break ties.
+    const best = '(rt.right_count + 1.0) / (rt.rated + 2) desc, rt.rated desc, up.membership_points desc';
     const order = {
-      rank: 'up.membership_points desc, r.title, s.username',
-      newest: 'r.year desc nulls last, up.membership_points desc, r.title, s.username',
-      title: 'r.title, up.membership_points desc, s.username',
-      ready: '(ur.file_id is not null) desc, up.membership_points desc, r.title, s.username',
+      rank: `${best}, r.title, s.username`,
+      newest: `r.year desc nulls last, ${best}, r.title, s.username`,
+      title: `r.title, ${best}, s.username`,
+      ready: `(ur.file_id is not null) desc, ${best}, r.title, s.username`,
     }[sort];
 
-    // rated_count / accuracy_pct only count ratings since the member's last admin rank reset (same rule as the score card).
+    // rated_count / accuracy_pct follow the same rule as the profile rating (see services/sharer-rating.ts).
     res.json(await rows(
       `select r.id as resource_id, s.owner_id, r.title, coalesce(r.author,'') as author, s.username, s.tier,
               up.membership_points as points, f.name as field, r.publication_name, r.year, r.doi,
               (ur.file_id is not null) as has_file,
-              (select count(*)::int from membership_events e
-                where e.owner_id = s.owner_id and e.created_at > coalesce(up.rank_reset_at, '-infinity')) as rated_count,
-              (select round(100.0 * count(*) filter (where e.accuracy = 'right') / nullif(count(*), 0))::int
-                 from membership_events e
-                where e.owner_id = s.owner_id and e.created_at > coalesce(up.rank_reset_at, '-infinity')) as accuracy_pct
+              rt.rated as rated_count,
+              round(100.0 * rt.right_count / nullif(rt.rated, 0))::int as accuracy_pct
          from resources r
          join v_sharers s on s.resource_id = r.id
          join user_profiles up on up.user_id = s.owner_id
          join user_resources ur on ur.resource_id = r.id and ur.user_id = s.owner_id
          left join research_fields f on f.id = r.field_id
+        cross join lateral (
+          select count(*)::int as rated, (count(*) filter (where e.accuracy = 'right'))::int as right_count
+            ${countedRatings('s.owner_id', 'up.rank_reset_at')}) rt
         where r.type = $1 and s.owner_id <> $2 ${where}
           and not exists (select 1 from blocks b
                            where (b.blocker_id = s.owner_id and b.blocked_id = $2)

@@ -16,6 +16,7 @@ import adminRoutes from './admin.js';
 import { ping } from '../db.js';
 import { wrap } from '../middleware/errors.js';
 import publicRoutes from './public.js';
+import profileRoutes from './profiles.js';
 import storageRoutes from './storage.js';
 import type { AppDependencies } from '../types/app.js';
 
@@ -32,6 +33,7 @@ export default function buildRouter(deps: AppDependencies) {
   api.use(requireAuth);                   // everything below needs a valid Supabase session
   api.use(storageRoutes(deps));
   api.use(meRoutes(deps));
+  api.use(profileRoutes(deps));
   api.use(courseRoutes());
     api.use(discussionRoutes(deps));
   api.use(qaRoutes(deps));
