@@ -18,12 +18,12 @@ PART 1: IN PLAIN WORDS
 
 THE RESULT
 ----------
-Most of what we test works. 356 of 362 tests passed, 4 failed and 2 were
-skipped. The failures come from 2 problems in the app, A and B below. A
-separate check of the code found a third problem, C.
+Most of what we test works. 358 of 362 tests passed, 2 failed and 2 were
+skipped. Both failures come from one problem in the app, A below. A separate
+check of the code found another problem, C. Problem B is fixed (see part 3).
 
                                               Passed   Failed   Skipped
-   Server and database (behind the scenes)       281        4         1
+   Server and database (behind the scenes)       283        2         1
    Small parts of the website                     52        0         0
    Website used in a real browser                 23        0         1
 
@@ -38,21 +38,7 @@ A. Large files cannot be uploaded                          Fix this first
                        a large file to a question or chat message.
       Smaller files:   Work normally.
 
-B. A file can show the wrong name                          Fix this second
-      What happens:    Rahim uploads "book.pdf". Later you upload exactly the
-                       same document, but yours is called "slides.pdf". Your
-                       note is then named "book", and searching for "slides"
-                       does not find it.
-      Why:             To save space the app keeps one copy of identical
-                       files. By mistake it also keeps the first person's file
-                       name.
-      Who notices:     Only people who upload a file that is already in the
-                       app, such as two students with the same lecture PDF.
-      Why it matters:  You cannot find your own file, and you can see a file
-                       name that someone else chose.
-      Your document:   Is safe. Only its name is wrong.
-
-C. A mistake in the website code                           Fix this third
+C. A mistake in the website code                           Fix this second
       What happens:    An automatic check of the code finds one leftover
                        setting in the note editor that is no longer used.
                        It's the leftover half of a button that was removed: 
@@ -94,9 +80,10 @@ PART 2: TECHNICAL DETAILS
 Checked on branch course_and_test, commit a1bec90, plus the uncommitted test
 changes listed in part 3.
 
-3 tests fail because of problems A and B. The 4th failure is the group that the
-test for problem A belongs to, which is counted as well. The tests are right:
-fix the app, not the tests.
+1 test fails because of problem A. The 2nd failure is the group that this test
+belongs to, which is counted as well. The test is right: fix the app, not the
+test. The backend tests were run again after problem B was fixed, on branch
+automated-test. The website tests were not run again.
 
 
 PROBLEM A: uploads above 20 MiB fail at the last step
@@ -114,29 +101,6 @@ PROBLEM A: uploads above 20 MiB fail at the last step
    Checked:   When the test sends a checksum, it passes.
    Fix:       Either the website sends the checksum, or the server saves the one
               it already works out (backend/src/routes/storage.ts).
-
-
-PROBLEM B: a reused file keeps the first uploader's name
---------------------------------------------------------
-   Cause:     saveUpload (backend/src/services/files.ts) finds an identical file
-              by SHA-256 and size, and returns that row with its original_name.
-              The routes then use that name. For notes this is cleanTitle in
-              backend/src/routes/toolkit.ts, line 547.
-   Fix:       Keep sharing the stored file, but use the name this user uploaded.
-              It is already saved in file_references.display_name.
-   Also check: chat and Q&A attachments, which use saveUpload too.
-
-   Test B1:   Notes: paper/colour, lecture numbering, upload, to-do list
-   File:      backend/tests/integration.test.ts, line 1870
-   Expected:  GET /api/notes?q=slides finds 1 note (the uploaded slides.pdf)
-   Got:       0, because the note was named "book"
-   Note:      The test stops here, so its to-do list checks do not run until
-              this is fixed.
-
-   Test B2:   My library: the owner can open the saved file, nobody else can
-   File:      backend/tests/sharing.test.ts, line 274
-   Expected:  file name b.pdf
-   Got:       p.pdf
 
 
 PROBLEM C: the frontend type check fails
@@ -161,12 +125,12 @@ SKIPPED TESTS
 API ROUTES WITHOUT A WORKING TEST
 ---------------------------------
 The backend has 173 routes. In the backend tests:
-   120   answer a valid request correctly
+   123   answer a valid request correctly
      1   fails (problem A)
      3   are only tested with requests that must be refused:
          PUT /answers/:id/rating, PATCH /answers/:id, DELETE /questions/:id
-    49   are never called. Most are in chat, notes, to-dos, answer replies and
-         uploads. 3 of them (to-dos) should be reached once problem B is fixed.
+    46   are never called. Most are in chat, notes, answer replies and uploads.
+(Updated from the earlier count: fixing problem B let 3 to-do routes be tested.)
 
 
 #############################################################################
@@ -175,6 +139,16 @@ PART 3: ALREADY FIXED
 
 FIXED IN THE APP
 ----------------
+Problem B: a file could show the wrong name
+   If you uploaded a file that was already in the app, it got the first person's
+   file name, so searching for your own name did not find it. Now it keeps the
+   name you uploaded. Identical files still share one stored copy.
+   File:    backend/src/services/files.ts (saveUpload)
+   Tests:   "notes: paper/colour, lecture numbering, upload, to-do list" and
+            "my library: the owner can open the saved file, nobody else can"
+            now pass.
+   Note:    Names that were already saved wrongly are not corrected.
+
 Deleting a sender keeps a file the receiver already saved
    A file that failed to send once stayed in the queue to be deleted, even after
    it was sent again. It was then deleted for everyone. Now a file that is in use
@@ -272,7 +246,7 @@ From the backend folder in PowerShell, with the dummy database started and
 reset:
    $env:TEST_DATABASE_URL='postgresql://postgres@127.0.0.1:15440/studypath_test'
    $env:STUDYPATH_TEST_DB_CONFIRM='studypath_test'
-   npm test                        expected: 159 pass, 2 fail (problem B)
+   npm test                        expected: 161 pass
 
    Reset, then:
    npm run test:storage:database   expected: 39 pass

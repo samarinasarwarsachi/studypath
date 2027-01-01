@@ -60,6 +60,8 @@ export function inspectUpload(file) {
  */
 export async function saveUpload({ db, storage, userId, file, idempotencyKey = undefined }) {
   const info = inspectUpload(file);
+  // Identical files share one stored row, which keeps the first uploader's name. Callers must see this user's own name.
+  const withUploadName = row => row && { ...row, original_name: info.cleanName };
   const canonical = await db.one(
     `select * from public.files
       where sha256=$1
@@ -84,7 +86,7 @@ export async function saveUpload({ db, storage, userId, file, idempotencyKey = u
           and not exists (select 1 from public.storage_account_normal_deletion_objects a where a.outbox_id = d.id)`,
       [canonical.id],
     );
-    return canonical;
+    return withUploadName(canonical);
   }
   const intentId = crypto.randomUUID();
   const replayKey = typeof idempotencyKey === 'string' && idempotencyKey.trim()
@@ -129,14 +131,14 @@ export async function saveUpload({ db, storage, userId, file, idempotencyKey = u
          values($1,$2,'upload',$3,$4,$5) on conflict do nothing`,
         [canonical.id, userId, intent.id, info.cleanName, info.mime],
       );
-      return canonical;
+      return withUploadName(canonical);
     }
     if (existing.status === 'quarantined') {
       await db.query(`delete from public.storage_scan_jobs where file_id=$1`, [existing.id]).catch(() => undefined);
-      return await db.one(
+      return withUploadName(await db.one(
         `select * from public.resolve_global_file_deduplication($1,$2,$3,$4,$5,$6)`,
         [existing.id, userId, info.sha256, intent.id, info.cleanName, info.mime],
-      );
+      ));
     }
     return existing;
   }
@@ -205,7 +207,7 @@ export async function saveUpload({ db, storage, userId, file, idempotencyKey = u
       `select * from public.resolve_global_file_deduplication($1,$2,$3,$4,$5,$6)`,
       [finalized.id, userId, info.sha256, intent.id, info.cleanName, info.mime],
     );
-    return resolved;
+    return withUploadName(resolved);
   } catch (err) {
     await db.query(`select public.cancel_storage_upload($1)`, [intent.id]).catch(() => {});
     throw err;
