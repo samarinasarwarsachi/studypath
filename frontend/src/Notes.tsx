@@ -1,3 +1,4 @@
+import { openNotePdf } from './notePdf';
 // PATH: StudyPath/frontend/src/Notes.tsx
 import React, { useMemo, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
@@ -29,6 +30,7 @@ import './resources.css';
 import './folders.css';
 import './books.css';
 import './notes.css';
+import PdfCover from './PdfCover';
 
 type NoteFolder = Folder & {
   title?: string;
@@ -45,6 +47,7 @@ type NoteItem = {
   paper: 'plain' | 'grid' | 'graph' | string;
   color: string;
   preview?: string;
+  thumb?: string | null;
   has_file: boolean;
   file_id: number | null;
   file_status: 'ready' | 'quarantined' | null;
@@ -696,7 +699,7 @@ function FolderTile({
         <ActionMenu
           name={f.name}
           actions={[
-            { label: 'Edit / Details', onClick: onEdit },
+            { label: 'Edit', onClick: onEdit },
             { label: 'Delete', onClick: onDelete, danger: true },
           ]}
         />
@@ -746,7 +749,7 @@ function FolderRow({
           <ActionMenu
             name={f.name}
             actions={[
-              { label: 'Edit / Details', onClick: onEdit },
+              { label: 'Edit', onClick: onEdit },
               { label: 'Delete', onClick: onDelete, danger: true },
             ]}
           />
@@ -757,11 +760,14 @@ function FolderRow({
 }
 
 /* ---------- Note Card (Grid View) & Note Row (List View) ---------- */
+
 function NoteCard({
   n,
   where,
   onOpenFolder,
   onOpen,
+  onRead,
+  onWritePdf,
   onFav,
   onRename,
   onMove,
@@ -771,6 +777,8 @@ function NoteCard({
   where: string;
   onOpenFolder?: () => void;
   onOpen: () => void;
+  onRead: () => void;
+  onWritePdf: () => void;
   onFav: () => void;
   onRename: () => void;
   onMove: () => void;
@@ -840,8 +848,24 @@ function NoteCard({
             )}
           </span>
 
-          {!isPdf && n.preview && (
+          {pdfReady && <PdfCover path={`/notes/${n.id}/file`} title={n.title} />}
+          {!isPdf && n.thumb && (
+            <img className="nt-thumb" src={n.thumb} alt={`First page of ${n.title}`} />
+          )}
+          {!isPdf && !n.thumb && n.preview && (
             <p className="nt-card-preview">{n.preview}</p>
+          )}
+          {pdfReady && (
+            <div className="nt-modes" onClick={e => e.stopPropagation()}>
+              <button type="button" className="pill sm" onClick={onOpen}>Read</button>
+              <button type="button" className="pill alt sm" onClick={onWritePdf}>Write</button>
+            </div>
+          )}
+          {!isPdf && (
+            <div className="nt-modes" onClick={e => e.stopPropagation()}>
+              <button type="button" className="pill sm" onClick={onRead}>Read</button>
+              <button type="button" className="pill alt sm" onClick={onOpen}>Write</button>
+            </div>
           )}
         </div>
 
@@ -860,9 +884,10 @@ function NoteCard({
             name={n.title}
             actions={[
               {
-                label: isPdf ? (pdfReady ? 'Open & read PDF' : 'File details') : 'Open note',
+                label: isPdf ? (pdfReady ? 'Open & read PDF' : 'File details') : 'Write',
                 onClick: onOpen,
               },
+              ...(isPdf ? [] : [{ label: 'Read', onClick: onRead }]),
               { label: 'Rename', onClick: onRename },
               { label: 'Move to folder', onClick: onMove },
               { label: 'Delete', onClick: onDelete, danger: true },
@@ -880,6 +905,7 @@ function NoteRow({
   showWhere,
   onOpenFolder,
   onOpen,
+  onRead,
   onFav,
   onRename,
   onMove,
@@ -890,6 +916,7 @@ function NoteRow({
   showWhere: boolean;
   onOpenFolder?: () => void;
   onOpen: () => void;
+  onRead: () => void;
   onFav: () => void;
   onRename: () => void;
   onMove: () => void;
@@ -958,9 +985,10 @@ function NoteRow({
             name={n.title}
             actions={[
               {
-                label: isPdf ? (pdfReady ? 'Open & read PDF' : 'File details') : 'Open note',
+                label: isPdf ? (pdfReady ? 'Open & read PDF' : 'File details') : 'Write',
                 onClick: onOpen,
               },
+              ...(isPdf ? [] : [{ label: 'Read', onClick: onRead }]),
               { label: 'Rename', onClick: onRename },
               { label: 'Move to folder', onClick: onMove },
               { label: 'Delete', onClick: onDelete, danger: true },
@@ -1116,13 +1144,19 @@ export function Notes() {
     });
   };
 
-  const favCount = notes.filter(n => n.is_favorite).length;
-  const chipCount = (id: Filter) => (loading ? '–' : id === 'all' ? notes.length : favCount);
+  const scope = useMemo(
+    () => (curId === null ? null : new Set([curId, ...descendantIds(folders, curId)])),
+    [folders, curId],
+  );
+  const scopedNotes = scope ? notes.filter(n => scope.has(n.collection_id)) : notes;
+  const favCount = scopedNotes.filter(n => n.is_favorite).length;
+  const chipCount = (id: Filter) => (loading ? '–' : id === 'all' ? scopedNotes.length : favCount);
 
   const shownNotes = useMemo(() => {
     const q = lq.trim().toLowerCase();
     const list = notes.filter(
       n =>
+        (!scope || scope.has(n.collection_id)) &&
         (!q ||
           [n.title, n.collection, n.preview].filter(Boolean).join(' ').toLowerCase().includes(q)) &&
         (filter === 'all' || n.is_favorite),
@@ -1133,17 +1167,19 @@ export function Notes() {
         : new Date(b.created_at || b.updated_at).getTime() -
           new Date(a.created_at || a.updated_at).getTime(),
     );
-  }, [notes, lq, filter, lsort]);
+  }, [notes, lq, filter, lsort, scope]);
 
   const visibleFolders = useMemo(() => {
     const q = lq.trim().toLowerCase();
     const list = searching
       ? q
-        ? folders.filter(f => f.name.toLowerCase().includes(q))
+        ? folders.filter(
+            f => f.id !== curId && (!scope || scope.has(f.id)) && f.name.toLowerCase().includes(q),
+          )
         : []
       : folders.filter(f => (f.parent_id ?? null) === curId);
     return [...list].sort((a, b) => a.name.localeCompare(b.name));
-  }, [folders, lq, searching, curId]);
+  }, [folders, lq, searching, curId, scope]);
 
   const inFolder = curId !== null && !searching;
   const visibleNotes = searching
@@ -1178,6 +1214,24 @@ export function Notes() {
     } catch (e) {
       setMsg(msgOf(e));
     }
+  };
+
+  const readNote = async (n: NoteItem) => {
+    setMsg('');
+    try {
+      if (!(await openNotePdf(n.id, n.title))) {
+        navigate('/notes/edit/' + n.id, { state: { autoRead: true } });
+      }
+    } catch (e) {
+      setMsg(msgOf(e));
+    }
+  };
+
+  // Write opens this same note in the editor; no copy is created
+  const writePdf = (n: NoteItem) => {
+    navigate('/notes/edit/' + n.id, {
+      state: { write: true, from: `${location.pathname}${location.search}` },
+    });
   };
 
   const openNote = (n: NoteItem) => {
@@ -1246,7 +1300,7 @@ export function Notes() {
   return (
     <div className="nt-page">
       {/* Header */}
-      {inFolder && curFolder ? (
+      {curFolder ? (
         <div className="page-hero fd-hero">
           <div className="fd-hero__lead">
             <span
@@ -1266,25 +1320,19 @@ export function Notes() {
           </div>
           <div className="fd-hero__acts">
             <button type="button" className="pill sm" onClick={() => setUploadOpen(true)}>
-              + Upload PDF
+              Upload PDF
             </button>
             <button type="button" className="pill sm alt" onClick={() => setCreateNoteOpen(true)}>
-              + Create New Note
+              Create New Note
             </button>
             <button
               type="button"
               className="pill sm alt"
               onClick={() => setFolderDialog({ parentId: curFolder.id })}
             >
-              + Create Subfolder
+              Create Subfolder
             </button>
-            <button
-              type="button"
-              className="pill sm alt"
-              onClick={() => setFolderDialog({ folder: curFolder, parentId: curFolder.parent_id })}
-            >
-              Edit folder
-            </button>
+            
           </div>
         </div>
       ) : (
@@ -1298,12 +1346,32 @@ export function Notes() {
       <Okay text={notice} />
 
       {/* Search + All / Favourites + Recently added + Grid / List view toolbar */}
-      <div className="bk-toolbar">
+      <div className="bk-toolbar nt-toolbar">
+        {curId !== null && (
+          <button
+            type="button"
+            className="pill sm nt-back-btn"
+            onClick={() => {
+              // go up one level, like any Back button
+              const parent = folderMap.get(curId)?.parent_id ?? null;
+              setSearchParams(prev => {
+                const p = new URLSearchParams(prev);
+                p.delete('q');
+                p.delete('filter');
+                if (parent === null) p.delete('folder');
+                else p.set('folder', String(parent));
+                return p;
+              });
+            }}
+          >
+            Back
+          </button>
+        )}
         <div className="search bk-search">
           <input
-            aria-label="Search folders and notes"
+            aria-label={curId === null ? 'Search all folders and notes' : 'Search in this folder'}
             value={lq}
-            placeholder="Search folders and notes…"
+            placeholder={curId === null ? 'Search all folders and notes…' : 'Search in this folder…'}
             onChange={e => setLq(e.target.value)}
           />
           {lq ? (
@@ -1365,27 +1433,20 @@ export function Notes() {
             </button>
           </div>
         </div>
-      </div>
 
-      {/* Single centered Create A New Folder button at root */}
-      {!inFolder && !searching && (
-        <div className="nt-root-cta">
-          <button
-            type="button"
-            className="pill"
-            onClick={() => setFolderDialog({ parentId: null })}
-          >
-            Create A New Folder
+        {curId === null && !searching && (
+          <button type="button" className="pill nt-new-folder" onClick={() => setFolderDialog({ parentId: null })}>
+            Create New Folder
           </button>
-        </div>
-      )}
+        )}
+      </div>
 
       {/* Breadcrumbs */}
       {searching ? (
         <div className="fd-search" role="status">
-          Search results across all folders · <button type="button" className="x" onClick={clearFilters}>Clear</button>
+          {curId === null ? 'Search results across all folders' : 'Search results in this folder'} · <button type="button" className="x" onClick={clearFilters}>Clear</button>
         </div>
-      ) : (
+      ) : curId !== null && (
         <nav className="fd-crumbs" aria-label="Folder path">
           <NoteCrumb
             label="My Study Notes"
@@ -1481,17 +1542,17 @@ export function Notes() {
           <p>Upload a PDF, create a new study note, or add a subfolder.</p>
           <div className="nt-empty-acts">
             <button type="button" className="pill sm" onClick={() => setUploadOpen(true)}>
-              + Upload PDF
+              Upload PDF
             </button>
             <button type="button" className="pill sm alt" onClick={() => setCreateNoteOpen(true)}>
-              + Create New Note
+              Create New Note
             </button>
             <button
               type="button"
               className="pill sm alt"
               onClick={() => setFolderDialog({ parentId: curId })}
             >
-              + Create Subfolder
+              Create Subfolder
             </button>
           </div>
         </div>
@@ -1512,7 +1573,7 @@ export function Notes() {
           </div>
 
                     {view === 'grid' ? (
-            <div className="bk-grid">
+            <div className="bk-grid nt-grid">
               {visibleNotes.map(n => (
                 <NoteCard
                   key={n.id}
@@ -1524,6 +1585,8 @@ export function Notes() {
                       : undefined
                   }
                   onOpen={() => openNote(n)}
+                  onRead={() => void readNote(n)}
+                  onWritePdf={() => writePdf(n)}
                   onFav={() => { void toggleFav(n); }}
                   onRename={() => setRenamingNote(n)}
                   onMove={() => setMovingNote(n)}
@@ -1561,6 +1624,7 @@ export function Notes() {
                           : undefined
                       }
                       onOpen={() => openNote(n)}
+                      onRead={() => void readNote(n)}
                       onFav={() => { void toggleFav(n); }}
                       onRename={() => setRenamingNote(n)}
                       onMove={() => setMovingNote(n)}

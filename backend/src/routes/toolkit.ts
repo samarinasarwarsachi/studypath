@@ -153,7 +153,18 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
       }
       return { ...rest, preview };
     });
-    res.json(list);
+    const thumbs = await rows(
+      'select note_id, thumb from note_pdfs where thumb is not null and note_id = any($1::bigint[])',
+      [list.map((n: any) => n.id)]);
+    const byId = new Map(thumbs.map((t: any) => [String(t.note_id), t.thumb]));
+    res.json(list.map((n: any) => {
+      let thumb = null;
+      try {
+        const saved = byId.get(String(n.id));
+        if (saved) thumb = decrypt(saved, req.user.id);
+      } catch { /* show the text preview instead */ }
+      return { ...n, thumb };
+    }));
   }));
 
   r.get('/notes/collections', wrap(async (req, res) => {
@@ -321,6 +332,38 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
     const url = await createFileDeliveryUrl(f, req.user.id, storage);
     if (!url) throw new HttpError(503, 'The file is temporarily unavailable. Please try again.');
     res.json({ url, name: f.original_name, mime: f.mime_type });
+  }));
+
+  // ---------- PDF copy of a written note (Read mode)
+  const pdfUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, files: 1 } });
+  const ownNote = async (noteId: number, userId: any) => {
+    const n = await one(
+      `select n.id from notes n join note_collections c on c.id = n.collection_id
+        where n.id = $1 and c.user_id = $2`, [noteId, userId]);
+    if (!n) notFound('Note');
+  };
+
+  r.put('/notes/:id/pdf', pdfUpload.single('file'), wrap(async (req, res) => {
+    const noteId = v.id(req.params.id);
+    await ownNote(noteId, req.user.id);
+    if (!req.file || req.file.buffer.subarray(0, 5).toString() !== '%PDF-') bad('A PDF file is required');
+    const thumb = String(req.body?.thumb ?? '');
+    await query(
+      `insert into note_pdfs (note_id, data, thumb) values ($1, $2, $3)
+       on conflict (note_id) do update
+         set data = excluded.data, thumb = excluded.thumb, updated_at = now()`,
+      [noteId, encrypt(req.file!.buffer.toString('base64'), req.user.id),
+       thumb.startsWith('data:image/jpeg;base64,') ? encrypt(thumb, req.user.id) : null]);
+    res.json({ ok: true });
+  }));
+
+  r.get('/notes/:id/pdf', wrap(async (req, res) => {
+    const noteId = v.id(req.params.id);
+    await ownNote(noteId, req.user.id);
+    const p = await one(
+      `select p.data, p.updated_at < n.updated_at as stale
+         from note_pdfs p join notes n on n.id = p.note_id where p.note_id = $1`, [noteId]);
+    res.json(p && !p.stale ? { data: decrypt(p.data, req.user.id) } : { data: null });
   }));
 
   r.get('/notes/:id', wrap(async (req, res) => {
@@ -667,10 +710,8 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
 
     // ---------- To-do (Personal tasks, Scheduled tasks + Reminders, Categories & Daily-reset tasks)
   const TODAY = `(now() at time zone p.timezone)::date`;
-  const PRIORITY_VALUES = ['low', 'medium', 'high'] as const;
   const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
   const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/;
-  const HEX_RE = /^#[0-9A-Fa-f]{6}$/;
 
   const parseDueDate = (raw: unknown): string | null => {
     if (raw === undefined || raw === null || raw === '') return null;
@@ -700,14 +741,6 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
     return n;
   };
 
-  const resolveCategoryId = async (userId: string, raw: unknown): Promise<number | null> => {
-    if (raw === undefined || raw === null || raw === '') return null;
-    const catId = v.id(raw, 'category_id');
-    const hit = await one('select id from todo_categories where id = $1 and user_id = $2', [catId, userId]);
-    if (!hit) notFound('Category');
-    return hit.id;
-  };
-
   const TODO_SELECT = `
     t.id,
     t.task_text as text,
@@ -716,10 +749,6 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
     t.is_done as done,
     t.task_date as day,
     t.daily_reset,
-    t.category_id,
-    cat.name as category_name,
-    cat.color as category_color,
-    t.priority,
     to_char(t.due_date, 'YYYY-MM-DD') as due_date,
     to_char(t.due_time, 'HH24:MI') as due_time,
     t.due_at,
@@ -733,85 +762,31 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
     t.updated_at,
     to_char(${TODAY}, 'YYYY-MM-DD') as user_today`;
 
-  r.get('/todos/categories', wrap(async (req, res) => {
-    res.json(await rows(
-      `select c.id, c.name, c.color, c.created_at,
-              count(t.id)::int as total_tasks,
-              count(t.id) filter (where t.is_done)::int as done_tasks
-         from todo_categories c
-         join user_profiles p on p.user_id = c.user_id
-         left join todo_tasks t on t.category_id = c.id
-           and (not t.daily_reset or t.task_date = ${TODAY})
-        where c.user_id = $1
-        group by c.id
-        order by lower(c.name), c.id`,
-      [req.user.id],
-    ));
-  }));
+  // Completed tasks disappear 24 hours after completion.
+  const STILL_VISIBLE = (a: string) =>
+    `(not ${a}.is_done or coalesce(${a}.completed_at, ${a}.updated_at) > now() - interval '24 hours')`;
 
-  r.post('/todos/categories', wrap(async (req, res) => {
-    const name = v.str(req.body?.name, { name: 'Category name', min: 1, max: 40 }).replace(/\s+/g, ' ');
-    const rawColor = req.body?.color ? v.str(req.body.color, { name: 'Color', min: 7, max: 7 }) : '#2f86a3';
-    if (!HEX_RE.test(rawColor)) bad('Category color must be a hex color like #2f86a3');
-    const existing = await one(
-      'select id from todo_categories where user_id = $1 and lower(name) = lower($2)',
-      [req.user.id, name],
+  // A new or changed schedule must be today or later, judged in the user's own time zone.
+  const rejectPastSchedule = async (userId: string, date: string, time: string | null) => {
+    const now = await one(
+      `select to_char(${TODAY}, 'YYYY-MM-DD') as today,
+              to_char(now() at time zone p.timezone, 'HH24:MI') as hm
+         from user_profiles p where p.user_id = $1`,
+      [userId],
     );
-    if (existing) bad('A category with this name already exists', 409);
-    const { n } = await one('select count(*)::int as n from todo_categories where user_id = $1', [req.user.id]);
-    if (n >= 50) bad('You can create at most 50 categories', 409);
-
-    const created = await one(
-      `insert into todo_categories(user_id, name, color)
-       values ($1, $2, $3)
-       returning id, name, color, created_at, 0::int as total_tasks, 0::int as done_tasks`,
-      [req.user.id, name, rawColor],
-    );
-    res.status(201).json(created);
-  }));
-
-  r.patch('/todos/categories/:id', wrap(async (req, res) => {
-    const catId = v.id(req.params.id, 'category_id');
-    const cur = await one('select id, name, color from todo_categories where id = $1 and user_id = $2', [catId, req.user.id]);
-    if (!cur) notFound('Category');
-
-    const name = req.body?.name !== undefined
-      ? v.str(req.body.name, { name: 'Category name', min: 1, max: 40 }).replace(/\s+/g, ' ')
-      : cur.name;
-    const color = req.body?.color !== undefined
-      ? v.str(req.body.color, { name: 'Color', min: 7, max: 7 })
-      : cur.color;
-    if (!HEX_RE.test(color)) bad('Category color must be a hex color like #2f86a3');
-
-    if (name.toLowerCase() !== cur.name.toLowerCase()) {
-      const clash = await one(
-        'select id from todo_categories where user_id = $1 and lower(name) = lower($2) and id <> $3',
-        [req.user.id, name, catId],
-      );
-      if (clash) bad('A category with this name already exists', 409);
-    }
-
-    const updated = await one(
-      `update todo_categories set name = $3, color = $4 where id = $1 and user_id = $2
-       returning id, name, color, created_at`,
-      [catId, req.user.id, name, color],
-    );
-    res.json(updated);
-  }));
-
-  r.delete('/todos/categories/:id', wrap(async (req, res) => {
-    await query('delete from todo_categories where id = $1 and user_id = $2', [v.id(req.params.id, 'category_id'), req.user.id]);
-    res.json({ ok: true });
-  }));
+    if (!now) return;
+    if (date < now.today) bad('Due date cannot be in the past');
+    if (date === now.today && time && time.slice(0, 5) < now.hm) bad('Due time has already passed');
+  };
 
   r.get('/todos', wrap(async (req, res) => {
     res.json(await rows(
       `select ${TODO_SELECT}
          from todo_tasks t
          join user_profiles p on p.user_id = t.user_id
-         left join todo_categories cat on cat.id = t.category_id
         where t.user_id = $1
           and (not t.daily_reset or t.task_date = ${TODAY})
+          and ${STILL_VISIBLE('t')}
         order by t.is_done asc,
                  t.due_date asc nulls last,
                  t.due_time asc nulls last,
@@ -826,12 +801,9 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
     const description = b.description !== undefined && b.description !== null
       ? v.str(b.description, { name: 'Details', max: 2000 }) || null
       : null;
-    const priority = b.priority !== undefined
-      ? v.oneOf(b.priority, [...PRIORITY_VALUES], 'priority')
-      : 'medium';
-    const categoryId = await resolveCategoryId(req.user.id, b.category_id);
     const dueDate = parseDueDate(b.due_date);
     const dueTime = dueDate ? parseDueTime(b.due_time) : null;
+    if (dueDate) await rejectPastSchedule(req.user.id, dueDate, dueTime);
 
     // Personal (no-deadline) or scheduled tasks persist across days; plain `{ text }` preserves legacy midnight reset.
     const dailyReset = dueDate ? false : (typeof b.daily_reset === 'boolean' ? b.daily_reset : true);
@@ -846,29 +818,28 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
 
     const inserted = await one(
       `insert into todo_tasks(
-         user_id, task_text, description, category_id, priority, daily_reset, task_date,
+         user_id, task_text, description, daily_reset, task_date,
          due_date, due_time, due_at,
          reminder_enabled, reminder_offset_minutes, remind_email, remind_at
        )
-       select $1, $2, $3, $4, $5, $6, coalesce($7::date, ${TODAY}),
-              $7::date, $8::time,
-              case when $7::date is not null and $8::time is not null
-                   then (($7::date + $8::time) at time zone p.timezone)
+       select $1, $2, $3, $4, coalesce($5::date, ${TODAY}),
+              $5::date, $6::time,
+              case when $5::date is not null and $6::time is not null
+                   then (($5::date + $6::time) at time zone p.timezone)
                    else null end,
-              $9, $10, $11,
-              case when $9 and $7::date is not null
-                   then ((($7::date + coalesce($8::time, time '09:00:00')) at time zone p.timezone) - ($10::int * interval '1 minute'))
+              $7, $8, $9,
+              case when $7 and $5::date is not null
+                   then ((($5::date + coalesce($6::time, time '09:00:00')) at time zone p.timezone) - ($8::int * interval '1 minute'))
                    else null end
          from user_profiles p
         where p.user_id = $1
-          and (select count(*) from todo_tasks x where x.user_id = $1 and (not x.daily_reset or x.task_date = ${TODAY})) < 300
+          and (select count(*) from todo_tasks x where x.user_id = $1 and (not x.daily_reset or x.task_date = ${TODAY})
+                  and ${STILL_VISIBLE('x')}) < 300
        returning id`,
       [
         req.user.id,
         text,
         description,
-        categoryId,
-        priority,
         dailyReset,
         dueDate,
         dueTime,
@@ -883,7 +854,6 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
       `select ${TODO_SELECT}
          from todo_tasks t
          join user_profiles p on p.user_id = t.user_id
-         left join todo_categories cat on cat.id = t.category_id
         where t.id = $1 and t.user_id = $2`,
       [inserted.id, req.user.id],
     );
@@ -937,13 +907,6 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
     const nextDesc = b.description !== undefined
       ? (b.description ? v.str(b.description, { name: 'Details', max: 2000 }) || null : null)
       : cur.description;
-    const nextPriority = b.priority !== undefined
-      ? v.oneOf(b.priority, [...PRIORITY_VALUES], 'priority')
-      : cur.priority;
-    const nextCatId = b.category_id !== undefined
-      ? await resolveCategoryId(req.user.id, b.category_id)
-      : cur.category_id;
-
     const curDueDate = cur.due_date ? String(cur.due_date).slice(0, 10) : null;
     const curDueTime = cur.due_time ? String(cur.due_time).slice(0, 8) : null;
 
@@ -951,6 +914,10 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
     const nextDueTime = nextDueDate
       ? (b.due_time !== undefined ? parseDueTime(b.due_time) : curDueTime)
       : null;
+    // Unchanged schedules are left alone so overdue tasks can still be edited or completed.
+    if (nextDueDate && (nextDueDate !== curDueDate || nextDueTime !== curDueTime)) {
+      await rejectPastSchedule(req.user.id, nextDueDate, nextDueTime);
+    }
 
     const nextDailyReset = nextDueDate
       ? false
@@ -988,26 +955,24 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
       `update todo_tasks t
           set task_text = $3,
               description = $4,
-              category_id = $5,
-              priority = $6,
-              daily_reset = $7,
-              due_date = $8::date,
-              due_time = $9::time,
-              due_at = case when $8::date is not null and $9::time is not null
-                            then (($8::date + $9::time) at time zone p.timezone)
+              daily_reset = $5,
+              due_date = $6::date,
+              due_time = $7::time,
+              due_at = case when $6::date is not null and $7::time is not null
+                            then (($6::date + $7::time) at time zone p.timezone)
                             else null end,
-              is_done = $10,
-              completed_at = case when $10 and not t.is_done then now()
-                                  when not $10 then null
+              is_done = $8,
+              completed_at = case when $8 and not t.is_done then now()
+                                  when not $8 then null
                                   else t.completed_at end,
-              reminder_enabled = $11,
-              reminder_offset_minutes = $12,
-              remind_email = $13,
-              remind_at = case when $11 and $8::date is not null
-                               then ((($8::date + coalesce($9::time, time '09:00:00')) at time zone p.timezone) - ($12::int * interval '1 minute'))
+              reminder_enabled = $9,
+              reminder_offset_minutes = $10,
+              remind_email = $11,
+              remind_at = case when $9 and $6::date is not null
+                               then ((($6::date + coalesce($7::time, time '09:00:00')) at time zone p.timezone) - ($10::int * interval '1 minute'))
                                else null end,
-              reminder_sent_at = case when not $11 then null
-                                      when $14 then null
+              reminder_sent_at = case when not $9 then null
+                                      when $12 then null
                                       else t.reminder_sent_at end
          from user_profiles p
         where t.id = $1 and t.user_id = $2 and p.user_id = t.user_id
@@ -1017,8 +982,6 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
         req.user.id,
         nextText,
         nextDesc,
-        nextCatId,
-        nextPriority,
         nextDailyReset,
         nextDueDate,
         nextDueTime,
@@ -1034,7 +997,6 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
       `select ${TODO_SELECT}
          from todo_tasks t
          join user_profiles p on p.user_id = t.user_id
-         left join todo_categories cat on cat.id = t.category_id
         where t.id = $1 and t.user_id = $2`,
       [taskId, req.user.id],
     );

@@ -1118,18 +1118,31 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
         where n.id = $1 and c.user_id = $2`, [noteId, req.user.id]);
     if (!note) notFound('Note');
 
-    let body: string | null = null, fileId: number | null = null, shareKind: string | null = 'note';
+    let fileId: number | null = note.file_id ?? null;
+    let shareKind: string | null = 'note';
+    let fileName: string | null = note.title || null;
+    let newFile: any = null; // set only when we upload a PDF here, so it can be removed if sending fails
+    const body: string | null = caption || null;
+    const db = { one, query };
+
     if (note.file_id && note.mime_type) {           // an uploaded note: share the file itself
-      fileId = note.file_id;
-      body = caption || null;
       if (note.mime_type !== 'application/pdf') shareKind = null; // images / other files are sent as a normal attachment
-    } else {                                        // a written note: share its text
-      let text = '';
-      try { text = htmlToText(decrypt(note.content, req.user.id)); } catch { text = ''; }
-      if (!text) bad('This note is empty, so there is nothing to share');
-      const title = String(note.title || '').trim();
-      const full = (title ? title + '\n\n' : '') + text;
-      body = full.length > NOTE_TEXT_MAX_CHARS ? full.slice(0, NOTE_TEXT_MAX_CHARS) + '\n\n… (shortened)' : full;
+    } else {                                        // a written note: send its saved PDF copy
+      const p = await one(
+        `select p.data, p.updated_at < n.updated_at as stale
+           from note_pdfs p join notes n on n.id = p.note_id where p.note_id = $1`, [noteId]);
+      if (!p || p.stale) bad('Open this note and press Read to create its PDF, then share it again', 409);
+      const buffer = Buffer.from(decrypt(p.data, req.user.id), 'base64');
+      fileName = `${String(note.title || '').trim().slice(0, 150) || 'Note'}.pdf`;
+      newFile = await saveUpload({
+        db, storage, userId: req.user.id,
+        file: {
+          buffer,
+          size: buffer.length,
+          originalname: Buffer.from(fileName, 'utf8').toString('latin1'), // same encoding multer gives
+        } as any,
+      });
+      fileId = newFile.id;
     }
 
     const msg = await tx(async t => {
@@ -1149,14 +1162,14 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
            select $1,$2,'dm',$3,$4,f.mime_type
              from public.files f where f.id=$1
            on conflict do nothing`,
-          [fileId, req.user.id, m.id.toString(), note.title || null],
+          [fileId, req.user.id, m.id.toString(), fileName],
         );
         await t.query(
           `insert into public.file_references(file_id,user_id,reference_kind,source_id,display_name,mime_type)
            select $1,$2,'dm',$3,$4,f.mime_type
              from public.files f where f.id=$1
            on conflict do nothing`,
-          [fileId, other, m.id.toString(), note.title || null],
+          [fileId, other, m.id.toString(), fileName],
         );
       }
       await t.query(
@@ -1166,6 +1179,9 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
       else if (accepted) await notify(t, { userId: other, actorId: req.user.id, type: 'new_message', message: `${req.user.username} accepted your message request and replied`, messageId: m.id });
       else if (shouldNotifyRecipient(conv, other)) await notifyNewMessage(t, { userId: other, actorId: req.user.id, messageId: m.id, username: req.user.username });
       return { ...m, status: conv.status };
+    }).catch(async err => {
+      await discardFile({ db, storage, fileRow: newFile, userId: req.user.id });
+      throw err;
     });
     res.status(201).json(msg);
   }));

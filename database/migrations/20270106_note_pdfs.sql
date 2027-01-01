@@ -1,0 +1,6 @@
+CREATE TABLE IF NOT EXISTS note_pdfs (
+  note_id    BIGINT PRIMARY KEY REFERENCES notes(id) ON DELETE CASCADE,
+  data       TEXT NOT NULL,  -- encrypted base64 PDF
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE note_pdfs ENABLE ROW LEVEL SECURITY;

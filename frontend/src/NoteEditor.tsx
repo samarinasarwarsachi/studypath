@@ -33,14 +33,18 @@ import TaskList from "@tiptap/extension-task-list";
 import TaskItem from "@tiptap/extension-task-item";
 import { Table } from "@tiptap/extension-table";
 import TableRow from "@tiptap/extension-table-row";
-import TableHeader from "@tiptap/extension-table-header";
-import TableCell from "@tiptap/extension-table-cell";
+import NoteTableMenu, { ShadedCell, ShadedHeader } from "./NoteTableMenu";
 import { Extension } from "@tiptap/core";
 import { NoteImage } from "./NoteImageExtension";
 import NoteToolbar from "./NoteToolbar";
-import NoteSideTools from "./NoteSideTools";
+import { TableResize } from "./tableResize";
+import { NoteFind } from "./noteFind";
 import NoteTableSideTools from "./NoteTableSideTools";
 import { api } from "./api";
+import { Pagination, PAGE } from "./notePagination";
+import { savePdf, openNotePdf } from "./notePdf";
+import { pdfToHtml } from "./pdfToNote";
+import { CodeCopy } from "./codeCopy";
 import { validateMultipartFile } from "./api";
 import { openNoteFile, prefetchNoteFile, viewFile } from "./shared";
 import { MultipartUploadStatus, useMultipartUpload } from "./MultipartUploadControl";
@@ -307,6 +311,22 @@ export default function NoteEditor({ avatarFileId = null }: { avatarFileId?: num
   const [imgError, setImgError] = useState("");
   const multipart = useMultipartUpload();
 
+  // ── pages + PDF ───────────────────────────────────────────────────────────
+  const [pages, setPages] = useState(1);
+  const [uploading, setUploading] = useState(0);
+  const [scrollPage, setScrollPage] = useState<number | null>(null);
+  const pageTimer = useRef<number>(undefined);
+  useEffect(() => () => window.clearTimeout(pageTimer.current), []);
+  const pagesRef = useRef(1);
+  const pdfStale = useRef(false);
+  const [zoom, setZoom] = useState(() => Number(localStorage.getItem("ne-zoom")) || 1);
+  const changeZoom = (step: number) => {
+    const next = Math.min(2, Math.max(0.5, Math.round((zoom + step) * 10) / 10));
+    localStorage.setItem("ne-zoom", String(next));
+    setZoom(next);
+  };
+  const [pdfBusy, setPdfBusy] = useState(false);
+
   // ── Tiptap editor ─────────────────────────────────────────────────────────
   const editor = useEditor({
     extensions: [
@@ -331,10 +351,16 @@ export default function NoteEditor({ avatarFileId = null }: { avatarFileId?: num
       TaskItem.configure({ nested: true }),
       Table.configure({ resizable: true }),
       TableRow,
-      TableHeader,
-      TableCell,
+      ShadedHeader,
+      ShadedCell,
+      TableResize,
+      NoteFind,
+      CodeCopy,
       // Custom image node: stores data-file-id, supports resize + bubble menu
       NoteImage.configure({ allowBase64: false }),
+      Pagination.configure({
+        onPages: (n) => { pagesRef.current = n; setPages(n); },
+      }),
     ],
     content: "",
     editable: !isLocked,
@@ -495,6 +521,7 @@ export default function NoteEditor({ avatarFileId = null }: { avatarFileId?: num
   }, [id, editor]);
 
   const markDirty = useCallback(() => {
+    pdfStale.current = true;
     setIsDirty(true);
     setSaveStatus("idle");
 
@@ -573,6 +600,7 @@ export default function NoteEditor({ avatarFileId = null }: { avatarFileId?: num
       await withImageOperationQueue(async () => {
       if (isLocked) return;
       setImgError("");
+      setUploading((n) => n + 1);
 
       for (const file of imageFiles) {
         try {
@@ -587,7 +615,9 @@ export default function NoteEditor({ avatarFileId = null }: { avatarFileId?: num
         // 1. Insert a placeholder so the user sees something immediately
         ed.chain()
           .focus()
-          .insertContent(
+          // insert AFTER the selection, so a selected image is never replaced
+          .insertContentAt(
+            ed.state.selection.to,
             '<p><em class="ne-img-uploading">Uploading image…</em></p>',
           )
           .run();
@@ -603,42 +633,32 @@ export default function NoteEditor({ avatarFileId = null }: { avatarFileId?: num
           }
           const { id: fileId, url } = uploaded;
 
-          // 3. Remove the placeholder paragraph
-          const ed2 = editorRef.current;
-          if (ed2) {
-            const { tr, doc } = ed2.state;
-            doc.descendants((node, pos) => {
-              if (node.type.name === "paragraph") {
-                const child = node.firstChild;
-                if (
-                  child &&
-                  child.type.name === "text" &&
-                  child.text === "Uploading image…"
-                ) {
-                  tr.delete(pos, pos + node.nodeSize);
-                }
-              }
-            });
-            ed2.view.dispatch(tr);
-          }
-
-          // 4. Insert the real image node with data-file-id and default left alignment
+          // 3. Swap the placeholder for the image, followed by an empty line
           const ed3 = editorRef.current;
           if (!ed3) continue;
+          let spot: { from: number; to: number } | null = null;
+          ed3.state.doc.descendants((node, pos) => {
+            if (!spot && node.type.name === "paragraph" && node.textContent === "Uploading image…") {
+              spot = { from: pos, to: pos + node.nodeSize };
+            }
+          });
           ed3
             .chain()
             .focus()
-            .insertContent({
-              type: "noteImage",
-              attrs: {
-                src: url || null,
-                alt: file.name,
-                "data-file-id": fileId,
-                align: "left",
-                width: null,
-                scanState: url ? "available" : "unavailable",
+            .insertContentAt(spot ?? ed3.state.selection.to, [
+              {
+                type: "noteImage",
+                attrs: {
+                  src: url || null,
+                  alt: file.name,
+                  "data-file-id": fileId,
+                  align: "left",
+                  width: null,
+                  scanState: url ? "available" : "unavailable",
+                },
               },
-            })
+              { type: "paragraph" }, // the cursor lands here, ready for the next image
+            ])
             .run();
 
           markDirty();
@@ -670,48 +690,66 @@ export default function NoteEditor({ avatarFileId = null }: { avatarFileId?: num
     [isLocked, markDirty, multipart.upload, startImageUrlRefresh, withImageOperationQueue],
   );
 
+  // "3 / 10" badge while scrolling
+  const showPageNumber = (e: React.UIEvent<HTMLDivElement>) => {
+    const paper = paperRef.current?.getBoundingClientRect();
+    if (!paper?.height) return;
+    const body = e.currentTarget.getBoundingClientRect();
+    const middle = body.top + body.height / 2 - paper.top;
+    const page = Math.floor((middle / paper.height) * pagesRef.current) + 1;
+    setScrollPage(Math.min(pagesRef.current, Math.max(1, page)));
+    window.clearTimeout(pageTimer.current);
+    pageTimer.current = window.setTimeout(() => setScrollPage(null), 1200);
+  };
+
   const handleInsertProfilePhoto = useCallback(async () => {
     if (isLocked || !avatarFileId) return;
+
     await withImageOperationQueue(async () => {
-    if (isLocked || !avatarFileId) return;
-    const ed = editorRef.current;
-    if (!ed) return;
-    setImgError("");
-    ed.chain().focus().insertContent('<p><em class="ne-img-uploading">Adding profile photo…</em></p>').run();
+      if (isLocked || !avatarFileId) return;
+      const ed = editorRef.current;
+      if (!ed) return;
 
-    const removePlaceholder = (target: NonNullable<typeof editorRef.current>) => {
-      const { tr, doc } = target.state;
-      doc.descendants((node, pos) => {
-        if (node.type.name === "paragraph" && node.firstChild?.text === "Adding profile photo…") {
-          tr.delete(pos, pos + node.nodeSize);
-        }
-      });
-      target.view.dispatch(tr);
-    };
+      setImgError("");
+      ed.chain().focus().insertContent(
+        '<p><em class="ne-img-uploading">Adding profile photo…</em></p>'
+      ).run();
 
-    try {
-      const { id: fileId, url } = await attachExistingImage(avatarFileId);
-      const activeEditor = editorRef.current;
-      if (!activeEditor || activeEditor.isDestroyed) return;
-      removePlaceholder(activeEditor);
-      activeEditor.chain().focus().insertContent({
-        type: "noteImage",
-        attrs: {
-          src: url || null,
-          alt: "Profile photo",
-          "data-file-id": fileId,
-          align: "left",
-          width: null,
-          scanState: url ? "available" : "unavailable",
-        },
-      }).run();
-      markDirty();
-      if (!url) startImageUrlRefresh(activeEditor, String(fileId));
-    } catch (error) {
-      const activeEditor = editorRef.current;
-      if (activeEditor && !activeEditor.isDestroyed) removePlaceholder(activeEditor);
-      setImgError(error instanceof Error ? error.message : "Could not add your profile photo");
-    }
+      const removePlaceholder = (target: NonNullable<typeof editorRef.current>) => {
+        const { tr, doc } = target.state;
+        doc.descendants((node, pos) => {
+          if (node.type.name === "paragraph" && node.firstChild?.text === "Adding profile photo…") {
+            tr.delete(pos, pos + node.nodeSize);
+          }
+        });
+        target.view.dispatch(tr);
+      };
+
+      try {
+        const { id: fileId, url } = await attachExistingImage(avatarFileId);
+        const activeEditor = editorRef.current;
+        if (!activeEditor || activeEditor.isDestroyed) return;
+
+        removePlaceholder(activeEditor);
+        activeEditor.chain().focus().insertContent({
+          type: "noteImage",
+          attrs: {
+            src: url || null,
+            alt: "Profile photo",
+            "data-file-id": fileId,
+            align: "left",
+            width: null,
+            scanState: url ? "available" : "unavailable",
+          },
+        }).run();
+
+        markDirty();
+        if (!url) startImageUrlRefresh(activeEditor, String(fileId));
+      } catch (error) {
+        const activeEditor = editorRef.current;
+        if (activeEditor && !activeEditor.isDestroyed) removePlaceholder(activeEditor);
+        setImgError(error instanceof Error ? error.message : "Could not add your profile photo");
+      }
     });
   }, [avatarFileId, isLocked, markDirty, startImageUrlRefresh, withImageOperationQueue]);
 
@@ -723,6 +761,7 @@ export default function NoteEditor({ avatarFileId = null }: { avatarFileId?: num
     if (!el) return;
 
     const onDragOver = (e: DragEvent) => {
+      if (isLocked) return;
       const hasImage = [...(e.dataTransfer?.items ?? [])].some(
         (i) => i.kind === "file" && i.type.startsWith("image/"),
       );
@@ -744,6 +783,10 @@ export default function NoteEditor({ avatarFileId = null }: { avatarFileId?: num
       );
       if (!files.length) return;
       e.preventDefault();
+      // put the image where it was dropped, not where the cursor was
+      const view = editorRef.current?.view;
+      const hit = view?.posAtCoords({ left: e.clientX, top: e.clientY });
+      if (hit) editorRef.current?.commands.setTextSelection(hit.pos);
       handleImageFiles(files);
     };
 
@@ -755,7 +798,7 @@ export default function NoteEditor({ avatarFileId = null }: { avatarFileId?: num
       el.removeEventListener("dragleave", onDragLeave);
       el.removeEventListener("drop", onDrop);
     };
-  }, [handleImageFiles]);
+  }, [handleImageFiles, loading, isLocked]); // the paper exists only after loading
 
   // ── clipboard paste of images ─────────────────────────────────────────────
   useEffect(() => {
@@ -828,7 +871,90 @@ export default function NoteEditor({ avatarFileId = null }: { avatarFileId?: num
     }
   }, [location.state, navigate, note?.collection_id]);
 
+  const makePdf = async () => {
+    if (!id || !paperRef.current) return false;
+    if (!(await doSave())) return false;
+    setPdfBusy(true);
+    setImgError("");
+    try {
+      editorRef.current?.commands.blur();
+      await savePdf(id, paperRef.current, pagesRef.current);
+      pdfStale.current = false;
+      return true;
+    } catch (error) {
+      setImgError(error instanceof Error ? error.message : "Could not create the PDF");
+      return false;
+    } finally {
+      setPdfBusy(false);
+    }
+  };
+
+  // uploaded PDF opened with "Write": fill the editor with its text the first time
+  const writeMode = Boolean((location.state as { write?: boolean } | null)?.write);
+  const [importing, setImporting] = useState(false);
+  const imported = useRef(false);
+  useEffect(() => {
+    if (loading || !editor || !writeMode || !note?.file_url || String(note.id) !== id) return;
+    if (imported.current || note.content) return;
+    imported.current = true;
+    setImporting(true);
+    editor.setEditable(false, false);
+    pdfToHtml(note.id)
+      .then((html) => { if (!editor.isDestroyed) editor.commands.setContent(html, { emitUpdate: true }); })
+      .catch((error) => setImgError(error instanceof Error ? error.message : "Could not read the PDF"))
+      .finally(() => {
+        setImporting(false);
+        if (!editor.isDestroyed) editor.setEditable(!isLocked, false);
+      });
+  }, [loading, editor, writeMode, note]);
+
+  const readPdf = async () => {
+    if (note?.file_url) { // uploaded PDF: Read shows the original file
+      if (await doSave()) await openNoteFile(note.id).catch((error) => setImgError(error.message));
+      return;
+    }
+    if (await makePdf()) await openNotePdf(id!, titleRef.current);
+  };
+
+  // "Read" pressed in the list before a fresh PDF existed
+  const autoRead = useRef(Boolean((location.state as { autoRead?: boolean } | null)?.autoRead));
+  useEffect(() => {
+    if (loading || !editor || !autoRead.current) return;
+    const timer = setTimeout(() => { autoRead.current = false; void readPdf(); }, 1500);
+    return () => clearTimeout(timer);
+  }, [loading, editor]);
+
+  // Sharing from a DM: make the PDF, then return to the chat
+  const autoPdf = useRef(Boolean((location.state as { autoPdf?: boolean } | null)?.autoPdf));
+  useEffect(() => {
+    if (loading || !editor || !autoPdf.current) return;
+    const timer = setTimeout(async () => {
+      autoPdf.current = false;
+      const from = (location.state as { from?: string } | null)?.from;
+      if ((await makePdf()) && from) navigate(from, { replace: true });
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [loading, editor]);
+
   const goBack = async () => {
+    if (pdfBusy) return;
+    if (pdfStale.current && !note?.file_url) {
+      if (!(await doSave())) return;
+      const copy = paperRef.current?.cloneNode(true) as HTMLElement | undefined;
+      if (id && copy) {
+        // make the PDF from an off-screen copy, so leaving doesn't wait for it
+        Object.assign(copy.style, { position: "fixed", left: "-10000px", top: "0" });
+        copy.inert = true;
+        document.body.appendChild(copy);
+        const total = pagesRef.current;
+        pdfStale.current = false;
+        setTimeout(() => {
+          void savePdf(id, copy, total)
+            .catch((error) => console.warn("Could not save the PDF", error))
+            .finally(() => copy.remove());
+        }, 400); // let the notes page appear first
+      }
+    }
     if (isDirty) {
       if (saveTimer.current) {
         clearTimeout(saveTimer.current);
@@ -892,7 +1018,7 @@ export default function NoteEditor({ avatarFileId = null }: { avatarFileId?: num
     );
   }
 
-  if (note?.file_url) {
+  if (note?.file_url && !writeMode) {
     return (
       <div className="ne-page">
         <div className="ne-header">
@@ -1032,6 +1158,10 @@ export default function NoteEditor({ avatarFileId = null }: { avatarFileId?: num
           )}
         </button>
 
+        <button type="button" className="ne-lock-btn" onClick={readPdf} disabled={pdfBusy}>
+          {pdfBusy ? "Saving PDF…" : "Read"}
+        </button>
+
         {saveStatus !== "idle" && (
           <span
             className={`ne-save-status ${saveStatus}`}
@@ -1050,6 +1180,8 @@ export default function NoteEditor({ avatarFileId = null }: { avatarFileId?: num
       <div className={isLocked ? "ne-locked-tools" : ""}>
         <NoteToolbar
           editor={editor}
+          zoom={zoom}
+          onZoom={changeZoom}
           onImageUpload={isLocked ? undefined : handleImageFiles}
           onInsertProfilePhoto={isLocked || !avatarFileId ? undefined : handleInsertProfilePhoto}
         />
@@ -1079,19 +1211,37 @@ export default function NoteEditor({ avatarFileId = null }: { avatarFileId?: num
       />
 
             {/* Editor body — also the drag-drop target */}
-      <div className="ne-body">
+      {importing && (
+        <div className="ne-upload-toast" role="status">
+          <span className="ne-spinner" aria-hidden="true" />
+          Opening PDF text…
+        </div>
+      )}
+      {scrollPage !== null && (
+        <div className="ne-page-badge">{scrollPage} / {pages}</div>
+      )}
+
+      <div className="ne-body" onScroll={showPageNumber}>
         <div className="ne-layout">
           <div className="ne-tools-dock">
-            <div className={isLocked ? "ne-locked-tools ne-side-wrap" : "ne-side-wrap"}>
-              <NoteSideTools editor={editor} />
-            </div>
             {!isLocked && <NoteTableSideTools editor={editor} />}
+            {editor && !isLocked && <NoteTableMenu editor={editor} />}
           </div>
           <div
             ref={paperRef}
-            className={`ne-paper ${isLocked ? "is-locked" : ""}`}
-            style={paperStyle(note?.paper ?? "plain", note?.color ?? "white")}
+            className={`ne-paper ne-sheet ${isLocked ? "is-locked" : ""}`}
+            style={{ zoom, minHeight: pages * (PAGE.height + PAGE.gap) - PAGE.gap }}
           >
+            {Array.from({ length: pages }, (_, i) => (
+              <div
+                key={i}
+                className="ne-page-bg"
+                style={{
+                  top: i * (PAGE.height + PAGE.gap),
+                  ...paperStyle(note?.paper ?? "plain", note?.color ?? "white"),
+                }}
+              />
+            ))}
             <EditorContent editor={editor} />
           </div>
         </div>

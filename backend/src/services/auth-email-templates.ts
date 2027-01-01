@@ -142,16 +142,12 @@ Personalized Learning. Better Together.`,
 export const todoReminderEmail = ({
   recipientName,
   taskTitle,
-  categoryName,
-  priority,
   dueLabel,
   description,
   appUrl,
 }: {
   recipientName: string;
   taskTitle: string;
-  categoryName?: string | null;
-  priority: string;
   dueLabel: string;
   description?: string | null;
   appUrl?: string;
@@ -159,8 +155,6 @@ export const todoReminderEmail = ({
   const safeName = escapeHtml(recipientName || 'Student');
   const safeTitle = escapeHtml(taskTitle);
   const safeDue = escapeHtml(dueLabel);
-  const safeCategory = categoryName ? escapeHtml(categoryName) : null;
-  const safePriority = escapeHtml(priority.charAt(0).toUpperCase() + priority.slice(1));
   const safeDesc = description ? escapeHtml(description) : null;
   const todoUrl = appUrl ? `${appUrl.replace(/\/+$/, '')}/todos` : '';
   const safeUrl = todoUrl ? escapeHtml(todoUrl) : '';
@@ -175,9 +169,7 @@ export const todoReminderEmail = ({
        <div style="margin:0 0 20px;padding:18px 20px;border-left:4px solid #16a6a1;border-radius:10px;background:#f2fbfb;color:#18324b;">
          <div style="font-size:18px;font-weight:700;margin-bottom:8px;">${safeTitle}</div>
          <div style="font-size:14px;color:#355672;line-height:1.6;">
-           <strong>Scheduled:</strong> ${safeDue}<br>
-           <strong>Priority:</strong> ${safePriority}
-           ${safeCategory ? `<br><strong>Category:</strong> ${safeCategory}` : ''}
+           <strong>Scheduled:</strong> ${safeDue}
          </div>
          ${safeDesc ? `<p style="margin:12px 0 0;font-size:14px;color:#425b72;line-height:1.55;">${safeDesc}</p>` : ''}
        </div>
@@ -190,8 +182,7 @@ This is your scheduled StudyPath reminder:
 
 Task: ${taskTitle}
 Scheduled: ${dueLabel}
-Priority: ${priority}
-${categoryName ? `Category: ${categoryName}\n` : ''}${description ? `Details: ${description}\n` : ''}${todoUrl ? `\nOpen your To-Do List: ${todoUrl}\n` : ''}
+${description ? `Details: ${description}\n` : ''}${todoUrl ? `\nOpen your To-Do List: ${todoUrl}\n` : ''}
 StudyPath Team`,
   };
 };

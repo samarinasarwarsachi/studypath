@@ -71,7 +71,7 @@ export function PageBar() {
   // );
 }
 
-export type ViewerFile = { url: string; name: string; mime?: string; canEdit?: boolean };
+export type ViewerFile = { url: string; name: string; mime?: string; canEdit?: boolean; edit?: boolean };
 const VIEW_EVENT = 'sp:view-file';
 const ACTIVE_VIEWER_KEY = 'studypath:active-viewer';
 type SavedViewer = { type: 'item' | 'note'; id: number };
@@ -258,7 +258,7 @@ export const prefetchNoteFile = (noteId: number) => {
 };
 
 /** Open an uploaded PDF note using the same in-app PdfReader as Books and Research. */
-export async function openNoteFile(noteId: number) {
+export async function openNoteFile(noteId: number, edit = false) {
   void import('./PdfReader').catch(() => { /* it will load again when the viewer opens */ });
   const f = await noteFileLinkOf(noteId);
   if (!f?.url) {
@@ -266,7 +266,7 @@ export async function openNoteFile(noteId: number) {
     throw new Error('The file is temporarily unavailable. Please try again.');
   }
   saveActiveViewer({ type: 'note', id: noteId });
-  dispatchView({ url: f.url, name: f.name || 'Study Note.pdf', mime: f.mime || 'application/pdf', canEdit: true });
+  dispatchView({ url: f.url, name: f.name || 'Study Note.pdf', mime: f.mime || 'application/pdf', canEdit: true, edit });
 }
 
 export function FileViewerHost() {
@@ -462,9 +462,14 @@ export function FileViewerHost() {
         <div className="fv__body">
           {state === 'ready' && canShow && isImg && <img className="fv__img" src={src} alt={file.name} />}
           {state === 'ready' && isPdf && (
-            <React.Suspense fallback={<p className="fv__msg" role="status">Loading PDF viewer<Dots /></p>}>
-              <PdfReader src={src || file.url} fileName={file.name} canEdit={Boolean(file.canEdit)} />
-            </React.Suspense>
+<React.Suspense fallback={<p className="fv__msg" role="status">Loading PDF viewer<Dots /></p>}>
+  <PdfReader
+    src={src || file.url}
+    fileName={file.name}
+    canEdit={Boolean(file.canEdit)}
+    startEditing={file.edit}
+  />
+</React.Suspense>
           )}
           {state === 'ready' && canShow && !isImg && !isPdf && <iframe className="fv__frame" src={src} title={file.name} />}
           {state === 'ready' && !canShow && (

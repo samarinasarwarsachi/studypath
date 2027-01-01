@@ -4,22 +4,14 @@ import { Dots } from './Dots';
 import { api, useLoad } from './api';
 import { ActionMenu, Dropdown, type DropdownOption } from './Dropdown';
 import { Err, L, LoadError, Modal, Okay, msgOf } from './shared';
+import { TodoCalendar } from './TodoCalendar';
 import './todos.css';
 
-type Priority = 'low' | 'medium' | 'high';
-type SidebarView = 'today' | 'upcoming' | 'overdue' | 'personal' | 'all' | 'completed';
-type TaskSort = 'due' | 'priority' | 'recent';
+type SidebarView = 'today' | 'upcoming' | 'overdue' | 'personal' | 'all' | 'completed' | 'calendar';
+type TaskSort = 'due' | 'recent';
 type ScheduleMode = 'personal' | 'scheduled' | 'daily';
 
-type TodoCategory = {
-  id: number;
-  name: string;
-  color: string;
-  total_tasks?: number;
-  done_tasks?: number;
-};
-
-type TodoTask = {
+export type TodoTask = {
   id: number;
   text: string;
   title?: string;
@@ -27,10 +19,6 @@ type TodoTask = {
   done: boolean;
   day: string;
   daily_reset: boolean;
-  category_id: number | null;
-  category_name: string | null;
-  category_color: string | null;
-  priority: Priority;
   due_date: string | null;
   due_time: string | null;
   due_at: string | null;
@@ -45,28 +33,9 @@ type TodoTask = {
   user_today?: string;
 };
 
-const CAT_COLORS = [
-  '#2f86a3',
-  '#2b8f59',
-  '#7a5aa6',
-  '#c26a3d',
-  '#d97706',
-  '#b55078',
-  '#4a67cf',
-  '#dc2626',
-];
-
 const SORT_OPTIONS: DropdownOption[] = [
   { value: 'due', label: 'Due soonest' },
-  { value: 'priority', label: 'Priority (High–Low)' },
   { value: 'recent', label: 'Recently added' },
-];
-
-const PRIORITY_OPTIONS: DropdownOption[] = [
-  { value: 'all', label: 'All priorities' },
-  { value: 'high', label: 'High priority' },
-  { value: 'medium', label: 'Medium priority' },
-  { value: 'low', label: 'Low priority' },
 ];
 
 const REMINDER_PRESETS = [
@@ -75,8 +44,6 @@ const REMINDER_PRESETS = [
   { minutes: 60, label: '1 hour before' },
   { minutes: 1440, label: '1 day before' },
 ];
-
-const PRIORITY_WEIGHT: Record<Priority, number> = { high: 3, medium: 2, low: 1 };
 
 function localTodayIso() {
   const d = new Date();
@@ -147,6 +114,11 @@ function formatDateTimeStamp(iso: string | null) {
       });
 }
 
+function localTimeHm() {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
 function isTaskOverdue(t: TodoTask, todayIso: string): boolean {
   if (t.done || !t.due_date) return false;
   if (t.due_at) return new Date(t.due_at).getTime() < Date.now();
@@ -161,25 +133,21 @@ function isTaskForToday(t: TodoTask, todayIso: string): boolean {
 function TaskFormModal({
   task,
   initialTitle = '',
-  initialCategoryId = null,
   initialMode = 'personal',
-  categories,
+  initialDate,
   userEmail,
   todayIso,
   onClose,
   onSaved,
-  onCategoryAdded,
 }: {
   task?: TodoTask | null;
   initialTitle?: string;
-  initialCategoryId?: number | null;
   initialMode?: ScheduleMode;
-  categories: TodoCategory[];
+  initialDate?: string;
   userEmail?: string;
   todayIso: string;
   onClose: () => void;
   onSaved: (msg: string, created?: TodoTask) => void;
-  onCategoryAdded: () => void;
 }) {
   const editing = !!task;
   const startMode: ScheduleMode = task
@@ -192,16 +160,8 @@ function TaskFormModal({
 
   const [title, setTitle] = useState(task?.text ?? initialTitle);
   const [description, setDescription] = useState(task?.description ?? '');
-  const [categoryId, setCategoryId] = useState<string>(
-    task?.category_id
-      ? String(task.category_id)
-      : initialCategoryId
-        ? String(initialCategoryId)
-        : '',
-  );
-  const [priority, setPriority] = useState<Priority>(task?.priority ?? 'medium');
   const [mode, setMode] = useState<ScheduleMode>(startMode);
-  const [dueDate, setDueDate] = useState(task?.due_date ?? todayIso);
+  const [dueDate, setDueDate] = useState(task?.due_date ?? initialDate ?? todayIso);
   const [dueTime, setDueTime] = useState(task?.due_time ?? '');
 
   // Reminder settings
@@ -221,11 +181,6 @@ function TaskFormModal({
   });
   const [remindEmail, setRemindEmail] = useState(Boolean(task?.remind_email));
 
-  // Inline quick category creation
-  const [newCatOpen, setNewCatOpen] = useState(false);
-  const [newCatName, setNewCatName] = useState('');
-  const [newCatBusy, setNewCatBusy] = useState(false);
-
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -236,40 +191,19 @@ function TaskFormModal({
     return Math.min(10080, Math.round(raw * mult));
   }, [offsetVal, offsetUnit]);
 
-  const catOptions: DropdownOption[] = useMemo(
-    () => [
-      { value: '', label: 'No category' },
-      ...categories.map(c => ({ value: String(c.id), label: c.name })),
-    ],
-    [categories],
-  );
-
-  const createInlineCategory = async () => {
-    const clean = newCatName.trim();
-    if (!clean || newCatBusy) return;
-    setNewCatBusy(true);
-    setErr('');
-    try {
-      const created = await api<TodoCategory>('/todos/categories', {
-        method: 'POST',
-        body: { name: clean, color: CAT_COLORS[categories.length % CAT_COLORS.length] },
-      });
-      setCategoryId(String(created.id));
-      setNewCatName('');
-      setNewCatOpen(false);
-      onCategoryAdded();
-    } catch (e) {
-      setErr(msgOf(e));
-    } finally {
-      setNewCatBusy(false);
-    }
-  };
-
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanTitle = title.trim();
     if (!cleanTitle) return setErr('Please enter a task title.');
     if (mode === 'scheduled' && !dueDate) return setErr('Please pick a date for a scheduled task.');
+    // Only check a date/time that is new or changed, so an overdue task can still be renamed.
+    const scheduleEdited = !task || dueDate !== task.due_date || dueTime !== (task.due_time ?? '');
+    if (mode === 'scheduled' && scheduleEdited) {
+      if (dueDate < todayIso) return setErr('You cannot pick a past date. Choose today or a future date.');
+      if (dueDate === todayIso && dueTime && dueTime < localTimeHm()) {
+        return setErr('That time has already passed today. Choose a later time.');
+      }
+    }
 
     setBusy(true);
     setErr('');
@@ -277,8 +211,6 @@ function TaskFormModal({
       const payload = {
         text: cleanTitle,
         description: description.trim() || null,
-        category_id: categoryId ? Number(categoryId) : null,
-        priority,
         daily_reset: mode === 'daily',
         due_date: mode === 'scheduled' ? dueDate : null,
         due_time: mode === 'scheduled' && dueTime ? dueTime : null,
@@ -303,7 +235,7 @@ function TaskFormModal({
   return (
     <Modal onClose={onClose} label={editing ? 'Edit task' : 'Add task'}>
       <h3>{editing ? 'Edit Task' : 'Task Details & Schedule'}</h3>
-      <form onSubmit={e => { void submit(e); }}>
+      <form noValidate onSubmit={e => { void submit(e); }}>
         <div className="td-field">
           <label htmlFor="td-title">Task</label>
           <input
@@ -327,69 +259,6 @@ function TaskFormModal({
             onChange={e => setDescription(e.target.value)}
           />
         </div>
-
-        <div className="td-grid2">
-          <div>
-            <span className="td-lbl">Category</span>
-            <div className="td-cat-inline">
-              <Dropdown
-                label="Category"
-                value={categoryId}
-                options={catOptions}
-                onChange={setCategoryId}
-              />
-              <button
-                type="button"
-                className="pill alt sm"
-                onClick={() => setNewCatOpen(v => !v)}
-                title="Create new category"
-              >
-                {newCatOpen ? '×' : '+'}
-              </button>
-            </div>
-          </div>
-
-          <div>
-            <span className="td-lbl">Priority</span>
-            <Dropdown
-              label="Priority"
-              value={priority}
-              options={[
-                { value: 'low', label: 'Low' },
-                { value: 'medium', label: 'Medium' },
-                { value: 'high', label: 'High' },
-              ]}
-              onChange={v => setPriority(v as Priority)}
-            />
-          </div>
-        </div>
-
-        {newCatOpen && (
-          <div className="td-field">
-            <div className="td-cat-inline">
-              <input
-                placeholder="New category name (e.g. CSE 3109)…"
-                maxLength={40}
-                value={newCatName}
-                onChange={e => setNewCatName(e.target.value)}
-                onKeyDown={e => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    void createInlineCategory();
-                  }
-                }}
-              />
-              <button
-                type="button"
-                className="pill sm"
-                disabled={newCatBusy || !newCatName.trim()}
-                onClick={() => { void createInlineCategory(); }}
-              >
-                Add
-              </button>
-            </div>
-          </div>
-        )}
 
         <div className="td-field">
           <span className="td-lbl">When?</span>
@@ -432,6 +301,7 @@ function TaskFormModal({
                 <input
                   id="td-date"
                   type="date"
+                  min={todayIso}
                   value={dueDate}
                   onChange={e => setDueDate(e.target.value)}
                 />
@@ -441,6 +311,7 @@ function TaskFormModal({
                 <input
                   id="td-time"
                   type="time"
+                  min={dueDate === todayIso ? localTimeHm() : undefined}
                   value={dueTime}
                   onChange={e => setDueTime(e.target.value)}
                 />
@@ -589,15 +460,6 @@ function TaskDetailsModal({
         <div>
           <h3>{task.text}</h3>
           <div className="td-meta" style={{ marginTop: 8 }}>
-            <span className={`td-chip${task.priority === 'high' ? ' td-chip--high' : task.priority === 'low' ? ' td-chip--low' : ''}`}>
-              {task.priority.charAt(0).toUpperCase() + task.priority.slice(1)} priority
-            </span>
-            {task.category_name && (
-              <span className="td-chip">
-                <i className="td-chip__dot" style={{ background: task.category_color || '#2f86a3' }} />
-                {task.category_name}
-              </span>
-            )}
             <span className={`td-chip${overdue ? ' td-chip--overdue' : ''}`}>
               {task.done ? 'Completed' : overdue ? 'Overdue' : 'Pending'}
             </span>
@@ -664,192 +526,6 @@ function TaskDetailsModal({
   );
 }
 
-/* ---------- Task Categories Modal ---------- */
-function CategoriesModal({
-  categories,
-  onClose,
-  onChanged,
-}: {
-  categories: TodoCategory[];
-  onClose: () => void;
-  onChanged: () => void;
-}) {
-  const [name, setName] = useState('');
-  const [color, setColor] = useState(CAT_COLORS[0]);
-  const [editingId, setEditingId] = useState<number | null>(null);
-  const [editName, setEditName] = useState('');
-  const [editColor, setEditColor] = useState(CAT_COLORS[0]);
-  const [err, setErr] = useState('');
-  const [busy, setBusy] = useState(false);
-
-  const createCat = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const clean = name.trim();
-    if (!clean || busy) return;
-    setBusy(true);
-    setErr('');
-    try {
-      await api('/todos/categories', { method: 'POST', body: { name: clean, color } });
-      setName('');
-      setColor(CAT_COLORS[(categories.length + 1) % CAT_COLORS.length]);
-      onChanged();
-    } catch (error) {
-      setErr(msgOf(error));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const saveEdit = async (id: number) => {
-    const clean = editName.trim();
-    if (!clean || busy) return;
-    setBusy(true);
-    setErr('');
-    try {
-      await api('/todos/categories/' + id, {
-        method: 'PATCH',
-        body: { name: clean, color: editColor },
-      });
-      setEditingId(null);
-      onChanged();
-    } catch (error) {
-      setErr(msgOf(error));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const removeCat = async (c: TodoCategory) => {
-    if (!window.confirm(`Delete category "${c.name}"? Tasks in it will stay uncategorized.`)) return;
-    setBusy(true);
-    setErr('');
-    try {
-      await api('/todos/categories/' + c.id, { method: 'DELETE' });
-      onChanged();
-    } catch (error) {
-      setErr(msgOf(error));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Modal onClose={onClose} label="Manage task categories">
-      <h3>Manage Categories</h3>
-      <form onSubmit={e => { void createCat(e); }}>
-        <div className="td-field">
-          <label htmlFor="td-cat-new">New Category</label>
-          <div className="td-cat-inline">
-            <input
-              id="td-cat-new"
-              maxLength={40}
-              placeholder="e.g. CSE 3109, Assignments, Personal…"
-              value={name}
-              onChange={e => setName(e.target.value)}
-            />
-            <button type="submit" className="pill sm" disabled={busy || !name.trim()}>
-              Add
-            </button>
-          </div>
-        </div>
-        <div className="td-field">
-          <span className="td-lbl">Accent Colour</span>
-          <div className="td-cat-swatches">
-            {CAT_COLORS.map(hex => (
-              <button
-                key={hex}
-                type="button"
-                className={`td-swatch${color === hex ? ' on' : ''}`}
-                style={{ background: hex }}
-                aria-label={`Color ${hex}`}
-                onClick={() => setColor(hex)}
-              />
-            ))}
-          </div>
-        </div>
-      </form>
-
-      <Err e={err} />
-
-      <div className="td-cat-list">
-        {categories.length === 0 ? (
-          <p className="c" style={{ color: 'var(--ink2)', fontSize: 13 }}>
-            No categories yet. Add one above to organize your tasks!
-          </p>
-        ) : (
-          categories.map(c => (
-            <div key={c.id} className="td-cat-row">
-              {editingId === c.id ? (
-                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  <div className="td-cat-inline">
-                    <input
-                      autoFocus
-                      maxLength={40}
-                      value={editName}
-                      onChange={e => setEditName(e.target.value)}
-                    />
-                    <button type="button" className="pill sm" disabled={busy} onClick={() => { void saveEdit(c.id); }}>
-                      Save
-                    </button>
-                    <button type="button" className="pill alt sm" onClick={() => setEditingId(null)}>
-                      Cancel
-                    </button>
-                  </div>
-                  <div className="td-cat-swatches">
-                    {CAT_COLORS.map(hex => (
-                      <button
-                        key={hex}
-                        type="button"
-                        className={`td-swatch${editColor === hex ? ' on' : ''}`}
-                        style={{ background: hex }}
-                        onClick={() => setEditColor(hex)}
-                      />
-                    ))}
-                  </div>
-                </div>
-              ) : (
-                <>
-                  <span className="td-chip__dot" style={{ background: c.color }} />
-                  <b style={{ flex: 1, fontSize: 14 }}>{c.name}</b>
-                  <small style={{ color: 'var(--ink2)' }}>
-                    {c.done_tasks ?? 0}/{c.total_tasks ?? 0}
-                  </small>
-                  <button
-                    type="button"
-                    className="x"
-                    title="Edit category"
-                    onClick={() => {
-                      setEditingId(c.id);
-                      setEditName(c.name);
-                      setEditColor(c.color);
-                    }}
-                  >
-                    ✎
-                  </button>
-                  <button
-                    type="button"
-                    className="x"
-                    title="Delete category"
-                    onClick={() => { void removeCat(c); }}
-                  >
-                    ✕
-                  </button>
-                </>
-              )}
-            </div>
-          ))
-        )}
-      </div>
-
-      <div className="td-modal-acts">
-        <button type="button" className="pill alt" onClick={onClose}>
-          Done
-        </button>
-      </div>
-    </Modal>
-  );
-}
-
 /* ---------- Single Pill Task Row ---------- */
 function TaskRow({
   task,
@@ -892,19 +568,6 @@ function TaskRow({
       </div>
 
       <div className="td-row__right">
-        {task.category_name && (
-          <span className="td-chip">
-            <i className="td-chip__dot" style={{ background: task.category_color || '#2f86a3' }} />
-            {task.category_name}
-          </span>
-        )}
-
-        {task.priority !== 'medium' && (
-          <span className={`td-chip td-chip--${task.priority}`}>
-            {task.priority === 'high' ? 'High' : 'Low'}
-          </span>
-        )}
-
         {task.due_date ? (
           <span className={`td-chip${overdue ? ' td-chip--overdue' : task.reminder_enabled ? ' td-chip--rem' : ''}`}>
             {task.reminder_enabled ? '🔔 ' : ''}
@@ -936,11 +599,8 @@ function TaskRow({
 /* ---------- Main To-Do List Page ---------- */
 export function Todos({ me }: { me?: any }) {
   const [rawTasks, rlTasks, tasksErr] = useLoad('/todos');
-  const [rawCats, rlCats, catsErr] = useLoad('/todos/categories');
 
   const [view, setView] = useState<SidebarView>('today');
-  const [selectedCatId, setSelectedCatId] = useState<number | null>(null);
-  const [prioFilter, setPrioFilter] = useState<string>('all');
   const [sort, setSort] = useState<TaskSort>('due');
   const [q, setQ] = useState('');
 
@@ -955,19 +615,17 @@ export function Todos({ me }: { me?: any }) {
     task?: TodoTask | null;
     initialTitle?: string;
     initialMode?: ScheduleMode;
+    initialDate?: string;
   }>({ open: false });
   const [detailTask, setDetailTask] = useState<TodoTask | null>(null);
-  const [catsOpen, setCatsOpen] = useState(false);
 
   const tasks: TodoTask[] = useMemo(() => L(rawTasks), [rawTasks]);
-  const categories: TodoCategory[] = useMemo(() => L(rawCats), [rawCats]);
   const todayIso = useMemo(() => tasks.find(t => t.user_today)?.user_today || localTodayIso(), [tasks]);
-  const loading = rawTasks === null || rawCats === null;
+  const loading = rawTasks === null;
 
   useEffect(() => {
     const id = setInterval(() => {
       rlTasks();
-      rlCats();
     }, 60_000);
     return () => clearInterval(id);
   }, []);
@@ -992,7 +650,6 @@ export function Todos({ me }: { me?: any }) {
 
   const refreshAll = () => {
     rlTasks();
-    rlCats();
   };
 
   const counts = useMemo(() => {
@@ -1011,20 +668,13 @@ export function Todos({ me }: { me?: any }) {
     };
   }, [tasks, todayIso]);
 
-  const activeCategory = useMemo(
-    () => (selectedCatId !== null ? categories.find(c => c.id === selectedCatId) ?? null : null),
-    [categories, selectedCatId],
-  );
-
   // Filter & sort helper
   const filteredTasks = useMemo(() => {
     const needle = q.trim().toLowerCase();
     const list = tasks.filter(t => {
-      if (needle && !`${t.text} ${t.description} ${t.category_name || ''}`.toLowerCase().includes(needle)) {
+      if (needle && !`${t.text} ${t.description}`.toLowerCase().includes(needle)) {
         return false;
       }
-      if (prioFilter !== 'all' && t.priority !== prioFilter) return false;
-      if (selectedCatId !== null) return t.category_id === selectedCatId;
 
       if (view === 'today') {
         const doneToday = t.done && isTaskForToday(t, todayIso);
@@ -1039,10 +689,6 @@ export function Todos({ me }: { me?: any }) {
 
     return [...list].sort((a, b) => {
       if (a.done !== b.done) return a.done ? 1 : -1;
-      if (sort === 'priority') {
-        const diff = PRIORITY_WEIGHT[b.priority] - PRIORITY_WEIGHT[a.priority];
-        if (diff !== 0) return diff;
-      }
       if (sort === 'recent') {
         return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
       }
@@ -1056,7 +702,7 @@ export function Todos({ me }: { me?: any }) {
       }
       return b.id - a.id;
     });
-  }, [tasks, q, prioFilter, selectedCatId, view, sort, todayIso]);
+  }, [tasks, q, view, sort, todayIso]);
 
   // Group rows cleanly into Overdue / Today / Upcoming / Personal / Completed sections
   const sections = useMemo(() => {
@@ -1089,19 +735,8 @@ export function Todos({ me }: { me?: any }) {
     return out;
   }, [filteredTasks, todayIso]);
 
-  // Header summary & progress bar for whatever view or category is currently active
+  // Header summary & progress bar for whatever view is currently active
   const headerInfo = useMemo(() => {
-    if (activeCategory) {
-      const done = filteredTasks.filter(t => t.done).length;
-      const total = filteredTasks.length;
-      return {
-        title: activeCategory.name,
-        color: activeCategory.color,
-        sub: `${done} of ${total} done`,
-        pct: total ? Math.round((done / total) * 100) : 0,
-      };
-    }
-
     const doneCount = filteredTasks.filter(t => t.done).length;
     const totalCount = filteredTasks.length;
     const pct = totalCount ? Math.round((doneCount / totalCount) * 100) : 0;
@@ -1109,7 +744,7 @@ export function Todos({ me }: { me?: any }) {
     if (view === 'today') {
       return {
         title: 'Today',
-        sub: `${formatHeaderToday(todayIso)} · ${doneCount} of ${totalCount} done`,
+        sub: formatHeaderToday(todayIso),
         pct,
       };
     }
@@ -1130,23 +765,23 @@ export function Todos({ me }: { me?: any }) {
     if (view === 'personal') {
       return {
         title: 'Personal',
-        sub: `${doneCount} of ${totalCount} flexible tasks done · no deadlines`,
+        sub: 'Flexible tasks · no deadlines',
         pct,
       };
     }
     if (view === 'completed') {
       return {
         title: 'Completed',
-        sub: `${totalCount} task${totalCount === 1 ? '' : 's'} finished`,
+        sub: `${totalCount} task${totalCount === 1 ? '' : 's'} finished · removed 24 hours after completion`,
         pct: totalCount ? 100 : 0,
       };
     }
     return {
       title: 'All tasks',
-      sub: `Overall progress · ${doneCount} of ${totalCount} done`,
+      sub: '',
       pct,
     };
-  }, [activeCategory, filteredTasks, view, todayIso]);
+  }, [filteredTasks, view, todayIso]);
 
   const toggleDone = async (task: TodoTask) => {
     setMsg('');
@@ -1184,13 +819,21 @@ export function Todos({ me }: { me?: any }) {
     { id: 'completed', label: 'Completed', count: counts.completed },
   ];
 
-  const hasFilters = prioFilter !== 'all' || sort !== 'due';
+  const hasFilters = sort !== 'due';
+
+  const openCreate = (date?: string) =>
+    setFormModal({
+      open: true,
+      task: null,
+      initialDate: date,
+      initialMode: view === 'personal' || view === 'all' || view === 'completed' || view === 'overdue' ? 'personal' : 'scheduled',
+    });
 
   return (
     <div className="td-page">
       <div className="td-shell">
         {/* Left Sidebar Card */}
-        <aside className="td-sidebar" aria-label="Task views and categories">
+        <aside className="td-sidebar" aria-label="Task views">
           <div className="td-side-title">
             <h2>To-Do</h2>
           </div>
@@ -1199,11 +842,8 @@ export function Todos({ me }: { me?: any }) {
               <button
                 key={item.id}
                 type="button"
-                className={`td-nav-item${selectedCatId === null && view === item.id ? ' on' : ''}`}
-                onClick={() => {
-                  setSelectedCatId(null);
-                  setView(item.id);
-                }}
+                className={`td-nav-item${view === item.id ? ' on' : ''}`}
+                onClick={() => setView(item.id)}
               >
                 <span>{item.label}</span>
                 <span className="td-nav-count">{loading ? '–' : item.count}</span>
@@ -1213,205 +853,136 @@ export function Todos({ me }: { me?: any }) {
 
           <div className="td-side-sep" />
 
-          <div className="td-cat-section">
-            <p className="td-side-head">Categories</p>
-            <div className="td-cat-nav">
-              {categories.length === 0 ? (
-                <p className="td-cat-empty">No categories yet</p>
-              ) : (
-                categories.map(cat => (
-                  <button
-                    key={cat.id}
-                    type="button"
-                    className={`td-cat-item${selectedCatId === cat.id ? ' on' : ''}`}
-                    onClick={() =>
-                      setSelectedCatId(prev => (prev === cat.id ? null : cat.id))
-                    }
-                  >
-                    <span className="td-cat-item__left">
-                      <span className="td-chip__dot" style={{ background: cat.color }} />
-                      <span className="td-cat-item__name">{cat.name}</span>
-                    </span>
-                    <span className="td-cat-item__ratio">
-                      {cat.done_tasks ?? 0}/{cat.total_tasks ?? 0}
-                    </span>
-                  </button>
-                ))
-              )}
-            </div>
+          <div className="td-nav">
+            <button
+              type="button"
+              className={`td-nav-item${view === 'calendar' ? ' on' : ''}`}
+              onClick={() => setView('calendar')}
+            >
+              <span>My Calendar</span>
+              <span aria-hidden="true">📅</span>
+            </button>
           </div>
-
-          <button
-            type="button"
-            className="pill alt sm td-manage-btn"
-            onClick={() => setCatsOpen(true)}
-          >
-            Manage categories
-          </button>
         </aside>
 
         {/* Right Main Column */}
         <section className="td-maincol" aria-label="Task workspace">
-          <header className="td-header">
-            <div className="td-header__title">
-              <h1>
-                {headerInfo.color && (
-                  <span className="td-chip__dot" style={{ width: 12, height: 12, background: headerInfo.color }} />
-                )}
-                <span>{headerInfo.title}</span>
-              </h1>
-              <p className="td-header__sub">{headerInfo.sub}</p>
-            </div>
-
-            <div className="td-header__controls">
-              <div className="td-search-pill">
-                <input
-                  aria-label="Search tasks"
-                  placeholder="Search tasks"
-                  value={q}
-                  onChange={e => setQ(e.target.value)}
-                />
-                {q && (
-                  <button
-                    type="button"
-                    className="search-clear"
-                    aria-label="Clear search"
-                    onClick={() => setQ('')}
-                  >
-                    ×
-                  </button>
-                )}
+          {view !== 'calendar' && (
+            <>
+            <header className="td-header">
+              <div className="td-header__title">
+                <h1>
+                  <span>{headerInfo.title}</span>
+                </h1>
+                <p className="td-header__sub">{headerInfo.sub}</p>
               </div>
 
-              <div className="td-filter-wrap" ref={filterRef}>
-                <button
-                  type="button"
-                  className={`td-filter-btn${hasFilters || filterOpen ? ' is-active' : ''}`}
-                  aria-expanded={filterOpen}
-                  onClick={() => setFilterOpen(o => !o)}
-                >
-                  {hasFilters && <span className="td-filter-dot" aria-hidden="true" />}
-                  <span>Filter &amp; sort ▾</span>
-                </button>
+              <div className="td-header__controls">
+                <div className="td-search-pill">
+                  <input
+                    aria-label="Search tasks"
+                    placeholder="Search tasks"
+                    value={q}
+                    onChange={e => setQ(e.target.value)}
+                  />
+                  {q && (
+                    <button
+                      type="button"
+                      className="search-clear"
+                      aria-label="Clear search"
+                      onClick={() => setQ('')}
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
 
-                {filterOpen && (
-                  <div className="td-filter-pop" role="dialog" aria-label="Filter and sort options">
-                    <div>
-                      <span className="td-lbl">Priority</span>
-                      <Dropdown
-                        label="Priority"
-                        value={prioFilter}
-                        options={PRIORITY_OPTIONS}
-                        onChange={setPrioFilter}
-                      />
-                    </div>
-                    <div>
-                      <span className="td-lbl">Sort by</span>
-                      <Dropdown
-                        label="Sort by"
-                        value={sort}
-                        options={SORT_OPTIONS}
-                        onChange={v => setSort(v as TaskSort)}
-                      />
-                    </div>
-                    <div className="td-filter-pop__foot">
-                      <button
-                        type="button"
-                        className="x"
-                        onClick={() => {
-                          setPrioFilter('all');
-                          setSort('due');
-                        }}
-                      >
-                        Reset
-                      </button>
-                      <button type="button" className="pill sm" onClick={() => setFilterOpen(false)}>
-                        Done
-                      </button>
-                    </div>
-                  </div>
-                )}
+                <div className="td-sortseg" role="group" aria-label="Sort tasks">
+                  {([['due', 'Due soon'], ['recent', 'Recently added']] as const).map(([value, label]) => (
+                    <button key={value} type="button" className={sort === value ? 'on' : ''}
+                      aria-pressed={sort === value} onClick={() => setSort(value)}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
-          </header>
+            </header>
 
-          {/* Thin progress bar */}
-          <div className="td-progress" aria-label={`Progress ${headerInfo.pct}%`}>
-            <div className="td-progress__fill" style={{ width: `${headerInfo.pct}%` }} />
-          </div>
+            </>
+          )}
 
           <Err e={msg} />
           <Okay text={notice} />
 
-                   {/* Primary Create Button */}
-          <div className="td-action-bar">
-            <button
-              type="button"
-              className="pill td-create-btn"
-              onClick={() =>
-                setFormModal({
-                  open: true,
-                  task: null,
-                  initialMode: view === 'upcoming' || view === 'today' ? 'scheduled' : 'personal',
-                })
-              }
-            >
-              Create A New Schedule
-            </button>
-          </div>
-
-          <LoadError e={tasksErr || catsErr} onRetry={refreshAll} />
+          <LoadError e={tasksErr} onRetry={refreshAll} />
           {loading && <p className="c" role="status">Loading your tasks<Dots /></p>}
 
-          {/* Grouped Task List */}
-          {!loading && sections.length === 0 ? (
-            <div className="td-empty">
-              <h3>{tasks.length === 0 ? 'Nothing on your list yet' : 'No tasks in this view'}</h3>
-              <p>
-                {tasks.length === 0
-                  ? 'Click Create A New Schedule above to add a personal task or a scheduled task with reminders.'
-                  : 'Create a new schedule above or switch views from the sidebar.'}
-              </p>
-              <button
-                type="button"
-                className="pill td-create-btn"
-                onClick={() =>
-                  setFormModal({
-                    open: true,
-                    task: null,
-                    initialMode: view === 'upcoming' || view === 'today' ? 'scheduled' : 'personal',
-                  })
-                }
-              >
-                Create A New Schedule
-              </button>
-            </div>
+          {view === 'calendar' ? (
+            <TodoCalendar
+              tasks={tasks}
+              todayIso={todayIso}
+              onAdded={() => { setNotice('Task added.'); refreshAll(); }}
+              renderTask={task => (
+                <TaskRow
+                  key={task.id}
+                  task={task}
+                  todayIso={todayIso}
+                  onToggle={() => { void toggleDone(task); }}
+                  onOpen={() => setDetailTask(task)}
+                  onEdit={() => setFormModal({ open: true, task })}
+                  onDelete={() => { void deleteTask(task); }}
+                />
+              )}
+            />
           ) : (
-            <div className="td-groups">
-              {sections.map(sec => (
-                <div key={sec.key}>
-                  <h2 className={`td-group__title${sec.isOverdue ? ' is-overdue' : ''}`}>
-                    {sec.label}
-                  </h2>
-                  <div className="td-list">
-                    {sec.items.map(task => (
-                      <TaskRow
-                        key={task.id}
-                        task={task}
-                        todayIso={todayIso}
-                        onToggle={() => { void toggleDone(task); }}
-                        onOpen={() => setDetailTask(task)}
-                        onEdit={() => setFormModal({ open: true, task })}
-                        onDelete={() => { void deleteTask(task); }}
-                      />
-                    ))}
-                  </div>
+            <>
+              {!loading && sections.length > 0 && (
+                <div className="td-action-bar">
+                  <button type="button" className="pill td-create-btn" onClick={() => openCreate()}>
+                    Create A New Schedule
+                  </button>
                 </div>
-              ))}
-            </div>
-          )}
+              )}
 
-          
+            {/* Grouped Task List */}
+            {!loading && sections.length === 0 ? (
+              <div className="td-empty">
+                <h3>{tasks.length === 0 ? 'Nothing on your list yet' : 'No tasks in this view'}</h3>
+                <p>
+                  {tasks.length === 0
+                    ? 'Click Create A New Schedule below to add a personal task or a scheduled task with reminders.'
+                    : 'Create a new schedule or switch views from the sidebar.'}
+                </p>
+                <button type="button" className="pill td-create-btn" onClick={() => openCreate()}>
+                  Create A New Schedule
+                </button>
+              </div>
+            ) : (
+              <div className="td-groups">
+                {sections.map(sec => (
+                  <div key={sec.key}>
+                    <h2 className={`td-group__title${sec.isOverdue ? ' is-overdue' : ''}`}>
+                      {sec.label}
+                    </h2>
+                    <div className="td-list">
+                      {sec.items.map(task => (
+                        <TaskRow
+                          key={task.id}
+                          task={task}
+                          todayIso={todayIso}
+                          onToggle={() => { void toggleDone(task); }}
+                          onOpen={() => setDetailTask(task)}
+                          onEdit={() => setFormModal({ open: true, task })}
+                          onDelete={() => { void deleteTask(task); }}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+            </>
+          )}
         </section>
       </div>
 
@@ -1420,24 +991,26 @@ export function Todos({ me }: { me?: any }) {
         <TaskFormModal
           key={formModal.task?.id ?? 'new'}
           task={formModal.task}
-          initialCategoryId={selectedCatId}
           initialMode={formModal.initialMode}
-          categories={categories}
+          initialDate={formModal.initialDate}
           userEmail={me?.email}
           todayIso={todayIso}
           onClose={() => setFormModal({ open: false })}
           onSaved={(txt, savedTask) => {
             setNotice(txt);
-            if (savedTask && !formModal.task && selectedCatId === null) {
-              if (!savedTask.due_date && !savedTask.daily_reset && view !== 'personal' && view !== 'all') {
-                setView('personal');
-              } else if (savedTask.due_date && savedTask.due_date > todayIso && view !== 'upcoming' && view !== 'all') {
-                setView('upcoming');
-              }
+            if (savedTask && view !== 'calendar') {
+              const due = savedTask.due_date;
+              setQ('');
+              setView(
+                savedTask.done ? 'completed'
+                  : !due ? (savedTask.daily_reset ? 'today' : 'personal')
+                  : due > todayIso ? 'upcoming'
+                  : due < todayIso ? 'overdue'
+                  : 'today',
+              );
             }
             refreshAll();
           }}
-          onCategoryAdded={rlCats}
         />
       )}
 
@@ -1453,14 +1026,6 @@ export function Todos({ me }: { me?: any }) {
             setFormModal({ open: true, task: target });
           }}
           onDelete={() => { void deleteTask(detailTask); }}
-        />
-      )}
-
-      {catsOpen && (
-        <CategoriesModal
-          categories={categories}
-          onClose={() => setCatsOpen(false)}
-          onChanged={refreshAll}
         />
       )}
     </div>

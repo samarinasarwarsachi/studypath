@@ -303,12 +303,18 @@
   transition: background 0.15s ease, color 0.15s ease;
   font-family: inherit;
 }
-.ne-tool-btn:hover:not(:disabled) {
-  background: var(--soft-hover);
-}
 .ne-tool-btn.active {
   background: var(--pill);
   color: var(--tx, #fff);
+}
+/* hover only for real mice, so it does not stick after a tap */
+@media (hover: hover) {
+  .ne-tool-btn:not(.active):hover:not(:disabled) {
+    background: color-mix(in srgb, var(--pill) 14%, transparent);
+  }
+  .ne-tool-btn.active:hover:not(:disabled) {
+    filter: brightness(1.1);
+  }
 }
 .ne-tool-btn:disabled {
   opacity: 0.35;
@@ -1345,3 +1351,120 @@
 .ne-side-clear-btn:disabled { opacity: .4; cursor: not-allowed; }
 .ne-side-hint { display: block; margin: 0 0 8px; font-size: 12px; color: var(--ink); }
 .ne-tool-btn.ne-clear-format-btn { width: auto; padding: 0 8px; gap: 4px; white-space: nowrap; }
+/* ---- Google-Docs style pages (keep at the end of the file) ---- */
+.ne-body { overflow: auto; }
+.ne-layout { justify-content: safe center; }
+.ne-paper.ne-sheet {
+  position: relative; width: 794px; max-width: none; padding: 72px;
+  border-radius: 0; box-shadow: none; background: transparent;
+}
+.ne-page-bg { position: absolute; left: 0; width: 794px; height: 1123px; box-shadow: 0 1px 8px rgba(0,0,0,.18); }
+.ne-sheet > div:not(.ne-page-bg) { position: relative; }
+.ne-page-spacer { display: block; width: 100%; }
+
+/* upload spinner + page number */
+.ne-upload-toast, .ne-page-badge {
+  position: fixed; z-index: 50; background: #222; color: #fff;
+  border-radius: 999px; padding: 8px 16px; font-size: 13px; font-weight: 700;
+  pointer-events: none; box-shadow: 0 4px 14px rgba(0,0,0,.25);
+}
+.ne-upload-toast { left: 50%; bottom: 24px; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; }
+.ne-page-badge { right: 22px; top: 50%; }
+.ne-spinner {
+  width: 16px; height: 16px; border-radius: 50%;
+  border: 2px solid rgba(255,255,255,.3); border-top-color: #fff;
+  animation: ne-spin .7s linear infinite;
+}
+@keyframes ne-spin { to { transform: rotate(360deg); } }
+/* ---- tables: flow across pages + right-click menu ---- */
+.ne-paper table { background: transparent; box-shadow: none; border-radius: 0; overflow: visible; }
+.ne-paper table tr.ne-page-row td { border: 0; padding: 0; background: transparent; }
+.ne-tmenu { position: fixed; z-index: 1000; width: 210px; padding: 6px; display: flex; flex-direction: column;
+  background: #fff; border: 1px solid #ddd; border-radius: 8px; box-shadow: 0 6px 24px rgba(0,0,0,.18); }
+.ne-tmenu > button { border: 0; background: none; text-align: left; padding: 6px 10px; border-radius: 4px; cursor: pointer; color: #222; }
+.ne-tmenu > button:hover:enabled { background: #f0f4f8; }
+.ne-tmenu > button:disabled { opacity: .35; cursor: default; }
+.ne-tmenu-colors { display: flex; gap: 6px; padding: 8px 10px 4px; }
+.ne-tmenu-colors button { width: 22px; height: 22px; border: 1px solid #bbb; border-radius: 4px; cursor: pointer; padding: 0; color: #222; }
+
+/* ---- table grid picker, hover + buttons ---- */
+.ne-tpick { position: fixed; z-index: 1000; padding: 10px; background: #fff; border: 1px solid #ddd; border-radius: 8px; box-shadow: 0 6px 24px rgba(0,0,0,.18); }
+.ne-tpick-grid { display: grid; grid-template-columns: repeat(10, 18px); gap: 2px; }
+.ne-tpick-grid button { width: 18px; height: 18px; padding: 0; background: #fff; border: 1px solid #c4c7c5; cursor: pointer; }
+.ne-tpick-grid button.on { background: #d3e3fd; border-color: #1a73e8; }
+.ne-tpick-label { text-align: center; margin-top: 6px; font-size: 13px; color: #444; }
+.ne-tplus { position: fixed; z-index: 900; width: 20px; height: 20px; padding: 0; line-height: 18px; background: #fff; color: #444; border: 1px solid #c4c7c5; border-radius: 4px; cursor: pointer; }
+.ne-tplus:hover { background: #d3e3fd; }
+.ne-tmenu hr { width: 100%; border: 0; border-top: 1px solid #e3e3e3; margin: 4px 0; }
+.ne-paper table td, .ne-paper table th { border: 1px solid #000; padding: 6px 8px; }
+/* with a mouse, the table itself has the controls; touch screens keep the side panel */
+@media (hover: hover) and (pointer: fine) { .ne-table-side-tools { display: none !important; } }
+
+/* ---- table delete bar ---- */
+.ne-tbar { position: fixed; z-index: 900; display: flex; gap: 2px; padding: 4px; background: #fff; border: 1px solid #ddd; border-radius: 8px; box-shadow: 0 4px 14px rgba(0,0,0,.15); }
+.ne-tbar button { border: 0; background: none; padding: 6px 10px; border-radius: 4px; cursor: pointer; font-size: 13px; color: #222; white-space: nowrap; }
+.ne-tbar button:hover { background: #fce8e6; color: #b3261e; }
+
+/* ---- theme colours, zoom, colour pop-ups, column guide ---- */
+.ne-tbar { background: var(--pill); border-color: var(--pill); }
+.ne-tbar button, .ne-tbar button:hover { color: #fff; }
+.ne-tbar button:hover { background: rgba(255,255,255,.2); }
+.ne-page-badge { background: var(--pill); }
+.ne-zoom { display: inline-flex; flex: none; align-items: center; gap: 4px; padding: 2px 4px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); font-size: 13px; font-weight: 700; }
+.ne-zoom span { min-width: 40px; text-align: center; }
+.ne-zoom button { width: 26px; height: 26px; border: 0; border-radius: 50%; background: transparent; color: var(--ink); font-size: 18px; cursor: pointer; }
+.ne-zoom button:hover { background: color-mix(in srgb, var(--pill) 14%, transparent); }
+.ne-color-btn { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; font-weight: 800; }
+.ne-color-btn i { display: block; width: 16px; height: 3px; border-radius: 2px; }
+.ne-color-pop { position: fixed; z-index: 1000; width: 188px; padding: 10px; background: #fff; border: 1px solid var(--line, #ddd); border-radius: 12px; box-shadow: 0 6px 24px rgba(0,0,0,.18); }
+.ne-color-none { width: 100%; margin-bottom: 8px; padding: 6px; border: 0; border-radius: 6px; background: color-mix(in srgb, var(--pill) 14%, #fff); color: #222; cursor: pointer; }
+.ne-color-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.ne-color-grid button { aspect-ratio: 1; border: 1px solid #ccc; border-radius: 50%; cursor: pointer; padding: 0; }
+.ne-color-grid button.active { outline: 2px solid var(--pill); outline-offset: 2px; }
+.ne-col-guide { position: fixed; z-index: 1000; width: 2px; margin-left: -1px; background: var(--pill); pointer-events: none; }
+
+/* ---- resize cursor, compact rectangular style dropdown ---- */
+.ne-paper [data-col-resize], .ne-paper [data-col-resize] * { cursor: col-resize !important; }
+.ne-toolbar .dd.dd { width: auto; flex: none; }
+.ne-toolbar .dd.dd .dd-trigger { height: 36px; min-width: 124px; padding: 0 12px; border-radius: 6px; font-size: 13px; transform: none; }
+
+/* ---- keep the page centred at every zoom level ---- */
+.ne-layout { display: block; max-width: none; }
+.ne-paper.ne-sheet { margin-left: auto; margin-right: auto; }
+
+/* ---- Normal / Heading list: theme colour, gentle curve, wide enough ---- */
+.dd-menu[aria-label="Block type"] { min-width: 170px; border-radius: 10px; border-color: var(--pill); background: color-mix(in srgb, var(--pill) 14%, #fff); }
+.dd-menu[aria-label="Block type"] .dd-opt { border-radius: 6px; white-space: nowrap; color: #1f2d26; }
+.dd-menu[aria-label="Block type"] .dd-opt.act { background: color-mix(in srgb, var(--pill) 28%, #fff); }
+.ne-toolbar .dd.dd .dd-trigger { min-width: 136px; white-space: nowrap; }
+
+/* ---- paper is always light, so its text stays dark in dark theme too ---- */
+.ne-paper { --ink: #1f2a24; --ink2: #3c5a4a; --line: #cfd8d2; --mbox: #f4f7f5; --soft: #eef3f0; --soft-hover: #e3ebe6; color: #1f2a24; caret-color: #1f2a24; }
+/* ---- find in note ---- */
+.ne-find-box { flex: none; width: 260px; display: flex; align-items: center; gap: 2px; padding: 2px 4px; border: 1px solid #c6d3d7; border-radius: 999px; background: #fff; }
+.ne-find-box input { flex: 1; min-width: 0; width: auto; margin: 0; padding: 5px 8px; border: 0; outline: 0; box-shadow: none; background: transparent; color: #18343e; font-size: 12.5px; }
+.ne-find-box:focus-within { border-color: var(--pill); }
+.ne-find-box small { width: 42px; flex: none; text-align: right; font-size: 11px; color: #5b7078; white-space: nowrap; }
+.ne-find-box button { flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: #18343e; cursor: pointer; font: 600 14px Arial, sans-serif; }
+.ne-find-box button:hover:not(:disabled) { background: #e8eff0; }
+.ne-find-box button:disabled { opacity: .3; cursor: default; }
+@media (max-width: 700px) { .ne-find-box { width: 170px; } .ne-find-box small { width: 30px; } }
+.ne-header .ne-title-input { min-width: 0; }
+/* a user highlight must not hide the search colour */
+.ne-paper .ne-find mark { background: transparent !important; }
+.ne-find { background: #ffe58a; color: #111; }
+.ne-find-active { background: #ff9f43; }
+/* ---- spinner where the image will appear ---- */
+.ne-paper p.ne-uploading-slot { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 140px; border: 2px dashed var(--pill); border-radius: 10px; }
+.ne-uploading-slot::before { content: ""; width: 26px; height: 26px; border: 3px solid color-mix(in srgb, var(--pill) 25%, transparent); border-top-color: var(--pill); border-radius: 50%; animation: ne-spin .7s linear infinite; }
+
+/* search sits at the right end of the toolbar, and stays usable when locked */
+.ne-toolbar .ne-find-box { margin-left: auto; width: 230px; }
+.ne-locked-tools:has(.ne-find-box) { opacity: 1; pointer-events: auto; filter: none; }
+.ne-locked-tools .ne-toolbar > :not(.ne-find-box) { opacity: .42; pointer-events: none; filter: grayscale(.6); }
+@media (max-width: 700px) { .ne-toolbar .ne-find-box { width: 170px; } }
+
+/* code block with copy button */
+.ne-code { position: relative; }
+.ne-code-copy { position: absolute; top: 6px; right: 6px; margin: 0; padding: 3px 10px; border: 1px solid #c6d3d7; border-radius: 6px; background: #fff; color: #18343e; font: 600 11px sans-serif; cursor: pointer; user-select: none; }
+.ne-code pre { padding-right: 70px; }

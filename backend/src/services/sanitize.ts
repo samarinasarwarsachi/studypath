@@ -234,9 +234,11 @@ export const NOTE_SANITIZE_OPTIONS: sanitizeHtml.IOptions = {
     },
     th: {
       'text-align': [TEXT_ALIGNMENT],
+      'background-color': [HEX_COLOR],
     },
     td: {
       'text-align': [TEXT_ALIGNMENT],
+      'background-color': [HEX_COLOR],
     },
   },
 
