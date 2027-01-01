@@ -5,12 +5,30 @@ import authRoutes from '../src/routes/auth.js';
 import { makeAuthMiddleware } from '../src/middleware/auth.js';
 import { errorHandler } from '../src/middleware/errors.js';
 import * as v from '../src/middleware/validate.js';
+import { __setPoolForTests } from '../src/db.js';
 
+// Stands in for the database, so these tests never connect to the one in .env.
+// It only knows the resend cooldown: every other query finds nothing.
+const resendTaken = new Set<string>();
+__setPoolForTests({
+  async query(sql: string, [emailHash]: string[] = []) {
+    const free = /^\s*insert into auth_verification_attempts\(email_hash, resend_available_at\)/.test(sql) && !resendTaken.has(emailHash);
+    if (free) resendTaken.add(emailHash);
+    const rows = free ? [{ resend_available_at: new Date() }] : [];
+    return { rows, rowCount: rows.length };
+  },
+  async end() {},
+} as any);
+
+const signupNotices: string[] = [];
 const fakeAuth = {
   async signUp({ email }: { email: string }) {
     if (email === 'used@example.com') return { userId: null, existing: true };
     return { userId: '11111111-1111-1111-1111-111111111111', existing: false };
   },
+  async startSignupCooldown() {},
+  async claimExistingSignupNotification() { return true; },
+  async notifyExistingSignupAttempt({ email }: { email: string }) { signupNotices.push(email); },
   async verifySignup() {},
   async resend() {},
   async login({ email }: { email: string; password: string }) {
@@ -84,7 +102,7 @@ test('AUTH-VAL-002 email, username, and OTP validation', () => {
   assert.throws(() => v.code('12a456'));
 });
 
-test('AUTH-REG-001 valid registration is accepted and duplicate email is rejected', async t => {
+test('AUTH-REG-001 valid registration is accepted and a duplicate email gets the same answer', async t => {
   const { server, base } = await startAuthApp();
   t.after(() => new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
 
@@ -101,8 +119,9 @@ test('AUTH-REG-001 valid registration is accepted and duplicate email is rejecte
     email: 'used@example.com',
     password: 'Valid123!',
   });
-  assert.equal(duplicate.status, 409);
-  assert.match(duplicate.body.error, /already registered/i);
+  assert.equal(duplicate.status, 201, 'the answer does not reveal who has an account');
+  assert.deepEqual(duplicate.body, valid.body);
+  assert.deepEqual(signupNotices, ['used@example.com'], 'only the owner of the account is told by e-mail');
 });
 
 test('AUTH-REG-002 registration rejects missing and malformed fields', async t => {
@@ -130,7 +149,11 @@ test('AUTH-OTP-001 resend and unknown resend use the existing public behavior', 
   const known = await post(base, '/auth/resend', { email: 'verified@example.com' });
   const unknown = await post(base, '/auth/resend', { email: 'unknown@example.com' });
   assert.equal(known.status, 200);
+  assert.equal(unknown.status, 200);
   assert.deepEqual(known.body, unknown.body);
+  const again = await post(base, '/auth/resend', { email: 'verified@example.com' });
+  assert.equal(again.status, 429, 'a second code has to wait');
+  assert.equal(again.body.code, 'RESEND_COOLDOWN');
 });
 
 test('AUTH-SESSION-001 refresh accepts a valid refresh token and rejects invalid/missing values', async t => {

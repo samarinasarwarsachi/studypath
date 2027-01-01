@@ -100,7 +100,7 @@ test('ranking: stored file, search order, request -> send -> rate, score card, l
   assert.equal(r.status, 200); assert.equal(r.data.length, 2);
   assert.equal(r.data[0].username, 'rkcara'); assert.equal(r.data[0].points, 60); assert.equal(r.data[0].tier, 'Silver');
 
-  // request -> accept -> send (stored copy is reused) -> rate right: +10 accuracy +5 speed
+  // request -> accept (sends the stored copy) -> rate right: +10 accuracy +5 speed
   r = await call('POST', '/requests', { token: b.token, body: { resource_id: rid, owner_id: a.id } });
   assert.equal(r.status, 201); const reqId = r.data.id;
   const overview = async (u: { token: string }) => (await call('GET', '/sharing/overview', { token: u.token })).data;
@@ -109,9 +109,6 @@ test('ranking: stored file, search order, request -> send -> rate, score card, l
   r = await call('GET', '/requests?dir=from', { token: b.token });
   assert.equal(r.data[0].resource_id, rid); assert.equal(r.data[0].peer_id, a.id); // lets the UI show "Requested" after a reload
   assert.equal((await call('PATCH', `/requests/${reqId}`, { token: a.token, body: { action: 'accept' } })).status, 200);
-  assert.deepEqual(await overview(a), { incoming_pending: 0, awaiting_my_file: 1, outgoing_open: 0, to_rate: 0 });
-  r = await call('POST', `/requests/${reqId}/send`, { token: a.token });
-  assert.equal(r.status, 200, JSON.stringify(r.data));
   assert.equal((await overview(b)).to_rate, 1);
   r = await call('POST', `/requests/${reqId}/rate`, { token: b.token, body: { right: true } });
   assert.equal(r.status, 200); assert.equal(r.data.points_delta, 15);
@@ -236,7 +233,6 @@ test('fair play: pair cap stops point farming, search shows reliability, admin c
     assert.equal(r.status, 201, JSON.stringify(r.data));
     const id = r.data.id;
     assert.equal((await call('PATCH', `/requests/${id}`, { token: owner.token, body: { action: 'accept' } })).status, 200);
-    assert.equal((await call('POST', `/requests/${id}/send`, { token: owner.token })).status, 200);
     r = await call('POST', `/requests/${id}/rate`, { token: req.token, body: { right: true } });
     assert.equal(r.status, 200, JSON.stringify(r.data));
     deltas.push(r.data.points_delta);

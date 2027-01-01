@@ -77,6 +77,13 @@ export async function saveUpload({ db, storage, userId, file, idempotencyKey = u
        on conflict do nothing`,
       [canonical.id, userId, info.cleanName, info.mime],
     );
+    // An earlier failed attempt may have queued this file for deletion; it is wanted again.
+    await db.query(
+      `delete from public.storage_deletion_outbox d
+        where d.file_id = $1 and d.state = 'pending' and d.attempt_count = 0
+          and not exists (select 1 from public.storage_account_normal_deletion_objects a where a.outbox_id = d.id)`,
+      [canonical.id],
+    );
     return canonical;
   }
   const intentId = crypto.randomUUID();
@@ -214,8 +221,9 @@ export async function discardFile({ db, storage, fileRow, userId = undefined }) 
       [fileRow.upload_session_id],
     ).catch(() => null);
     if (!canceled?.canceled) {
+      // An identical upload reuses the stored file, so it may still be saved by someone: delete it only when nothing uses it.
       await db.query(
-        `select public.request_storage_file_deletion($1,$2)`,
+        `select public.request_storage_file_deletion(id, owner_id) from public.v_orphan_files where id = $1 and owner_id = $2`,
         [fileRow.id, fileRow.owner_id],
       ).catch(() => {});
     }

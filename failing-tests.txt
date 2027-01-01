@@ -1,0 +1,178 @@
+STUDYPATH - FAILING TESTS
+Checked on 1 January 2027, branch course-update (including changes not committed yet)
+
+SUMMARY
+-------
+                       Passed   Failed   Skipped
+Backend and database      268        3         1
+Frontend unit tests        52        0         0
+Browser tests              23        0         1
+
+The 3 tests that still fail are right. They fail because of 2 bugs in the app.
+Everything that was wrong in the test files themselves is fixed.
+
+Skipped:
+  - The test that uses real Backblaze cloud storage. It only runs when it is
+    switched on by hand.
+  - Sending a file above 20 MiB for a book or paper request. The app cannot do
+    this yet.
+
+
+PART 1: TESTS THAT STILL FAIL (BUGS IN THE APP)
+===============================================
+
+BUG A: files above 20 MiB cannot be uploaded
+--------------------------------------------
+1. Express multipart upload uses PostgreSQL state
+   File:     backend/tests/storage-verification/delivery-authorization.test.ts,
+             line 507
+   Expected: the upload finishes (200)
+   Got:      error 500, "Upload session is not finalizable"
+   Why:      when a large upload finishes, the database asks for a checksum
+             (SHA-256) that should have been sent at the start. The website never
+             sends one, so the last step fails. The live database has the same
+             rule.
+   Affects:  every file above 20 MiB: books, papers, notes, questions, chat.
+   Checked:  when the test sends a checksum, it passes.
+   Fix:      in the app. Either the website sends the checksum, or the server
+             saves the one it already works out (backend/src/routes/storage.ts).
+
+BUG B: an upload can show another person's file name
+----------------------------------------------------
+When two people upload files with exactly the same contents, the app stores one
+copy and reuses it, together with the first person's file name.
+The code is in backend/src/services/files.ts (saveUpload).
+
+2. Notes: paper/colour, lecture numbering, upload, to-do list
+   File:     backend/tests/integration.test.ts, line 1848
+   Expected: searching for "slides" finds the uploaded slides.pdf
+   Got:      nothing, because the note was named "book" after an earlier upload
+             with the same contents
+
+3. My library: the owner can open the saved file, nobody else can
+   File:     backend/tests/sharing.test.ts, line 272
+   Expected: file name b.pdf
+   Got:      p.pdf
+
+
+PART 2: FIXED IN THE APP
+========================
+Deleting a sender keeps a file the receiver already saved
+   A file that failed to send once stayed in the queue to be deleted, even after
+   it was sent again. It was then deleted for everyone. Now a file that is in use
+   is never deleted, even when the sender's account is.
+
+
+PART 3: FIXED IN THE TEST FILES
+===============================
+
+Backend
+   Registration             Did not expect an expired code to count as a wrong
+                            try.
+   Ranking, Fair play       Sent the file as a separate step. Accepting a request
+                            now sends it automatically.
+   Orphan file cleanup      Added a file without counting its size.
+   AUTH-REG-001             Expected an error for an e-mail that is already
+                            registered. The app now gives everyone the same
+                            answer, so nobody can find out who has an account.
+   AUTH-OTP-001             Needed a database. All tests in auth.test.ts now use
+                            a stand-in, so they cannot reach the real database.
+   Historical               Its own small table was missing the is_removed
+   reconciliation           column.
+   Multipart upload         Contacted the real Backblaze service. That step is
+                            now faked. It still fails because of bug A.
+
+Frontend
+   Image size limit         Expected 15 MiB. The app and the live database both
+                            allow 30.
+
+Browser (frontend/tests/storage/storage.spec.ts)
+   13 tests were changed to follow the current screens:
+   - Books, papers and notes are now added inside a folder.
+   - The progress bar, Pause and Cancel are now tested in Notes, because the
+     "Add a book" window no longer has them.
+   - A profile photo is cropped before it is saved.
+   - The pretend picture in a note now really loads.
+   1 test is marked as "not built yet" (see Skipped above).
+
+Browser, sign-in tests and setup
+   The tests could reach a backend running on the same computer, and the real
+   Supabase project. The logout test failed because of that. Both are blocked
+   now (authentication.spec.ts and playwright.config.ts).
+
+
+DUPLICATED TESTS, REMOVED
+-------------------------
+Nine tests were in integration.test.ts twice (since commit 927a5d1). The two
+copies used the same data and disturbed each other, and some older copies were
+out of date. One copy of each was kept.
+
+    Settings: change password    The older copy used a password without a
+                                 capital letter, which the app now rejects.
+    Messaging                    It needed the e-mail change from Settings. It
+                                 also expected a chat to be unread after it had
+                                 been opened. That mistake is corrected.
+    Q&A                          Found 2 questions instead of 1.
+    Books                        Found 2 books instead of 1.
+    Wrong rating                 Points were already 0, so they could not drop
+                                 by 10.
+    Notes (second copy)          Lecture numbers did not start at 1. The copy
+                                 that was kept still fails: see test 2.
+    Reminder job                 The reminder had already been sent.
+    AI assistant                 Found 4 messages instead of 2.
+    Streak (not a duplicate)     Most likely the failed reminder test left the
+                                 wrong time zone behind. It passes now that the
+                                 duplicates are gone.
+
+
+WHAT TO FIX FIRST
+=================
+1. Bug A: uploads above 20 MiB
+2. Bug B: the wrong file name
+
+
+THE DUMMY DATABASE
+==================
+Folder:    D:\StudyPathTestDB   (only on the computer where it was made)
+Start:     double-click start.cmd
+Stop:      double-click stop.cmd
+Reset:     double-click reset.cmd   (do this before every test command)
+Look:      double-click open.cmd, then type  \dt  to list the tables
+           and  \q  to leave
+
+Connection details, for example for pgAdmin:
+   Host 127.0.0.1   Port 15440   Database studypath_test   User postgres
+   No password
+
+It only holds made-up test data. Reset it before every test command: the tests
+leave some records behind, and a second run without a reset shows extra failures
+that are not real.
+
+
+HOW TO RUN THE TESTS
+====================
+From the frontend folder:
+   npm test                        expected: 52 pass
+   npx playwright test             expected: 23 pass, 1 skipped (a few minutes)
+
+From the backend folder in PowerShell, with the dummy database started and
+reset:
+   $env:TEST_DATABASE_URL='postgresql://postgres@127.0.0.1:15440/studypath_test'
+   $env:STUDYPATH_TEST_DB_CONFIRM='studypath_test'
+   npm test                        expected: 146 pass, 2 fail (2 and 3)
+
+   Reset, then:
+   npm run test:storage:database   expected: 39 pass
+
+   Reset, then:
+   npm run test:db-migrate         expected: 5 pass
+
+   npm run test:auth               expected: 7 pass (no database needed)
+
+These commands do not run every backend test file.
+
+NEVER use the real database: the tests erase data.
+
+database/schema.sql cannot set up a new database on its own. Line 860 changes
+the table playlist_folder_items, which is only created in a migration. That line
+was skipped when the dummy database was made.

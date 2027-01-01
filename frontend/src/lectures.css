@@ -262,7 +262,7 @@
 /* Scrollable boxed Comments and Q&A feeds (Comments grows to match Q&A's bottom edge) */
 .talk__scroll {
   overflow-y: auto;
-  overscroll-behavior-y: auto;
+  overscroll-behavior: contain;
   padding: 14px 16px;
   border-radius: 18px;
   background: var(--soft);
@@ -400,6 +400,11 @@
 .playlist-nav-acts .pill { margin: 0; }
 .playlist-nav-acts .fd-hero__back, .playlist-nav-acts .pill { height: 38px; }
 .page-hero:has(+ .playlist-nav-acts) { margin-bottom: 14px; }
+/* Phones: Back, Choose another playlist and Remove Playlist fit on one line */
+@media (max-width: 480px) {
+  .playlist-nav-acts:has(> span > .pill) { gap: 5px; }
+  .playlist-nav-acts:has(> span > .pill) button { padding: 0 8px; font-size: 11.5px; white-space: nowrap; }
+}
 
 .courses-search-wrap { position: relative; margin: 14px 0 18px; }
 .courses-search-form {

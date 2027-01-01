@@ -2,6 +2,14 @@ import { test, expect, type Page } from '@playwright/test';
 
 const fakeJwt = 'header.eyJzdWIiOiIxMTExMTExMS0xMTExLTExMTEtMTExMS0xMTExMTExMTExMTEiLCJleHAiOjIwMDAwMDAwMDB9.signature';
 
+// Requests without their own mock must not reach a backend that happens to be running: it would
+// refuse the fake login and sign the page out. Mocks added later in a test are used before this one.
+test.beforeEach(({ page }) => page.route('**/api/**', route => route.fulfill({
+  status: 503,
+  contentType: 'application/json',
+  body: '{"error":"Not mocked in this test"}',
+})));
+
 async function mockAuthenticatedShell(page: Page) {
   await page.route('**/api/me', route => route.fulfill({
     status: 200,

@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Dots } from "./Dots";
 import { api } from "./api";
 import { Dropdown, type DropdownOption } from "./Dropdown";
 import { Icon } from "./icons";
@@ -166,7 +165,7 @@ function Item({
           </>
         )}
         {error && <p className="err">{error}</p>}
-          <div className="talk__yt-acts">
+          {(votes !== null || onReply) && <div className="talk__yt-acts">
             {votes !== null && (<>
             <button
               type="button"
@@ -193,7 +192,7 @@ function Item({
                 {replyText}
               </button>
             )}
-          </div>
+          </div>}
         {children}
       </div>
       {(item.mine || item.can_delete) && (
@@ -275,7 +274,7 @@ function Composer({
             disabled={busy || !text.trim()}
             onClick={post}
           >
-            {busy ? <span>Posting<Dots /></span> : action}
+            {busy ? "Posting…" : action}
           </button>
         </div>
       </div>
@@ -327,7 +326,7 @@ const childKind: Record<Kind, Kind> = { comment: "comment", question: "answer", 
 
 /** One thread. Comments and Q&A share it, so they look and behave the same. */
 function ThreadNode({
-  kind, node, depth, path, send, activeReply, setActiveReply, answerId, note, onReplyPosted, focused = false, commentFocus,
+  kind, node, depth, path, send, activeReply, setActiveReply, note, onReplyPosted, focused = false, commentFocus,
 }: {
   focused?: boolean;
   commentFocus?: number | null;
@@ -338,7 +337,6 @@ function ThreadNode({
   send: Send;
   activeReply: string | null;
   setActiveReply: (key: string | null) => void;
-  answerId?: number;
   note?: React.ReactNode;
   onReplyPosted?: () => void;
 }) {
@@ -360,7 +358,8 @@ function ThreadNode({
   const nouns = kind === "question" ? "answers" : "replies";
   const key = `${kind}-${node.id}`;
   const isReplying = activeReply === key;
-  const ownAnswer = kind === "answer" ? node.id : answerId;
+  // In Q&A only a question can be answered; answers have no reply button.
+  const canReply = kind === "comment" || (kind === "question" && !node.mine);
 
   const url = {
     comment: `/video-comments/${node.id}`,
@@ -370,8 +369,7 @@ function ThreadNode({
   }[kind];
   const post = (body: string) =>
     kind === "comment" ? send(path, "POST", { body, parent_id: node.id })
-    : kind === "question" ? send(`/questions/${node.id}/answers`, "POST", { body })
-    : send(`/answers/${ownAnswer}/replies`, "POST", { body, parent_id: kind === "reply" ? node.id : null });
+    : send(`/questions/${node.id}/answers`, "POST", { body });
 
   const showReplies = replies.length > 0 && (depth > 0 || expanded);
 
@@ -382,7 +380,7 @@ function ThreadNode({
         smallAvatar={depth > 0}
         showStem={replies.length > 0}
         replyText={kind === "question" ? "Answer" : "Reply"}
-        onReply={kind === "question" && node.mine ? undefined : () => setActiveReply(isReplying ? null : key)}
+        onReply={canReply ? () => setActiveReply(isReplying ? null : key) : undefined}
         onEdit={(body) => send(url, "PATCH", { body })}
         onDelete={() => send(kind === "question" ? `/questions/${node.id}` : url, "DELETE")}
         votes={
@@ -447,7 +445,6 @@ function ThreadNode({
                 send={send}
                 activeReply={activeReply}
                 setActiveReply={setActiveReply}
-                answerId={ownAnswer}
                 commentFocus={commentFocus}
                 focused={childKind[kind] === "comment" && Number(child.id) === commentFocus}
                 onReplyPosted={() => {

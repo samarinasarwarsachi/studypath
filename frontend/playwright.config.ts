@@ -24,6 +24,8 @@ export default defineConfig({
   webServer: {
     command: 'npm run dev -- --host 127.0.0.1 --port 5173 --strictPort',
     url: 'http://127.0.0.1:5173',
+    // Keeps the tests away from the real Supabase project in .env.
+    env: { VITE_SUPABASE_URL: '', VITE_SUPABASE_ANON_KEY: '' },
     reuseExistingServer: false,
     timeout: 120_000,
   },

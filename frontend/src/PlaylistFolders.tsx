@@ -1,5 +1,6 @@
 // Student-named folders of saved playlists: the "Add to Collection" dialog and the collection list.
 import React, { useEffect, useLayoutEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, peek, remember } from "./api";
 import { Dots } from "./Dots";
@@ -123,11 +124,14 @@ export function CollectionButton({
   playlistId,
   playlistTitle,
   search,
+  removeSlot,
   onChanged,
 }: {
   playlistId: number;
   playlistTitle: string;
   search?: string | null;
+  /** Where "Remove Playlist" is shown; "Add to Collection" stays where this component is. */
+  removeSlot: HTMLElement | null;
   onChanged: (message: string) => void;
 }) {
   const { folders, error, setError, load } = useFolders();
@@ -158,11 +162,15 @@ export function CollectionButton({
 
   return (
     <>
-      <button type="button" className="pill sm" onClick={() => setDialog(savedIn.length ? "remove" : "save")}>
-        {savedIn.length ? "Remove" : "+ Add to Collection"}
-      </button>
+      {savedIn.length ? removeSlot && createPortal(
+        <button type="button" className="pill sm" onClick={() => setDialog("remove")}>Remove Playlist</button>,
+        removeSlot,
+      ) : (
+        <button type="button" className="pill sm" onClick={() => setDialog("save")}>+ Add to Collection</button>
+      )}
 
-      {dialog === "save" && (
+      {/* Drawn on the page itself: inside the blurred heading box a popup is cut off instead of centred on the screen. */}
+      {dialog === "save" && createPortal(
         <Modal onClose={close} label="Save to Courses">
           <SaveToFolder
             playlistId={playlistId}
@@ -170,17 +178,21 @@ export function CollectionButton({
             onClose={close}
             onChanged={(message) => { void load(); onChanged(message); }}
           />
-        </Modal>
+        </Modal>,
+        document.body,
       )}
 
-      {dialog === "remove" && (
+      {dialog === "remove" && createPortal(
         <Modal onClose={close} label="Remove from collection">
           <h3>Remove from {names}?</h3>
           <p>“{playlistTitle}” will be removed.</p>
           {error && <p className="err" role="alert">{error}</p>}
-          <button type="button" className="pill sm" disabled={busy} onClick={() => void remove()}>Yes</button>{" "}
-          <button type="button" className="pill alt sm" disabled={busy} onClick={close}>No</button>
-        </Modal>
+          <div className="remove-acts">
+            <button type="button" className="pill danger sm" disabled={busy} onClick={() => void remove()}>Yes</button>
+            <button type="button" className="pill alt sm" disabled={busy} onClick={close}>No</button>
+          </div>
+        </Modal>,
+        document.body,
       )}
     </>
   );
@@ -288,8 +300,10 @@ function FolderView({ folder, reload, onBack, onExplore }: { folder: Folder; rel
           <h3>Remove from “{folder.name}”?</h3>
           <p>“{removing.title}” will be removed from this folder.</p>
           {error && <p className="err" role="alert">{error}</p>}
-          <button type="button" className="pill sm" disabled={busy} onClick={() => void remove()}>Yes</button>{" "}
-          <button type="button" className="pill alt sm" disabled={busy} onClick={closeRemove}>No</button>
+          <div className="remove-acts">
+            <button type="button" className="pill danger sm" disabled={busy} onClick={() => void remove()}>Yes</button>
+            <button type="button" className="pill alt sm" disabled={busy} onClick={closeRemove}>No</button>
+          </div>
         </Modal>
       )}
     </>
