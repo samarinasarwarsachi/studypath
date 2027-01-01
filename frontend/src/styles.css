@@ -1209,7 +1209,7 @@ a.card:hover {
   line-height: 1.35;
 }
 /* ---------- Profile page ---------- */
-html, body { overflow-x: hidden; }
+html, body { overflow-x: clip; } /* clip hides sideways overflow without breaking the sticky top bar */
 .profile-top {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(270px, 1fr);
