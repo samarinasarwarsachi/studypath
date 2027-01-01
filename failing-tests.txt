@@ -1,71 +1,204 @@
-STUDYPATH - FAILING TESTS
-Checked on 1 January 2027, branch course-update (including changes not committed yet)
+STUDYPATH - TEST RESULTS
+Checked on 1 January 2027
 
-SUMMARY
--------
-                       Passed   Failed   Skipped
-Backend and database      268        3         1
-Frontend unit tests        52        0         0
-Browser tests              23        0         1
+HOW TO READ THIS FILE
+   Part 1   What works and what is wrong, in plain words. For everyone.
+   Part 2   The same problems with files, lines and errors. For developers.
+   Part 3   What has already been fixed. For developers.
+   Part 4   How to run the tests. For developers.
 
-The 3 tests that still fail are right. They fail because of 2 bugs in the app.
-Everything that was wrong in the test files themselves is fixed.
-
-Skipped:
-  - The test that uses real Backblaze cloud storage. It only runs when it is
-    switched on by hand.
-  - Sending a file above 20 MiB for a book or paper request. The app cannot do
-    this yet.
+A "test" is a small program that uses one part of the app and checks that it
+does the right thing. Passed means it did. Failed means it did not. Skipped
+means the test was not run.
 
 
-PART 1: TESTS THAT STILL FAIL (BUGS IN THE APP)
-===============================================
+#############################################################################
+PART 1: IN PLAIN WORDS
+#############################################################################
 
-BUG A: files above 20 MiB cannot be uploaded
---------------------------------------------
-1. Express multipart upload uses PostgreSQL state
-   File:     backend/tests/storage-verification/delivery-authorization.test.ts,
-             line 507
-   Expected: the upload finishes (200)
-   Got:      error 500, "Upload session is not finalizable"
-   Why:      when a large upload finishes, the database asks for a checksum
-             (SHA-256) that should have been sent at the start. The website never
-             sends one, so the last step fails. The live database has the same
-             rule.
-   Affects:  every file above 20 MiB: books, papers, notes, questions, chat.
-   Checked:  when the test sends a checksum, it passes.
-   Fix:      in the app. Either the website sends the checksum, or the server
-             saves the one it already works out (backend/src/routes/storage.ts).
+THE RESULT
+----------
+Most of what we test works. 356 of 362 tests passed, 4 failed and 2 were
+skipped. The failures come from 2 problems in the app, A and B below. A
+separate check of the code found a third problem, C.
 
-BUG B: an upload can show another person's file name
-----------------------------------------------------
-When two people upload files with exactly the same contents, the app stores one
-copy and reuses it, together with the first person's file name.
-The code is in backend/src/services/files.ts (saveUpload).
-
-2. Notes: paper/colour, lecture numbering, upload, to-do list
-   File:     backend/tests/integration.test.ts, line 1848
-   Expected: searching for "slides" finds the uploaded slides.pdf
-   Got:      nothing, because the note was named "book" after an earlier upload
-             with the same contents
-
-3. My library: the owner can open the saved file, nobody else can
-   File:     backend/tests/sharing.test.ts, line 272
-   Expected: file name b.pdf
-   Got:      p.pdf
+                                              Passed   Failed   Skipped
+   Server and database (behind the scenes)       281        4         1
+   Small parts of the website                     52        0         0
+   Website used in a real browser                 23        0         1
 
 
-PART 2: FIXED IN THE APP
-========================
+WHAT IS WRONG
+-------------
+A. Large files cannot be uploaded                          Fix this first
+      What happens:    You upload a file larger than 20 MB. It seems to
+                       upload, but the last step fails and the file is not
+                       saved.
+      Who notices:     Anyone adding a large book, paper or note, or attaching
+                       a large file to a question or chat message.
+      Smaller files:   Work normally.
+
+B. A file can show the wrong name                          Fix this second
+      What happens:    Rahim uploads "book.pdf". Later you upload exactly the
+                       same document, but yours is called "slides.pdf". Your
+                       note is then named "book", and searching for "slides"
+                       does not find it.
+      Why:             To save space the app keeps one copy of identical
+                       files. By mistake it also keeps the first person's file
+                       name.
+      Who notices:     Only people who upload a file that is already in the
+                       app, such as two students with the same lecture PDF.
+      Why it matters:  You cannot find your own file, and you can see a file
+                       name that someone else chose.
+      Your document:   Is safe. Only its name is wrong.
+
+C. A mistake in the website code                           Fix this third
+      What happens:    An automatic check of the code finds one leftover
+                       setting in the note editor that is no longer used.
+                       It's the leftover half of a button that was removed: 
+                       "Insert profile photo" in the note editor.(harmless for users.)
+      Who notices:     Nobody. The note editor works in the browser tests.
+
+
+WHAT WORKS
+----------
+These were tested and passed:
+   - Signing up, e-mail codes, logging in and resetting a password
+   - Finding courses and watching videos
+   - Asking and answering questions
+   - Sharing and requesting books, ratings and the ranking
+   - Sending messages, message requests and blocking someone
+   - Folders, profiles and My Activity
+   - The AI assistant and its daily limit
+   - Uploading smaller files, and keeping files private
+   - Admin tools: reports, suspending users and managing courses
+
+E-mail, file storage, YouTube and the AI are replaced by stand-ins during the
+tests, so the real services were not checked.
+
+
+WHAT IS NOT TESTED YET
+----------------------
+A passed result only covers what has a test. These have little or no testing, so
+we do not know whether they work:
+   - Chat: editing, unsending, reactions, pinning and searching messages
+   - Notes: deleting, and saving as PDF
+   - To-do list: most actions, and the timed reminders
+   - Most website screens, apart from signing in and uploading
+
+
+#############################################################################
+PART 2: TECHNICAL DETAILS
+#############################################################################
+
+Checked on branch course_and_test, commit a1bec90, plus the uncommitted test
+changes listed in part 3.
+
+3 tests fail because of problems A and B. The 4th failure is the group that the
+test for problem A belongs to, which is counted as well. The tests are right:
+fix the app, not the tests.
+
+
+PROBLEM A: uploads above 20 MiB fail at the last step
+-----------------------------------------------------
+   Test:      Express multipart upload uses PostgreSQL state and
+              provider-confirmed parts
+   File:      backend/tests/storage-verification/delivery-authorization.test.ts,
+              line 507
+   Route:     POST /api/storage/uploads/:id/complete
+   Expected:  200
+   Got:       500, "Upload session is not finalizable"
+   Cause:     When the upload finishes, the database requires the SHA-256
+              checksum that should have been sent at the start. The website
+              never sends one. The live database has the same rule.
+   Checked:   When the test sends a checksum, it passes.
+   Fix:       Either the website sends the checksum, or the server saves the one
+              it already works out (backend/src/routes/storage.ts).
+
+
+PROBLEM B: a reused file keeps the first uploader's name
+--------------------------------------------------------
+   Cause:     saveUpload (backend/src/services/files.ts) finds an identical file
+              by SHA-256 and size, and returns that row with its original_name.
+              The routes then use that name. For notes this is cleanTitle in
+              backend/src/routes/toolkit.ts, line 547.
+   Fix:       Keep sharing the stored file, but use the name this user uploaded.
+              It is already saved in file_references.display_name.
+   Also check: chat and Q&A attachments, which use saveUpload too.
+
+   Test B1:   Notes: paper/colour, lecture numbering, upload, to-do list
+   File:      backend/tests/integration.test.ts, line 1870
+   Expected:  GET /api/notes?q=slides finds 1 note (the uploaded slides.pdf)
+   Got:       0, because the note was named "book"
+   Note:      The test stops here, so its to-do list checks do not run until
+              this is fixed.
+
+   Test B2:   My library: the owner can open the saved file, nobody else can
+   File:      backend/tests/sharing.test.ts, line 274
+   Expected:  file name b.pdf
+   Got:       p.pdf
+
+
+PROBLEM C: the frontend type check fails
+----------------------------------------
+   Command:   npm run typecheck
+   File:      frontend/src/App.tsx, line 298
+   Error:     TS2322: Property 'avatarFileId' does not exist on type
+              'IntrinsicAttributes'
+   Cause:     NoteEditor no longer accepts avatarFileId, but App.tsx still
+              passes it.
+   Fix:       Remove avatarFileId from that line.
+
+
+SKIPPED TESTS
+-------------
+   Backend:   The test that uses real Backblaze cloud storage. It only runs when
+              it is switched on by hand.
+   Browser:   Sending a file above 20 MiB for a book or paper request. The app
+              cannot do this yet.
+
+
+API ROUTES WITHOUT A WORKING TEST
+---------------------------------
+The backend has 173 routes. In the backend tests:
+   120   answer a valid request correctly
+     1   fails (problem A)
+     3   are only tested with requests that must be refused:
+         PUT /answers/:id/rating, PATCH /answers/:id, DELETE /questions/:id
+    49   are never called. Most are in chat, notes, to-dos, answer replies and
+         uploads. 3 of them (to-dos) should be reached once problem B is fixed.
+
+
+#############################################################################
+PART 3: ALREADY FIXED
+#############################################################################
+
+FIXED IN THE APP
+----------------
 Deleting a sender keeps a file the receiver already saved
    A file that failed to send once stayed in the queue to be deleted, even after
    it was sent again. It was then deleted for everyone. Now a file that is in use
    is never deleted, even when the sender's account is.
 
 
-PART 3: FIXED IN THE TEST FILES
-===============================
+CHANGED IN THE TEST FILES AFTER THE LATEST MERGE
+------------------------------------------------
+   Message requests         These checks were always skipped, because the two
+                            users were already connected. They are now a test of
+                            their own with two new users.
+   Notes                    Needed NOTES_ENCRYPTION_KEY from .env. The test now
+                            makes its own key.
+   AI protection            ai-protections and ai-protection-gaps were not in
+                            any command. npm run test:ai now runs them.
+   Browser: books           The page has two "Add book" buttons now. The tests
+                            click the one in the window.
+   Browser: profile photo   The pretend server did not know /me/activity, so the
+                            profile page crashed.
+   Browser: time limits     Raised to 30 seconds per check and 90 per test.
 
+
+CHANGED IN THE TEST FILES BEFORE THAT
+-------------------------------------
 Backend
    Registration             Did not expect an expired code to count as a wrong
                             try.
@@ -80,7 +213,7 @@ Backend
    Historical               Its own small table was missing the is_removed
    reconciliation           column.
    Multipart upload         Contacted the real Backblaze service. That step is
-                            now faked. It still fails because of bug A.
+                            now faked. It still fails because of problem A.
 
 Frontend
    Image size limit         Expected 15 MiB. The app and the live database both
@@ -93,7 +226,7 @@ Browser (frontend/tests/storage/storage.spec.ts)
      "Add a book" window no longer has them.
    - A profile photo is cropped before it is saved.
    - The pretend picture in a note now really loads.
-   1 test is marked as "not built yet" (see Skipped above).
+   1 test is marked as "not built yet" (see Skipped tests).
 
 Browser, sign-in tests and setup
    The tests could reach a backend running on the same computer, and the real
@@ -101,38 +234,14 @@ Browser, sign-in tests and setup
    now (authentication.spec.ts and playwright.config.ts).
 
 
-DUPLICATED TESTS, REMOVED
--------------------------
-Nine tests were in integration.test.ts twice (since commit 927a5d1). The two
-copies used the same data and disturbed each other, and some older copies were
-out of date. One copy of each was kept.
-
-    Settings: change password    The older copy used a password without a
-                                 capital letter, which the app now rejects.
-    Messaging                    It needed the e-mail change from Settings. It
-                                 also expected a chat to be unread after it had
-                                 been opened. That mistake is corrected.
-    Q&A                          Found 2 questions instead of 1.
-    Books                        Found 2 books instead of 1.
-    Wrong rating                 Points were already 0, so they could not drop
-                                 by 10.
-    Notes (second copy)          Lecture numbers did not start at 1. The copy
-                                 that was kept still fails: see test 2.
-    Reminder job                 The reminder had already been sent.
-    AI assistant                 Found 4 messages instead of 2.
-    Streak (not a duplicate)     Most likely the failed reminder test left the
-                                 wrong time zone behind. It passes now that the
-                                 duplicates are gone.
 
 
-WHAT TO FIX FIRST
-=================
-1. Bug A: uploads above 20 MiB
-2. Bug B: the wrong file name
-
+#############################################################################
+PART 4: HOW TO RUN THE TESTS
+#############################################################################
 
 THE DUMMY DATABASE
-==================
+------------------
 Folder:    D:\StudyPathTestDB   (only on the computer where it was made)
 Start:     double-click start.cmd
 Stop:      double-click stop.cmd
@@ -149,17 +258,21 @@ leave some records behind, and a second run without a reset shows extra failures
 that are not real.
 
 
-HOW TO RUN THE TESTS
-====================
+COMMANDS
+--------
 From the frontend folder:
    npm test                        expected: 52 pass
    npx playwright test             expected: 23 pass, 1 skipped (a few minutes)
+
+After a merge, run npm install first. If the note editor stays blank with an
+"Invalid hook call" error, stop the frontend, delete frontend/node_modules/.vite
+and start again.
 
 From the backend folder in PowerShell, with the dummy database started and
 reset:
    $env:TEST_DATABASE_URL='postgresql://postgres@127.0.0.1:15440/studypath_test'
    $env:STUDYPATH_TEST_DB_CONFIRM='studypath_test'
-   npm test                        expected: 146 pass, 2 fail (2 and 3)
+   npm test                        expected: 159 pass, 2 fail (problem B)
 
    Reset, then:
    npm run test:storage:database   expected: 39 pass
@@ -167,12 +280,27 @@ reset:
    Reset, then:
    npm run test:db-migrate         expected: 5 pass
 
+   Reset, then:
+   npm run test:ai                 expected: 51 pass
+
+   Reset, then:
+   npm run test:storage:verify     expected: 96 pass, 2 fail (problem A),
+                                   1 skipped
+
    npm run test:auth               expected: 7 pass (no database needed)
 
-These commands do not run every backend test file.
+Together these commands run every backend test file.
 
 NEVER use the real database: the tests erase data.
 
-database/schema.sql cannot set up a new database on its own. Line 860 changes
+The clean copy that reset.cmd uses (studypath_clean_test) was made before these
+migrations. Add them from database/migrations, in this order:
+   20270106_note_pdfs.sql
+   20270107_note_thumbnails.sql
+   20270108_resource_request_cancelled_at.sql
+   20270108_video_comment_playlist.sql
+   20270208_image_limit_30mib.sql
+
+database/schema.sql cannot set up a new database on its own. Line 861 changes
 the table playlist_folder_items, which is only created in a migration. That line
 was skipped when the dummy database was made.

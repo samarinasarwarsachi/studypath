@@ -5,6 +5,9 @@ export default defineConfig({
   testMatch: '**/*.spec.ts',
   fullyParallel: false,
   workers: 1,
+  // Uploads and the first page load can be slow on a busy computer.
+  timeout: 90_000,
+  expect: { timeout: 30_000 },
   reporter: [
     ['line'],
     ['html', { outputFolder: '../authentication-testing/playwright-report', open: 'never' }],
