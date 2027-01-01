@@ -952,3 +952,28 @@ body:has(.td-page) {
     display: none;
   }
 }
+
+/* ---- bigger search + two sort buttons ---- */
+.td-header__controls .td-search-pill { width: 420px; max-width: 100%; min-height: 52px; font-size: 15px; }
+.td-sortseg { display: flex; gap: 4px; padding: 5px; border: 1px solid var(--line); border-radius: 999px; background: var(--mbox); }
+.td-sortseg button { border: 0; background: transparent; color: var(--ink); padding: 10px 18px; border-radius: 999px; font: 700 13px inherit; cursor: pointer; white-space: nowrap; }
+.td-sortseg button.on { background: var(--pill); color: #fff; }
+
+/* ---- calendar ---- */
+.td-cal__card { padding: 18px; border: 1px solid var(--line); border-radius: 24px; background: var(--mbox); box-shadow: 0 10px 30px rgba(0,0,0,.08); }
+.td-cal__card .td-cal__bar { display: flex; justify-content: center; align-items: center; gap: 22px; margin-bottom: 14px; }
+.td-cal__card .td-cal__bar h1 { min-width: 240px; margin: 0; text-align: center; font-size: 26px; }
+.td-cal__arrow { width: 40px; height: 40px; border: 0; border-radius: 50%; background: var(--pill); color: #fff; font-size: 22px; cursor: pointer; }
+.td-cal__card .td-cal__grid { gap: 6px; border: 0; background: transparent; }
+.td-cal__card .td-cal__dow { text-transform: uppercase; letter-spacing: .08em; font-size: 11px; color: var(--pill); }
+.td-cal__card .td-cal__day { border: 1px solid var(--line); border-radius: 14px; transition: transform .12s, box-shadow .12s; }
+.td-cal__card .td-cal__day:hover { transform: translateY(-2px); box-shadow: 0 6px 14px rgba(0,0,0,.1); }
+.td-cal__card .td-cal__day.is-weekend { background: color-mix(in srgb, var(--pill) 9%, transparent); }
+.td-cal__card .td-cal__day.is-selected { border: 2px solid var(--pill); }
+.td-cal__card .td-cal__day.is-today .td-cal__num { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--pill); color: #fff; }
+.td-cal__today { display: block; margin: 12px auto 0; border: 0; background: none; color: var(--pill); font-weight: 700; cursor: pointer; }
+.td-quick { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }
+.td-quick input:not([type="checkbox"]) { margin: 0; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--mbox); color: var(--ink); }
+.td-quick input[aria-label="Schedule title"] { flex: 1 1 260px; }
+.td-quick label { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.td-quick p { width: 100%; margin: 0; color: #c0392b; font-size: 13px; }

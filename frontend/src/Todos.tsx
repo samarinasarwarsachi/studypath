@@ -743,7 +743,7 @@ export function Todos({ me }: { me?: any }) {
     if (view === 'today') {
       return {
         title: 'Today',
-        sub: `${formatHeaderToday(todayIso)} · ${doneCount} of ${totalCount} done`,
+        sub: formatHeaderToday(todayIso),
         pct,
       };
     }
@@ -764,7 +764,7 @@ export function Todos({ me }: { me?: any }) {
     if (view === 'personal') {
       return {
         title: 'Personal',
-        sub: `${doneCount} of ${totalCount} flexible tasks done · no deadlines`,
+        sub: 'Flexible tasks · no deadlines',
         pct,
       };
     }
@@ -777,7 +777,7 @@ export function Todos({ me }: { me?: any }) {
     }
     return {
       title: 'All tasks',
-      sub: `Overall progress · ${doneCount} of ${totalCount} done`,
+      sub: '',
       pct,
     };
   }, [filteredTasks, view, todayIso]);
@@ -896,52 +896,17 @@ export function Todos({ me }: { me?: any }) {
                   )}
                 </div>
 
-                <div className="td-filter-wrap" ref={filterRef}>
-                  <button
-                    type="button"
-                    className={`td-filter-btn${hasFilters || filterOpen ? ' is-active' : ''}`}
-                    aria-expanded={filterOpen}
-                    onClick={() => setFilterOpen(o => !o)}
-                  >
-                    {hasFilters && <span className="td-filter-dot" aria-hidden="true" />}
-                    <span>Sort ▾</span>
-                  </button>
-
-                  {filterOpen && (
-                    <div className="td-filter-pop" role="dialog" aria-label="Sort options">
-                      <div>
-                        <span className="td-lbl">Sort by</span>
-                        <Dropdown
-                          label="Sort by"
-                          value={sort}
-                          options={SORT_OPTIONS}
-                          onChange={v => setSort(v as TaskSort)}
-                        />
-                      </div>
-                      <div className="td-filter-pop__foot">
-                        <button
-                          type="button"
-                          className="x"
-                          onClick={() => {
-                            setSort('due');
-                          }}
-                        >
-                          Reset
-                        </button>
-                        <button type="button" className="pill sm" onClick={() => setFilterOpen(false)}>
-                          Done
-                        </button>
-                      </div>
-                    </div>
-                  )}
+                <div className="td-sortseg" role="group" aria-label="Sort tasks">
+                  {([['due', 'Due soon'], ['recent', 'Recently added']] as const).map(([value, label]) => (
+                    <button key={value} type="button" className={sort === value ? 'on' : ''}
+                      aria-pressed={sort === value} onClick={() => setSort(value)}>
+                      {label}
+                    </button>
+                  ))}
                 </div>
               </div>
             </header>
 
-            {/* Thin progress bar */}
-            <div className="td-progress" aria-label={`Progress ${headerInfo.pct}%`}>
-              <div className="td-progress__fill" style={{ width: `${headerInfo.pct}%` }} />
-            </div>
             </>
           )}
 
@@ -955,7 +920,7 @@ export function Todos({ me }: { me?: any }) {
             <TodoCalendar
               tasks={tasks}
               todayIso={todayIso}
-              onAdd={openCreate}
+              onAdded={() => { setNotice('Task added.'); refreshAll(); }}
               renderTask={task => (
                 <TaskRow
                   key={task.id}
@@ -970,11 +935,13 @@ export function Todos({ me }: { me?: any }) {
             />
           ) : (
             <>
-              <div className="td-action-bar">
-                <button type="button" className="pill td-create-btn" onClick={() => openCreate()}>
-                  Create A New Schedule
-                </button>
-              </div>
+              {!loading && sections.length > 0 && (
+                <div className="td-action-bar">
+                  <button type="button" className="pill td-create-btn" onClick={() => openCreate()}>
+                    Create A New Schedule
+                  </button>
+                </div>
+              )}
 
             {/* Grouped Task List */}
             {!loading && sections.length === 0 ? (
@@ -982,8 +949,8 @@ export function Todos({ me }: { me?: any }) {
                 <h3>{tasks.length === 0 ? 'Nothing on your list yet' : 'No tasks in this view'}</h3>
                 <p>
                   {tasks.length === 0
-                    ? 'Click Create A New Schedule above to add a personal task or a scheduled task with reminders.'
-                    : 'Create a new schedule above or switch views from the sidebar.'}
+                    ? 'Click Create A New Schedule below to add a personal task or a scheduled task with reminders.'
+                    : 'Create a new schedule or switch views from the sidebar.'}
                 </p>
                 <button type="button" className="pill td-create-btn" onClick={() => openCreate()}>
                   Create A New Schedule
@@ -1030,12 +997,16 @@ export function Todos({ me }: { me?: any }) {
           onClose={() => setFormModal({ open: false })}
           onSaved={(txt, savedTask) => {
             setNotice(txt);
-            if (savedTask && !formModal.task && view !== 'calendar') {
-              if (!savedTask.due_date && !savedTask.daily_reset && view !== 'personal' && view !== 'all') {
-                setView('personal');
-              } else if (savedTask.due_date && savedTask.due_date > todayIso && view !== 'upcoming' && view !== 'all') {
-                setView('upcoming');
-              }
+            if (savedTask && view !== 'calendar') {
+              const due = savedTask.due_date;
+              setQ('');
+              setView(
+                savedTask.done ? 'completed'
+                  : !due ? (savedTask.daily_reset ? 'today' : 'personal')
+                  : due > todayIso ? 'upcoming'
+                  : due < todayIso ? 'overdue'
+                  : 'today',
+              );
             }
             refreshAll();
           }}
