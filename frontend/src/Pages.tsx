@@ -1151,7 +1151,7 @@ export function Profile({
         },
       });
 
-      setMe(updated);
+      setMe({ ...me, ...updated });
       setEd(false);
     } catch (x: any) {
       setEr(x.message || "Could not update profile");
@@ -1164,7 +1164,8 @@ export function Profile({
     setEr("");
 
     try {
-      setMe(await api("/me", { method: "PATCH", body: { sharing } }));
+      const updated = await api("/me", { method: "PATCH", body: { sharing } });
+      setMe({ ...me, ...updated });
     } catch (x: any) {
       setEr(x.message);
     }
@@ -1178,11 +1179,13 @@ export function Profile({
       if (file.size > 20 * 1024 * 1024) {
         validateMultipartFile(file, "image");
         const uploaded = await multipart.upload(file, "image");
-        setMe(await api("/me/avatar", { method: "POST", body: { file_id: uploaded.fileId } }));
+        const updated = await api("/me/avatar", { method: "POST", body: { file_id: uploaded.fileId } });
+        setMe({ ...me, ...updated });
       } else {
         const form = new FormData();
         form.append("file", file);
-        setMe(await api("/me/avatar", { method: "POST", form }));
+        const updated = await api("/me/avatar", { method: "POST", form });
+        setMe({ ...me, ...updated });
       }
       return true;
     } catch (x: any) { setEr(x.message); }
