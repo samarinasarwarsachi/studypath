@@ -1581,129 +1581,149 @@ export function Profile({
 
       {ed && (
         <Modal onClose={() => setEd(false)}>
-          <h3>Edit Profile</h3>
+          <div
+            className="profile-edit-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="profile-edit-title"
+          >
+            <header className="profile-edit-header">
+              <div className="profile-edit-mark" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="12" cy="8" r="3.5" />
+                  <path d="M5 20a7 7 0 0 1 14 0" />
+                </svg>
+              </div>
+              <div className="profile-edit-heading">
+                <span className="profile-edit-eyebrow">PROFILE SETTINGS</span>
+                <h2 id="profile-edit-title">Edit your profile</h2>
+                <p>Make it easier for your study community to know you.</p>
+              </div>
+              <button
+                type="button"
+                className="profile-edit-close"
+                aria-label="Close edit profile"
+                onClick={() => setEd(false)}
+              >
+                ×
+              </button>
+            </header>
 
-          <label>
-            Full name
-            <input
-              type="text"
-              maxLength={80}
-              autoComplete="name"
-              placeholder="Enter your full name"
-              value={f.full_name || ""}
-              onChange={(e) =>
-                setF((prev) => ({ ...prev, full_name: e.target.value }))
-              }
-            />
-          </label>
-          <label className="profile-field">
-  Username
+            <div className="profile-edit-fields">
+              <label className="profile-edit-field">
+                <span>Full name</span>
+                <input
+                  type="text"
+                  maxLength={80}
+                  autoComplete="name"
+                  placeholder="Enter your full name"
+                  value={f.full_name || ""}
+                  onChange={(e) =>
+                    setF((prev) => ({ ...prev, full_name: e.target.value }))
+                  }
+                />
+              </label>
 
-  <input
-    type="text"
-    minLength={3}
-    maxLength={30}
-    autoComplete="username"
-    placeholder="Enter username"
-    value={f.username || ''}
-    onChange={e => {
-      setF(prev => ({
-        ...prev,
-        username: e.target.value,
-      }));
-      setUsernameInvalid(/[^A-Za-z0-9_.-]/.test(e.target.value));
-    }}
-  />
+              <label className="profile-edit-field">
+                <span>Username</span>
+                <div className="profile-edit-input-wrap">
+                  <span className="profile-edit-at" aria-hidden="true">@</span>
+                  <input
+                    type="text"
+                    minLength={3}
+                    maxLength={30}
+                    autoComplete="username"
+                    placeholder="Choose a username"
+                    value={f.username || ""}
+                    onChange={(e) => {
+                      setF((prev) => ({ ...prev, username: e.target.value }));
+                      setUsernameInvalid(/[^A-Za-z0-9_.-]/.test(e.target.value));
+                    }}
+                  />
+                </div>
+                {usernameInvalid && (
+                  <small className="username-feedback taken">
+                    Use letters, numbers, dot, dash or underscore.
+                  </small>
+                )}
+                {f.username && f.username.length < 3 && (
+                  <small className="username-feedback taken">At least 3 characters.</small>
+                )}
+                {usernameChecking && (
+                  <small className="username-feedback checking">
+                    Checking availability<Dots />
+                  </small>
+                )}
+                {!usernameChecking && usernameAvailable === true && (
+                  <small className="username-feedback available">Username available</small>
+                )}
+                {!usernameChecking && usernameAvailable === false && (
+                  <small className="username-feedback taken">Username already taken</small>
+                )}
+              </label>
 
-  {usernameInvalid && <small className="username-feedback taken">Invalid character. Use letters, numbers, dot, dash or underscore.</small>}
+              <label className="profile-edit-field profile-edit-field--wide">
+                <span>About you</span>
+                <textarea
+                  rows={4}
+                  maxLength={600}
+                  placeholder="Share your study interests and academic goals"
+                  value={f.bio || ""}
+                  onChange={(e) =>
+                    setF((prev) => ({ ...prev, bio: e.target.value }))
+                  }
+                />
+                <small className="profile-edit-hint profile-edit-word-count">
+                  {wordCount(f.bio || "")}/60 words
+                </small>
+              </label>
 
- <small style={{ display: "block", textAlign: "right", opacity: 0.6 }}>
-  {(f.username || "").length}/30
-</small>
-{f.username && f.username.length < 3 && (
-  <small className="username-feedback taken">At least 3 characters.</small>
-)}
+              <label className="profile-edit-field profile-edit-field--wide">
+                <span>Study status</span>
+                <select
+                  value={
+                    f.status === "Open For Research"
+                      ? "Open For Research"
+                      : "Not Open For Research"
+                  }
+                  onChange={(e) =>
+                    setF((prev) => ({ ...prev, status: e.target.value }))
+                  }
+                >
+                  <option value="Open For Research">Open for research</option>
+                  <option value="Not Open For Research">Not open for research</option>
+                </select>
+                <small className="profile-edit-hint">
+                  Let other students know if you are open to collaborating.
+                </small>
+              </label>
+            </div>
 
-  {usernameChecking && (
-    <small className="username-feedback checking">
-      Checking availability<Dots />
-    </small>
-  )}
+            <Err e={er} />
 
-  {!usernameChecking && usernameAvailable === true && (
-    <small className="username-feedback available">
-      ✓ Username available
-    </small>
-  )}
-
-  {!usernameChecking && usernameAvailable === false && (
-    <small className="username-feedback taken">
-      ✕ Username already taken
-    </small>
-  )}
-</label>
-<label className="profile-field">
-  Student Bio
-
-  <textarea
-    rows={3}
-    maxLength={600}
-    placeholder="Tell other students about yourself"
-    value={f.bio || ''}
-    onChange={e =>
-      setF(prev => ({
-        ...prev,
-        bio: e.target.value,
-      }))
-    }
-  />
-</label>
-
-          <p className="c">{wordCount(f.bio || "")}/60 words</p>
-
-          <label>
-            Study Status
-            <select
-              value={
-                f.status === "Open For Research"
-                  ? "Open For Research"
-                  : "Not Open For Research"
-              }
-              onChange={(e) =>
-                setF((prev) => ({
-                  ...prev,
-                  status: e.target.value,
-                }))
-              }
-            >
-              <option value="Open For Research">Open For Research</option>
-              <option value="Not Open For Research">
-                Not Open For Research
-              </option>
-            </select>
-          </label>
-
-          <Err e={er} />
-
-          <div className="row2" style={{ marginTop: 18 }}>
-            <button
-              className="pill alt"
-              disabled={busy}
-              onClick={() => setEd(false)}
-            >
-              Cancel
-            </button>
-            <button
-              className="pill"
-              disabled={busy || usernameChecking}
-              onClick={save}
-            >
-              {busy
-                ? <span>Saving<Dots /></span>
-                : usernameChecking
-                  ? <span>Checking<Dots /></span>
-                  : "Save Changes"}
-            </button>
+            <footer className="profile-edit-actions">
+              <button
+                type="button"
+                className="profile-edit-cancel"
+                disabled={busy}
+                onClick={() => setEd(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="profile-edit-save"
+                disabled={busy || usernameChecking}
+                aria-busy={busy}
+                onClick={save}
+              >
+                {busy
+                  ? <span>Saving<Dots /></span>
+                  : usernameChecking
+                    ? <span>Checking<Dots /></span>
+                    : "Save changes"}
+              </button>
+            </footer>
           </div>
         </Modal>
       )}
