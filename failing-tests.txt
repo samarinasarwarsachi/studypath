@@ -18,14 +18,15 @@ PART 1: IN PLAIN WORDS
 
 THE RESULT
 ----------
-Most of what we test works. 358 of 362 tests passed, 2 failed and 2 were
+Almost everything we test works. 408 of 412 tests passed, 2 failed and 2 were
 skipped. Both failures come from one problem in the app, A below. A separate
 check of the code found another problem, C. Problem B is fixed (see part 3).
 
                                               Passed   Failed   Skipped
-   Server and database (behind the scenes)       283        2         1
+   Server and database (behind the scenes)       329        2         1
    Small parts of the website                     52        0         0
-   Website used in a real browser                 23        0         1
+   Website in a browser, pretend server           23        0         1
+   Website in a browser, real server               4        0         0
 
 
 WHAT IS WRONG
@@ -58,6 +59,14 @@ These were tested and passed:
    - The AI assistant and its daily limit
    - Uploading smaller files, and keeping files private
    - Admin tools: reports, suspending users and managing courses
+   - Chat: editing, unsending, reactions, pins, search, shared files, settings,
+     disappearing messages and blocking
+   - Notes: folders, deleting, saved PDF copies, pictures and privacy
+   - Questions under a lecture: votes, ratings, replies, editing and deleting
+   - To-do list, reminders, notifications, profile photo and GIF search
+   - Cancelling a large upload, deleting a file and the nightly storage checks
+   - Four complete journeys in a browser with the real server: sign up and upload
+     a note, request and rate a book, ask and answer a question, and chat
 
 E-mail, file storage, YouTube and the AI are replaced by stand-ins during the
 tests, so the real services were not checked.
@@ -67,23 +76,23 @@ WHAT IS NOT TESTED YET
 ----------------------
 A passed result only covers what has a test. These have little or no testing, so
 we do not know whether they work:
-   - Chat: editing, unsending, reactions, pinning and searching messages
-   - Notes: deleting, and saving as PDF
-   - To-do list: most actions, and the timed reminders
-   - Most website screens, apart from signing in and uploading
+   - Most website screens beyond the four journeys: the video player, the note
+     editor tools, the to-do calendar, the AI assistant, profiles and admin pages
+   - Other browsers, phones, and use with a keyboard or screen reader
+   - Many people using the app at the same time
+   - The real e-mail, file storage, YouTube and AI services
 
 
 #############################################################################
 PART 2: TECHNICAL DETAILS
 #############################################################################
 
-Checked on branch course_and_test, commit a1bec90, plus the uncommitted test
+The server tests were run on branch automated-test, commit 80e011a, plus the
 changes listed in part 3.
 
 1 test fails because of problem A. The 2nd failure is the group that this test
 belongs to, which is counted as well. The test is right: fix the app, not the
-test. The backend tests were run again after problem B was fixed, on branch
-automated-test. The website tests were not run again.
+test.
 
 
 PROBLEM A: uploads above 20 MiB fail at the last step
@@ -101,6 +110,15 @@ PROBLEM A: uploads above 20 MiB fail at the last step
    Checked:   When the test sends a checksum, it passes.
    Fix:       Either the website sends the checksum, or the server saves the one
               it already works out (backend/src/routes/storage.ts).
+
+
+CHECK AFTER PROBLEM A IS FIXED
+------------------------------
+   Problem B could come back for files above 20 MiB. They are saved by another
+   route, which still uses original_name of the shared file. This cannot be
+   tested while problem A stops these uploads. Look at the code that handles
+   req.body.file_id in toolkit.ts, messages.ts, resources.ts, qa.ts and me.ts.
+   GET /api/storage/files/:id/download also returns original_name.
 
 
 PROBLEM C: the frontend type check fails
@@ -124,13 +142,11 @@ SKIPPED TESTS
 
 API ROUTES WITHOUT A WORKING TEST
 ---------------------------------
-The backend has 173 routes. In the backend tests:
-   123   answer a valid request correctly
-     1   fails (problem A)
-     3   are only tested with requests that must be refused:
-         PUT /answers/:id/rating, PATCH /answers/:id, DELETE /questions/:id
-    46   are never called. Most are in chat, notes, answer replies and uploads.
-(Updated from the earlier count: fixing problem B let 3 to-do routes be tested.)
+The backend has 176 routes, and nearly all of them are now called by a test.
+Found by comparing the code with the tests, so the list is approximate:
+   PUT /notes/collections/:name      same code as PATCH, which is tested
+   DELETE /admin/playlists/:id       never called
+   POST /storage/uploads/:id/complete   fails (problem A)
 
 
 #############################################################################
@@ -149,10 +165,43 @@ Problem B: a file could show the wrong name
             now pass.
    Note:    Names that were already saved wrongly are not corrected.
 
+Problem B in chat and book requests: another student's file name was visible
+   The new chat tests found that the first fix was not complete. The receiver of
+   a file could see the name that a different student had given the same file.
+   File:    backend/src/routes/messages.ts and resources.ts
+   Tests:   chat.test.ts: "an attachment shows the name its sender gave it",
+            "a shared book can be saved" and "requested books arrive"
+
 Deleting a sender keeps a file the receiver already saved
    A file that failed to send once stayed in the queue to be deleted, even after
    it was sent again. It was then deleted for everyone. Now a file that is in use
    is never deleted, even when the sender's account is.
+
+
+NEW TEST FILES
+--------------
+Backend (backend/tests), 46 tests
+   chat.test.ts             15   messages.ts
+   notes.test.ts            10   notes in toolkit.ts
+   discussion.test.ts        5   discussion.ts and qa.ts
+   everyday.test.ts         11   to-dos, jobs, notifications, profile, GIFs
+   file-lifecycle.test.ts    5   cancelled uploads, deleting, storage jobs
+   run-all.ts                    runs every file on its own new database
+   helpers/                      test-app.ts, build-test-database.ts and
+                                 journeys-server.ts
+
+Frontend, 4 tests
+   tests/journeys/student.journey.ts and playwright.journeys.config.ts
+
+GitHub
+   .github/workflows/tests.yml runs everything for each pull request and each
+   push to main. It has not run on GitHub yet. It will be red until problems A
+   and C are fixed. It does not stop deploy.yml from deploying.
+
+Test reset
+   reset-integration-database.ts now also empties storage_usage_movements.
+   Before, "concurrent legacy same-content uploads" failed when it was run after
+   npm test without a reset.
 
 
 CHANGED IN THE TEST FILES AFTER THE LATEST MERGE
@@ -214,6 +263,23 @@ Browser, sign-in tests and setup
 PART 4: HOW TO RUN THE TESTS
 #############################################################################
 
+THE EASY WAY
+------------
+Start the dummy database (start.cmd, see below). No reset is needed: these make
+their own databases and do not touch studypath_test.
+
+From the backend folder:
+   npm run test:all                expected: 329 pass, 2 fail (problem A),
+                                   1 skipped (about 1.5 minutes)
+   npm run test:all -- chat        only the files with "chat" in their name
+
+From the frontend folder:
+   npm run test:journeys           expected: 4 pass (under a minute)
+
+If PostgreSQL runs somewhere else on this computer, set TEST_DATABASE_SERVER,
+for example postgresql://postgres@127.0.0.1:5432
+
+
 THE DUMMY DATABASE
 ------------------
 Folder:    D:\StudyPathTestDB   (only on the computer where it was made)
@@ -246,7 +312,7 @@ From the backend folder in PowerShell, with the dummy database started and
 reset:
    $env:TEST_DATABASE_URL='postgresql://postgres@127.0.0.1:15440/studypath_test'
    $env:STUDYPATH_TEST_DB_CONFIRM='studypath_test'
-   npm test                        expected: 161 pass
+   npm test                        expected: 207 pass
 
    Reset, then:
    npm run test:storage:database   expected: 39 pass
@@ -267,14 +333,11 @@ Together these commands run every backend test file.
 
 NEVER use the real database: the tests erase data.
 
-The clean copy that reset.cmd uses (studypath_clean_test) was made before these
-migrations. Add them from database/migrations, in this order:
-   20270106_note_pdfs.sql
-   20270107_note_thumbnails.sql
-   20270108_resource_request_cancelled_at.sql
-   20270108_video_comment_playlist.sql
-   20270208_image_limit_30mib.sql
+The clean copy that reset.cmd uses (studypath_clean_test) has every migration up
+to 20270208_image_limit_30mib.sql. Add newer ones to it when they are made.
+npm run test:all and test:journeys read the migrations folder themselves.
 
 database/schema.sql cannot set up a new database on its own. Line 861 changes
-the table playlist_folder_items, which is only created in a migration. That line
-was skipped when the dummy database was made.
+the table playlist_folder_items, which is only created in a migration, and the
+storage tables are only in the migrations. build-test-database.ts shows an order
+that works.
