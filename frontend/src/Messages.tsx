@@ -2061,7 +2061,15 @@ function Thread({
         >
           <Ic n="back" />
         </button>
-        <Avatar n={displayName} src={otherAvatarUrl} size={42} />
+        <button
+          type="button"
+          className="m-thread__avatar"
+          aria-label={`Open ${displayName}'s profile`}
+          title="Open profile"
+          onClick={() => setActiveModal("profile")}
+        >
+          <Avatar n={displayName} src={otherAvatarUrl} size={42} />
+        </button>
         <div className="m-thread__who">
           <b>{displayName}</b>
           <small>{statusText}</small>

@@ -1,6 +1,6 @@
 import { Link, useParams } from "react-router-dom";
 import { useEffect, useState } from "react";
-import { api } from "./api";
+import { useLoad } from "./api";
 import { Dots } from "./Dots";
 import { RatingCard, type Rating } from "./ProfileRating";
 import "./profile.css";
@@ -20,18 +20,13 @@ type Member = {
 /** Another member's profile: who they are and whether to ask them for a resource. */
 export default function PublicProfile() {
   const { username = "" } = useParams();
-  const [member, setMember] = useState<Member | null>(null);
-  const [error, setError] = useState("");
+  const [memberRaw, , error] = useLoad(`/users/${encodeURIComponent(username)}/profile`, [username], true);
+  const member = memberRaw as Member | null;
   const [broken, setBroken] = useState(false);
 
   useEffect(() => {
-    let active = true;
-    setMember(null); setError(""); setBroken(false);
-    api(`/users/${encodeURIComponent(username)}/profile`)
-      .then((found: Member) => active && setMember(found))
-      .catch((e: any) => active && setError(e.message));
-    return () => { active = false; };
-  }, [username]);
+    setBroken(false);
+  }, [username, member?.avatar_url]);
 
   if (error) return <div className="card" role="alert"><p>{error}</p></div>;
   if (!member) return <p role="status">Loading<Dots /></p>;

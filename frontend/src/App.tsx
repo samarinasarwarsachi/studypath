@@ -737,8 +737,8 @@ export default function App() {
 
     const poll = () => {
       if (document.hidden) return;
-      api("/notifications")
-        .then((n: any[]) => setUnread(n.filter((x: any) => !x.read).length))
+      api<{ count: number }>("/notifications/unread-count")
+        .then((result) => setUnread(Number(result?.count || 0)))
         .catch(() => {});
     };
 
@@ -763,6 +763,13 @@ export default function App() {
     pollDm();
 
     window.addEventListener(CHAT_READ_EVENT, pollDm);
+    const resumeVisible = () => {
+      if (document.hidden) return;
+      poll();
+      pollDm();
+    };
+    document.addEventListener("visibilitychange", resumeVisible);
+    window.addEventListener("focus", resumeVisible);
     const i = setInterval(() => {
       poll();
       pollDm();
@@ -771,6 +778,8 @@ export default function App() {
       clearInterval(i);
       window.removeEventListener(CHAT_READ_EVENT, pollDm);
       window.removeEventListener(NOTIFICATIONS_READ_EVENT, poll);
+      document.removeEventListener("visibilitychange", resumeVisible);
+      window.removeEventListener("focus", resumeVisible);
     };
   }, [authed, me?.id]);
 

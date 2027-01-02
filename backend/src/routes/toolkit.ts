@@ -98,15 +98,28 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
       `select n.id, n.type, n.message as text, n.is_read as read, n.created_at,
               n.request_id, n.message_id, n.question_id, n.answer_id,
               n.actor_id, actor.username as actor_username,
-              n.comment_id, n.playlist_id, vc.video_id, pl.course_id
+              n.comment_id, n.playlist_id, vc.video_id, pl.course_id,
+              rr.status as request_status
          from notifications n
          left join users actor on actor.id = n.actor_id
          left join video_comments vc on vc.id = n.comment_id
          left join playlists pl on pl.id = n.playlist_id
-        where n.user_id = $1 order by n.created_at desc, n.id desc limit 50`, [req.user.id]));
+         left join resource_requests rr on rr.id = n.request_id
+        where n.user_id = $1
+          and not (n.type = 'resource_request'
+                   and rr.status in ('accepted','sent','fulfilled','rejected','cancelled'))
+        order by n.created_at desc, n.id desc limit 50`, [req.user.id]));
   }));
   r.get('/notifications/unread-count', wrap(async (req, res) => {
-    res.json(await one('select count(*)::int as count from notifications where user_id = $1 and not is_read', [req.user.id]));
+    res.json(await one(
+      `select count(*)::int as count
+         from notifications n
+         left join resource_requests rr on rr.id = n.request_id
+        where n.user_id = $1
+          and not n.is_read
+          and not (n.type = 'resource_request'
+                   and rr.status in ('accepted','sent','fulfilled','rejected','cancelled'))`,
+      [req.user.id]));
   }));
   r.post('/notifications/read', wrap(async (req, res) => {
     const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(i => v.id(i)).slice(0, 100) : null;

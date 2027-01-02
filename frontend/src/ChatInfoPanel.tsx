@@ -991,26 +991,42 @@ export function ProfileModal({
   statusText: string;
   onClose: () => void;
 }) {
+  const profileCache = (globalThis as typeof globalThis & {
+    __studypathProfileCache?: Map<string, { at: number; value: any }>;
+  });
+  if (!profileCache.__studypathProfileCache) profileCache.__studypathProfileCache = new Map();
+  const cache = profileCache.__studypathProfileCache;
+  const cachedProfile = cache.get(username)?.value as any | undefined;
   const [profile, setProfile] = useState<{
     username: string;
     full_name: string | null;
     bio: string | null;
     avatar_url?: string | null;
     rating: { rated: number; pct: number | null; status: string };
-  } | null>(null);
-  const [profileLoading, setProfileLoading] = useState(false);
+  } | null>(cachedProfile || null);
+  const [profileLoading, setProfileLoading] = useState(!cachedProfile);
   const [profileError, setProfileError] = useState("");
   const [profileRetry, setProfileRetry] = useState(0);
+  const [ratingDetailsOpen, setRatingDetailsOpen] = useState(false);
 
   useEffect(() => {
     if (!open || !username) return;
     let active = true;
-    setProfile(null);
+    const hit = cache.get(username);
+    if (hit && Date.now() - hit.at < 5 * 60_000) {
+      setProfile(hit.value);
+      setProfileLoading(false);
+    } else {
+      setProfile(null);
+      setProfileLoading(true);
+    }
     setProfileError("");
-    setProfileLoading(true);
     api(`/users/${encodeURIComponent(username)}/profile`)
       .then((result) => {
-        if (active) setProfile(result);
+        if (active) {
+          cache.set(username, { at: Date.now(), value: result });
+          setProfile(result);
+        }
       })
       .catch((error) => {
         if (active) setProfileError(msgOf(error));
@@ -1055,9 +1071,25 @@ export function ProfileModal({
         </div>
       )}
       {reliability && (
-        <div className="m-profile-rating">
-          <ReliabilityPill rating={reliability} />
-        </div>
+        <>
+          <button
+            type="button"
+            className="m-profile-rating"
+            onClick={() => setRatingDetailsOpen((open) => !open)}
+            aria-expanded={ratingDetailsOpen}
+          >
+            <ReliabilityPill rating={reliability} />
+          </button>
+          {ratingDetailsOpen && (
+            <div className="m-profile-rating-details">
+              <b>Rating breakdown</b>
+              <span>{reliability.rated} request{reliability.rated === 1 ? "" : "s"} rated</span>
+              {(reliability as any).right !== undefined && (
+                <span>{(reliability as any).right} marked right · {reliability.rated - (reliability as any).right} marked wrong</span>
+              )}
+            </div>
+          )}
+        </>
       )}
     </Modal>,
     document.body,

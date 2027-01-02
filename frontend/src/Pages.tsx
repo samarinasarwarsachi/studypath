@@ -2416,8 +2416,8 @@ export function Notifications() {
     try {
       await api("/notifications/read", { method: "POST" });
 
-      rl();
       window.dispatchEvent(new Event(NOTIFICATIONS_READ_EVENT));
+      rl();
     } finally {
       setBusy(false);
     }

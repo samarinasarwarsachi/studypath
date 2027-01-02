@@ -634,6 +634,16 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
         if (!spec.from.includes(exists.status)) bad('Request can no longer be changed', 409);
         throw new HttpError(403, 'Forbidden');
       }
+      if (action === 'accept' || action === 'reject' || action === 'cancel') {
+        await t.query(
+          `update notifications
+              set is_read = true
+            where request_id = $1
+              and type = 'resource_request'
+              and user_id = $2`,
+          [id, req.user.id],
+        );
+      }
       if (spec.notice) await notify(t, { userId: row[spec.to], actorId: req.user.id, type: spec.notice[0], message: spec.notice[1], requestId: id });
 
       // Accepting sends my stored copy into the chat right away. Without a stored file the request stays

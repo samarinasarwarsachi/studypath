@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Dots } from "./Dots";
 import { ratingLevel } from "./shared";
 import "./profile.css";
@@ -64,6 +65,7 @@ export function RatingCard({ rating, error, onRetry, sharing }: {
   /** Given on other members' profiles, where it tells whether it is worth asking them. */
   sharing?: boolean;
 }) {
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const data = rating && typeof rating === "object" && "rated" in rating ? (rating as Rating) : null;
   if (!data) {
     return (
@@ -126,6 +128,23 @@ export function RatingCard({ rating, error, onRetry, sharing }: {
           ? "0 requests"
           : `${data.rated} request${data.rated === 1 ? "" : "s"}`}
       </p>
+      {data.rated > 0 && (
+        <>
+          <button
+            type="button"
+            className="pill alt sm rating-card__details"
+            aria-expanded={detailsOpen}
+            onClick={() => setDetailsOpen((open) => !open)}
+          >
+            {detailsOpen ? "Hide rating details" : "View rating details"}
+          </button>
+          {detailsOpen && (
+            <p className="rating-card__breakdown">
+              {(data.right ?? 0)} marked right · {data.rated - (data.right ?? 0)} marked wrong
+            </p>
+          )}
+        </>
+      )}
       {sharing !== undefined && (
         <p className={`rating-card__sharing${sharing ? " is-on" : ""}`}>
           {sharing ? "Sharing resources now" : "Not sharing right now"}
