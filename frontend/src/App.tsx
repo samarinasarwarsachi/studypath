@@ -153,6 +153,14 @@ async function fetchProfileWithRetry() {
   }
 }
 
+function profileLoadErrorMessage(error: unknown) {
+  const message = error instanceof Error ? error.message : "";
+  if (/failed to fetch|networkerror|load failed/i.test(message)) {
+    return "Could not connect to StudyPath. Check your internet connection; we'll retry when you reconnect or return to this tab.";
+  }
+  return message || "Could not load your profile.";
+}
+
 const PageLoading = () => (
   <div className="page-loading" role="status">
     <span className="page-loading__spinner" aria-hidden="true" />
@@ -369,6 +377,7 @@ export default function App() {
   const [profileError, setProfileError] = useState("");
   const [recoveryPending, setRecoveryPending] = useState(false);
   const [recoveryError, setRecoveryError] = useState("");
+  const profileRetryInFlight = useRef(false);
   const recoveryCancelled = useRef(false);
   const recoveryEventUserId = useRef("");
   const meIdRef = useRef("");
@@ -719,7 +728,7 @@ export default function App() {
       })
       .catch((error: any) => {
         if (active) {
-          setProfileError(error?.message || "Could not load your profile.");
+          setProfileError(profileLoadErrorMessage(error));
         }
       })
       .finally(() => {
@@ -783,7 +792,9 @@ export default function App() {
     };
   }, [authed, me?.id]);
 
-  const retryProfile = async () => {
+  const retryProfile = useCallback(async () => {
+    if (profileRetryInFlight.current) return;
+    profileRetryInFlight.current = true;
     setProfileLoading(true);
     setProfileError("");
 
@@ -791,12 +802,30 @@ export default function App() {
       const profile = await fetchProfileWithRetry();
       setMe(profile);
       syncUserTheme(profile.theme);
-    } catch (error: any) {
-      setProfileError(error?.message || "Could not load your profile.");
+    } catch (error) {
+      setProfileError(profileLoadErrorMessage(error));
     } finally {
+      profileRetryInFlight.current = false;
       setProfileLoading(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    if (!authed || me || !profileError) return;
+
+    const retryWhenAvailable = () => {
+      if (!navigator.onLine || document.visibilityState === "hidden") return;
+      void retryProfile();
+    };
+    window.addEventListener("online", retryWhenAvailable);
+    window.addEventListener("focus", retryWhenAvailable);
+    document.addEventListener("visibilitychange", retryWhenAvailable);
+    return () => {
+      window.removeEventListener("online", retryWhenAvailable);
+      window.removeEventListener("focus", retryWhenAvailable);
+      document.removeEventListener("visibilitychange", retryWhenAvailable);
+    };
+  }, [authed, me, profileError, retryProfile]);
 
   if (!authReady) {
     return (

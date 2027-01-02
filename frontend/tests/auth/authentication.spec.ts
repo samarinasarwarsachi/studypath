@@ -137,6 +137,39 @@ test('AUTH-LOGIN-001 successful login establishes local session and refresh rest
   await expect(page.getByRole('heading', { name: /Welcome Auth Test/i })).toBeVisible();
 });
 
+test('AUTH-SESSION-002 profile load recovers when the browser reconnects', async ({ page }) => {
+  let profileAvailable = false;
+  await page.route('**/api/me', route => {
+    if (!profileAvailable) return route.abort('failed');
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        id: '11111111-1111-1111-1111-111111111111',
+        username: 'auth_test',
+        full_name: 'Auth Test',
+        email: 'auth-test@example.com',
+        role: 'student',
+        theme: 'ocean',
+        avatar_url: null,
+        points: 0,
+        tier: 'Bronze',
+      }),
+    });
+  });
+  await page.addInitScript(token => {
+    localStorage.setItem('token', token);
+    localStorage.setItem('refresh', 'mock-refresh-token');
+  }, fakeJwt);
+
+  await page.goto('/');
+  await expect(page.getByText(/Could not connect to StudyPath/i)).toBeVisible();
+
+  profileAvailable = true;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(page.getByRole('heading', { name: /Welcome Auth Test/i })).toBeVisible();
+});
+
 test('AUTH-LOGIN-002 failed login shows incorrect credentials without storing a session', async ({ page }) => {
   await page.route('**/api/auth/login', route => route.fulfill({
     status: 401,
