@@ -276,3 +276,21 @@ test('my library: the owner can open the saved file, nobody else can', { skip },
   assert.equal((await call('GET', `/items/${rid}/file`, {})).status, 401);
   assert.equal((await call('GET', '/items/abc/file', { token: me.token })).status, 400);
 });
+
+test('identical files: a sent and saved copy keeps the sender\'s file name, not the first uploader\'s', { skip }, async () => {
+  const first = await signUp('dupfirst'), sender = await signUp('dupsender'), getter = await signUp('dupgetter');
+  const same = Buffer.concat([PDF, Buffer.from('identical-name-check')]);
+  const add = async (who: any, title: string, name: string) => {
+    const item = await call('POST', '/items', { token: who.token, body: { kind: 'book', title, author: 'Someone' } });
+    assert.equal((await call('POST', `/items/${item.data.id}/file`, { token: who.token, form: fileForm(name, same) })).status, 200);
+    return item.data.id;
+  };
+  assert.equal((await call('PATCH', '/me', { token: sender.token, body: { sharing: true } })).status, 200);
+  await add(first, 'Dup Name Private', 'private-to-first.pdf');
+  const rid = await add(sender, 'Dup Name Shared', 'senders-name.pdf');
+  const req = await call('POST', '/requests', { token: getter.token, body: { resource_id: rid, owner_id: sender.id } });
+  const acc = await call('PATCH', `/requests/${req.data.id}`, { token: sender.token, body: { action: 'accept' } });
+  assert.equal(acc.status, 200, JSON.stringify([req.data, acc.data]));
+  assert.equal((await call('POST', `/requests/${req.data.id}/save`, { token: getter.token })).status, 200);
+  assert.equal((await call('GET', `/items/${rid}/file`, { token: getter.token })).data.name, 'senders-name.pdf');
+});

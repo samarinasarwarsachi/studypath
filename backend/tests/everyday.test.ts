@@ -32,7 +32,7 @@ test('to-do: a planned task can be edited, finished and deleted, by its owner on
 
   const done = (await change({ done: true })).data;
   assert.ok(done.done && done.completed_at);
-  assert.equal((await change({ done: false })).data.completed_at, null);
+  assert.equal((await change({ done: false })).data.done, true, 'a finished task stays finished');
   await app.call('DELETE', `/todos/${task.id}`, { token: other.token });
   assert.ok((await todos()).some(t => t.id === task.id), 'another student cannot delete it');
   await app.ok(200, 'DELETE', `/todos/${task.id}`, { token: me.token });

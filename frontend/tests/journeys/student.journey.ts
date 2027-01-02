@@ -1,44 +1,6 @@
 // What a student really does, from the browser to the database and back.
-import { expect, test, type Browser, type Page } from '@playwright/test';
-
-const api = 'http://127.0.0.1:4100/api';
-const password = 'Valid123!';
-const pdf = (text: string) => Buffer.from(`%PDF-1.4\n1 0 obj<<>>endobj\n% ${text} ${Date.now()} ${Math.random()}\n%%EOF`);
-const unique = (name: string) => `${name}_${Math.random().toString(36).slice(2, 8)}`;
-
-type User = { id: string; username: string; token: string; refresh: string };
-
-async function request(method: string, path: string, { token, body, form }: { token?: string; body?: unknown; form?: FormData } = {}) {
-  const res = await fetch(api + path, {
-    method,
-    headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) },
-    body: form ?? (body ? JSON.stringify(body) : undefined),
-  });
-  const data = await res.json();
-  expect(res.ok, `${method} ${path}: ${JSON.stringify(data)}`).toBe(true);
-  return data;
-}
-
-/** A ready account, made through the API so each journey only clicks through its own subject. */
-async function newUser(name: string): Promise<User> {
-  const username = unique(name), email = `${username}@test.dev`;
-  await request('POST', '/auth/register', { body: { username, email, password } });
-  await request('POST', '/auth/verify', { body: { email, code: '123456' } });
-  const session = await request('POST', '/auth/login', { body: { email, password } });
-  const me = await request('GET', '/me', { token: session.token });
-  return { id: me.id, username, token: session.token, refresh: session.refresh_token };
-}
-
-/** Only the local website and backend may be reached. */
-const stayLocal = (page: Page) => page.route(url => url.hostname !== '127.0.0.1' && url.protocol.startsWith('http'), route => route.abort());
-
-async function openAs(browser: Browser, user: User, path: string) {
-  const page = await (await browser.newContext()).newPage();
-  await stayLocal(page);
-  await page.addInitScript(u => { localStorage.setItem('token', u.token); localStorage.setItem('refresh', u.refresh); }, user);
-  await page.goto(path);
-  return page;
-}
+import { expect, test } from '@playwright/test';
+import { homeSearch, newUser, openAs, password, pdf, request, stayLocal, unique } from './helpers';
 
 test('sign up, log in, upload a note and find it again', async ({ page }) => {
   await stayLocal(page);
@@ -56,7 +18,7 @@ test('sign up, log in, upload a note and find it again', async ({ page }) => {
   await page.getByLabel('E-mail').fill(email);
   await page.getByLabel('Password', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Sign In', exact: true }).last().click();
-  await expect(page.getByLabel('Find members by the books and research papers they have')).toBeVisible();
+  await expect(page.getByLabel(homeSearch)).toBeVisible();
 
   await page.goto('/notes');
   await page.getByRole('button', { name: 'Create New Folder' }).first().click();
@@ -86,9 +48,10 @@ test('request a book, receive it in chat and rate it', async ({ browser }) => {
   await request('POST', `/items/${item.id}/file`, { token: owner.token, form });
 
   const readerPage = await openAs(browser, reader, '/');
-  await readerPage.getByLabel('Find members by the books and research papers they have').fill(title);
-  await readerPage.getByRole('button', { name: 'Request file' }).click();
-  await expect(readerPage.getByRole('button', { name: 'Request file' })).toHaveCount(0);
+  await readerPage.getByLabel(homeSearch).fill(title);
+  await readerPage.getByRole('region', { name: 'Search results' }).getByRole('button', { name: 'Details' }).click();
+  await readerPage.getByRole('button', { name: 'Send Request' }).click();
+  await expect(readerPage.getByText(/^Request sent to/)).toBeVisible();
 
   const ownerPage = await openAs(browser, owner, '/messages');
   await ownerPage.getByRole('button', { name: /^Requests/ }).or(ownerPage.getByRole('tab', { name: /^Requests/ })).first().click();
@@ -121,8 +84,8 @@ test('ask a question under a lecture and get an answer', async ({ browser }) => 
   await helperPage.getByLabel('Add an answer…').locator('xpath=ancestor::*[contains(@class,"talk__composer")]').getByRole('button', { name: 'Answer', exact: true }).click();
   await expect(helperPage.getByText('Because the grammar is written in tokens.')).toBeVisible();
 
-  const told = await request('GET', '/notifications', { token: asker.token });
-  expect(told.some((n: any) => n.type === 'new_answer' && n.text.includes(helper.username))).toBe(true);
+  await expect.poll(async () => (await request('GET', '/notifications', { token: asker.token }))
+    .some((n: any) => n.type === 'new_answer' && n.text.includes(helper.username))).toBe(true);
 });
 
 test('send a message request, accept it and chat', async ({ browser }) => {

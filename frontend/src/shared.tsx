@@ -19,7 +19,15 @@ export const Err = ({ e }: { e?: string }) => e ? <p className="err" role="alert
 export const LoadError = ({ e, onRetry }: { e?: string; onRetry: () => void }) => e
   ? <div className="card" role="alert" style={{ borderLeft: '5px solid #d23b3b' }}><b>Could not load this page.</b><p>{e}</p><button className="pill sm" onClick={onRetry}>Try again</button></div>
   : null;
-export const Okay = ({ text }: { text?: React.ReactNode }) => text ? <p className="okmsg" role="status">{text}</p> : null;
+/** Success message. With onDone, it clears itself after a few seconds. */
+export const Okay = ({ text, onDone }: { text?: React.ReactNode; onDone?: () => void }) => {
+  useEffect(() => {
+    if (!text || !onDone) return;
+    const timer = window.setTimeout(onDone, 3500);
+    return () => window.clearTimeout(timer);
+  }, [text]);
+  return text ? <p className="okmsg" role="status">{text}</p> : null;
+};
 export const TierBadge = ({ name }: { name: string }) => <span className={'tier ' + name.toLowerCase()}>{name}</span>;
 
 /** One scale for every place a rating is shown. */

@@ -2,7 +2,7 @@ import { Router } from 'express';
 import multer from 'multer';
 import { one, rows, query, tx } from '../db.js';
 import { wrap, bad, notFound, HttpError } from '../middleware/errors.js';
-import { upload, saveUpload, discardFile, inspectUpload } from '../services/files.js';
+import { upload, saveUpload, discardFile, inspectUpload, withOwnName } from '../services/files.js';
 import { createFileDeliveryUrl } from '../services/storage-delivery.js';
 import { colorToHex } from './me.js';
 import { encrypt, decrypt } from '../services/crypto.js';
@@ -531,6 +531,7 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
         [fileId, req.user.id],
       );
       if (!fileRow) notFound('Ready file');
+      fileRow = await withOwnName({ one }, fileRow, req.user.id);
       if (!['legacy', 'lecture_notes'].includes(fileRow.file_category)) {
         bad('File category does not match a study document', 409);
       }
@@ -591,6 +592,7 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
       );
       if (!fileRow || !IMAGE_MIMES.has(fileRow.mime_type)
         || !['image','legacy'].includes(fileRow.file_category)) notFound('Ready image');
+      fileRow = await withOwnName({ one }, fileRow, req.user.id);
     } else {
       if (!req.file) bad('No image file provided');
       const info = inspectUpload(req.file);
@@ -829,7 +831,7 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
                    else null end,
               $7, $8, $9,
               case when $7 and $5::date is not null
-                   then ((($5::date + coalesce($6::time, time '09:00:00')) at time zone p.timezone) - ($8::int * interval '1 minute'))
+                   then ((($5::date + coalesce($6::time, time '00:00:00')) at time zone p.timezone) - ($8::int * interval '1 minute'))
                    else null end
          from user_profiles p
         where p.user_id = $1
@@ -888,12 +890,12 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
     const b = req.body ?? {};
     const hasFields = Object.keys(b).length > 0;
 
-    // Empty PATCH body toggles completion (backward-compatible with simple checkbox calls)
+    // Empty PATCH body marks the task complete (backward-compatible with simple checkbox calls)
     if (!hasFields && req.method === 'PATCH') {
       const toggled = await one(
         `update todo_tasks
-            set is_done = not is_done,
-                completed_at = case when not is_done then now() else null end
+            set is_done = true,
+                completed_at = coalesce(completed_at, now())
           where id = $1 and user_id = $2
           returning id, is_done as done, completed_at`,
         [taskId, req.user.id],
@@ -926,7 +928,8 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
     let nextDone = cur.is_done;
     if (b.done !== undefined) {
       if (typeof b.done !== 'boolean') bad('done must be true or false');
-      nextDone = b.done;
+      // Completion is one-way: a finished task can't go back to pending.
+      nextDone = cur.is_done || b.done;
     }
 
     const nextReminderEnabled = b.reminder_enabled !== undefined
@@ -969,7 +972,7 @@ export default function toolkitRoutes({ storage }: Pick<AppDependencies, 'storag
               reminder_offset_minutes = $10,
               remind_email = $11,
               remind_at = case when $9 and $6::date is not null
-                               then ((($6::date + coalesce($7::time, time '09:00:00')) at time zone p.timezone) - ($10::int * interval '1 minute'))
+                               then ((($6::date + coalesce($7::time, time '00:00:00')) at time zone p.timezone) - ($10::int * interval '1 minute'))
                                else null end,
               reminder_sent_at = case when not $9 then null
                                       when $12 then null

@@ -35,6 +35,7 @@ import { VoiceBubble, VoiceRecorderBar, useVoiceRecorder } from "./Voice";
 import { MessagesWelcome } from "./MessagesWelcome";
 import { gifBody, gifUrlOf, isEmojiOnly, isVoiceName } from "./chatMedia";
 import { CHAT_READ_EVENT, isUnread, markChatRead } from "./chatRead";
+import { ReliabilityPill, type Rating } from "./ProfileRating";
 import {
   ChatEmojiModal,
   ChatInfoPanel,
@@ -77,6 +78,7 @@ const dedupeReactions = (list: Array<{ user_id: string; emoji: string }>) => {
   }
   return [...byUser.values()];
 };
+
 const IMAGE_EXT = ["png", "jpg", "jpeg", "gif", "webp"];
 const REQUEST_MAX = 500; // characters in a message request (the server enforces the same limit)
 
@@ -854,6 +856,7 @@ type ConvState = {
   status: "none" | "pending" | "accepted" | "declined";
   i_started: boolean;
   connected: boolean;
+  disconnected?: boolean;
 };
 
 /** A compact status strip at the top of a chat (request sent / wants to connect / declined ...). */
@@ -1079,8 +1082,9 @@ function Thread({
   const askedMe = cs?.status === "pending" && !cs.i_started; // they sent me a request
   const iWasDeclined = cs?.status === "declined" && cs.i_started;
   const iDeclined = cs?.status === "declined" && !cs.i_started;
-  const canWrite = !!cs && (cs.status === "accepted" || cs.status === "none");
-  const limit = isNew ? REQUEST_MAX : 4000;
+  const disconnected = !!cs?.disconnected;
+  const canWrite = !!cs && (cs.status === "accepted" || cs.status === "none" || disconnected);
+  const limit = isNew || disconnected ? REQUEST_MAX : 4000;
 
   const settings: ConversationSettings = useMemo(() => {
     const raw = (!Array.isArray(convRaw) && convRaw?.settings) || {};
@@ -1114,7 +1118,9 @@ function Thread({
       ? "Wants to connect with you"
       : isNew
         ? "New message request"
-        : "Study partner";
+        : disconnected
+          ? "Disconnected"
+          : "Study partner";
 
   const updateSettings = async (patch: Record<string, any>) => {
     try {
@@ -1505,11 +1511,12 @@ function Thread({
       }
       await refreshThread();
       setPending((p) => p.filter((x) => x.id !== tmp.id));
-      if (isNew)
+      if (isNew || disconnected)
         flash(
           "ok",
           `Message request sent to ${name}. You can chat once they accept.`,
         );
+      if (disconnected) onChanged();
     } catch (e) {
       setPending((p) => p.filter((x) => x.id !== tmp.id));
       setText(body);
@@ -1924,6 +1931,26 @@ function Thread({
     }
   };
 
+  const disconnect = async () => {
+    if (
+      !(await askConfirm({
+        title: `Disconnect from ${displayName}?`,
+        message: "Chat history stays, but you will need a new message request to chat again. You will not be blocked.",
+        confirmLabel: "Disconnect",
+        danger: true,
+      }))
+    )
+      return;
+    try {
+      await api("/connections/" + uid, { method: "DELETE" });
+      flash("ok", `${displayName} disconnected. Chat history was kept.`);
+      onChanged();
+      nav("/messages");
+    } catch (e) {
+      flash("err", msgOf(e));
+    }
+  };
+
   const attachment = (m: any, mine: boolean) => {
     if (m.sending && isVoiceName(m.attachment_name))
       return (
@@ -2077,7 +2104,14 @@ function Thread({
         </button>
       )}
 
-      {isNew && (
+      {disconnected && (
+        <Notice
+          tone="no"
+          title="Disconnected"
+          text={`You disconnected from ${name}. Send a message request to reconnect.`}
+        />
+      )}
+      {isNew && !disconnected && (
         <Notice
           tone="info"
           title={`Send ${name} a message request`}
@@ -2109,14 +2143,14 @@ function Thread({
           </button>
         </Notice>
       )}
-      {iWasDeclined && (
+      {iWasDeclined && !disconnected && (
         <Notice
           tone="no"
           title="Not accepted"
           text={`${name} did not accept your message request, so you cannot send more messages.`}
         />
       )}
-      {iDeclined && (
+      {iDeclined && !disconnected && (
         <Notice
           tone="no"
           title="You declined this request"
@@ -2961,6 +2995,8 @@ function Thread({
         onClose={() => onToggleInfo(false)}
         onOpenModal={setActiveModal}
         onBlock={block}
+        onDisconnect={disconnect}
+        connected={!!cs?.connected}
         onJumpToMessage={jumpToMessage}
         flash={flash}
       />
@@ -2974,6 +3010,7 @@ type ConnectedMember = {
   id: string;
   username: string;
   full_name?: string | null;
+  rating?: Rating | null;
   nickname_other?: string | null;
   avatar_url?: string | null;
   status?: string | null;
@@ -3035,11 +3072,10 @@ export function Messages({ me }: { me: any }) {
     [fromMe, rf] = useLoad("/requests?dir=from");
   const [dmTo, rdt] = useLoad("/message-requests?dir=to"),
     [dmFrom, rdf] = useLoad("/message-requests?dir=from");
-  const [conns] = useLoad("/connections");
+  const [conns, reloadConns] = useLoad("/connections"),
+    [disconnections, reloadDisconnections] = useLoad("/disconnections");
   const [q, setQ] = useState(""),
-    [infoOpen, setInfoOpen] = useState<boolean>(() =>
-      typeof window !== "undefined" ? window.innerWidth >= 1180 : true,
-    ),
+    [infoOpen, setInfoOpen] = useState(false),
     [showRestricted, setShowRestricted] = useState(false);
   const [matchedMembers, setMatchedMembers] = useState<ConnectedMember[]>([]),
     [searching, setSearching] = useState(false);
@@ -3048,6 +3084,10 @@ export function Messages({ me }: { me: any }) {
   const searchRef = useRef<HTMLInputElement>(null),
     noteTimer = useRef<any>(null),
     names = useRef<Record<string, string>>({});
+
+  useLayoutEffect(() => {
+    setInfoOpen(false);
+  }, [uid]);
 
   const flash = (k: "ok" | "err", t: string) => {
     setNote({ k, t });
@@ -3060,6 +3100,8 @@ export function Messages({ me }: { me: any }) {
     rf();
     rdt();
     rdf();
+    reloadConns();
+    reloadDisconnections();
     window.dispatchEvent(new Event(CHAT_READ_EVENT));
   };
   useEffect(() => {
@@ -3126,17 +3168,17 @@ export function Messages({ me }: { me: any }) {
   if (uid && state?.name) names.current[uid] = state.name;
   const activeName = uid ? names.current[uid] || "Conversation" : "";
 
-  // New DM-only search function: searches ONLY connected members by username, full name, or nickname.
-  // Leaves /items/search and /users/search intact for the Home page search bar.
+  // Search connected members, then add registered app users found by username.
   const searchConnectedMembers = async (searchTerm: string): Promise<ConnectedMember[]> => {
+    let connected: ConnectedMember[] = [];
     try {
       const res = await api<ConnectedMember[]>(
         "/connections/search?" + new URLSearchParams({ q: searchTerm }).toString(),
       );
-      return L(res) as ConnectedMember[];
+      connected = L(res) as ConnectedMember[];
     } catch {
       const needle = searchTerm.toLowerCase();
-      return contacts
+      connected = contacts
         .filter(
           (c) =>
             (c.username || "").toLowerCase().includes(needle) ||
@@ -3151,6 +3193,28 @@ export function Messages({ me }: { me: any }) {
           has_chat: !!c.chat,
         }));
     }
+    let registered: ConnectedMember[] = [];
+    try {
+      const res = await api<ConnectedMember[]>(
+        "/users/search?" + new URLSearchParams({ q: searchTerm }).toString(),
+      );
+      registered = L(res) as ConnectedMember[];
+    } catch {
+      registered = [];
+    }
+    const merged = new Map<string, ConnectedMember>();
+    connected.forEach((member) => merged.set(member.id, member));
+    registered.forEach((member) => {
+      const existing = merged.get(member.id);
+      merged.set(member.id, {
+        ...member,
+        ...existing,
+        full_name: existing?.full_name || member.full_name,
+        rating: existing?.rating ?? member.rating,
+        avatar_url: existing?.avatar_url ?? member.avatar_url,
+      });
+    });
+    return [...merged.values()];
   };
 
   const term = q.trim();
@@ -3177,6 +3241,7 @@ export function Messages({ me }: { me: any }) {
   }, [term, inbox, conns]);
 
   const chatOnly = contacts.filter((c) => !c.chat); // connected, but no message yet
+  const disconnectedMembers = L(disconnections);
   const activeChats = chats.filter((c) => !c.is_restricted);
   const restrictedChats = chats.filter((c) => !!c.is_restricted);
   const unreadCount = activeChats.filter((c) => c.unread && !c.is_muted).length;
@@ -3541,12 +3606,12 @@ export function Messages({ me }: { me: any }) {
             <input
               ref={searchRef}
               value={q}
-              placeholder="Search connected members"
+              placeholder="Search by name or username"
               onChange={(e) => {
                 setQ(e.target.value);
                 setTab("chats");
               }}
-              aria-label="Search connected members by name or username"
+              aria-label="Search connected members or registered users by name or username"
             />
             {q && (
               <button aria-label="Clear search" onClick={() => setQ("")}>
@@ -3556,35 +3621,52 @@ export function Messages({ me }: { me: any }) {
           </div>
 
           {term ? (
-            /* ---- search mode: connected members only ---- */
+            /* ---- search mode: connected + registered username ---- */
             <div className="m-scroll">
               <div className="m-label">
                 {searching
-                  ? <span>Searching connected members<Dots /></span>
-                  : `Connected members matching “${term}”`}
+                  ? <span>Searching members<Dots /></span>
+                  : `Members matching “${term}”`}
               </div>
               {!searching && matchedMembers.length === 0 && (
                 <p className="m-note">
-                  No connected member matches “{term}”. Only people you are connected
-                  with appear here.
+                  No connected or registered member matches “{term}”.
                 </p>
               )}
               {matchedMembers.map((member) => {
                 const existing = contactMap.get(member.id);
-                const sub =
-                  member.nickname_other && member.nickname_other !== member.username
-                    ? `@${member.username}`
-                    : member.full_name && member.full_name !== member.username
-                      ? `${member.full_name} · @${member.username}`
-                      : undefined;
-                return contactRow(
-                  {
-                    id: member.id,
-                    username: member.username,
-                    avatar_url: member.avatar_url || existing?.avatar_url || null,
-                    chat: existing?.chat ?? (member.nickname_other ? { nickname_other: member.nickname_other } : undefined),
-                  },
-                  sub,
+                const isConnected = !!existing || !!member.has_chat;
+                const profileName = member.full_name || member.username;
+                return (
+                  <button
+                    key={member.id}
+                    type="button"
+                    className={"m-crow m-search-person" + (member.id === uid ? " on" : "")}
+                    aria-current={member.id === uid ? "true" : undefined}
+                    aria-label={`Open chat with ${profileName}`}
+                    onMouseEnter={() => prefetch("/messages/" + member.id, "/conversations/" + member.id)}
+                    onFocus={() => prefetch("/messages/" + member.id, "/conversations/" + member.id)}
+                    onClick={() => openChat(member.id, member.username)}
+                  >
+                    <Avatar
+                      n={profileName}
+                      src={member.avatar_url || existing?.avatar_url || null}
+                    />
+                    <span className="m-search-person__content">
+                      <span className="m-search-person__heading">
+                        <b>{profileName}</b>
+                        <small>
+                          @{member.username}
+                          {isConnected && <span className="m-search-person__connection"> · Connected</span>}
+                        </small>
+                      </span>
+                      <span className="m-search-person__foot">
+                        <span className="m-search-person__rating">
+                          <ReliabilityPill rating={member.rating} />
+                        </span>
+                      </span>
+                    </span>
+                  </button>
                 );
               })}
             </div>
@@ -3639,6 +3721,21 @@ export function Messages({ me }: { me: any }) {
                       <>
                         <div className="m-label">Connected members</div>
                         {chatOnly.map((c) => contactRow(c))}
+                      </>
+                    )}
+                    {disconnectedMembers.length > 0 && (
+                      <>
+                        <div className="m-label">Disconnected members</div>
+                        {disconnectedMembers.map((member) =>
+                          contactRow(
+                            {
+                              id: member.id,
+                              username: member.username,
+                              avatar_url: member.avatar_url || null,
+                            },
+                            "Disconnected · tap to message",
+                          ),
+                        )}
                       </>
                     )}
                     {restrictedChats.length > 0 && (

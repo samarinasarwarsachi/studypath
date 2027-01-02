@@ -1,7 +1,5 @@
 // PATH: StudyPath/frontend/src/TodoCalendar.tsx
-import React, { useMemo, useState } from 'react';
-import { api } from './api';
-import { msgOf } from './shared';
+import React, { useMemo, useRef, useState } from 'react';
 import type { TodoTask } from './Todos';
 
 // ISO 8601 layout: weeks start on Monday, Saturday and Sunday are the weekend.
@@ -12,57 +10,6 @@ const DAYS: Record<string, string> = {
   '04-22': 'Earth Day', '05-01': 'Workers\' Day', '06-05': 'Environment Day',
   '10-05': "Teachers' Day", '12-10': 'Human Rights Day', '12-25': 'Christmas Day',
 };
-
-// Small form for a date picked on the calendar
-function QuickAdd({ date, todayIso, onAdded }: { date: string; todayIso: string; onAdded: () => void }) {
-  const [title, setTitle] = useState('');
-  const [time, setTime] = useState('');
-  const [remind, setRemind] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState('');
-
-  const save = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!title.trim()) return setErr('Write what you want to schedule.');
-    const now = new Date();
-    const nowHm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-    if (date === todayIso && time && time < nowHm) return setErr('That time has already passed today.');
-    setBusy(true);
-    setErr('');
-    try {
-      await api('/todos', {
-        method: 'POST',
-        body: {
-          text: title.trim(), description: null, daily_reset: false, due_date: date, due_time: time || null,
-          reminder_enabled: remind && Boolean(time), reminder_offset_minutes: remind && time ? 30 : null,
-          remind_email: false,
-        },
-      });
-      setTitle('');
-      setTime('');
-      onAdded();
-    } catch (error) {
-      setErr(msgOf(error));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <form className="td-quick" noValidate onSubmit={e => { void save(e); }}>
-      <input aria-label="Schedule title" placeholder="Schedule something on this day…" maxLength={200}
-        value={title} onChange={e => setTitle(e.target.value)} />
-      <input type="time" aria-label="Time (optional)" value={time} onChange={e => setTime(e.target.value)} />
-      <label>
-        <input type="checkbox" checked={remind && Boolean(time)} disabled={!time}
-          onChange={e => setRemind(e.target.checked)} />
-        Remind 30 min before
-      </label>
-      <button type="submit" className="pill sm" disabled={busy}>{busy ? 'Saving…' : 'Add'}</button>
-      {err && <p role="alert">{err}</p>}
-    </form>
-  );
-}
 
 function toIso(d: Date) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -76,12 +23,12 @@ function fromIso(iso: string) {
 export function TodoCalendar({
   tasks,
   todayIso,
-  onAdded,
+  onCreate,
   renderTask,
 }: {
   tasks: TodoTask[];
   todayIso: string;
-  onAdded: () => void;
+  onCreate: (date: string) => void;
   renderTask: (task: TodoTask) => React.ReactNode;
 }) {
   const [selected, setSelected] = useState(todayIso);
@@ -111,6 +58,13 @@ export function TodoCalendar({
   );
 
   const shift = (months: number) => setMonth(new Date(month.getFullYear(), month.getMonth() + months, 1));
+
+  const panel = useRef<HTMLElement>(null);
+  const openDay = (d: Date) => {
+    pick(d);
+    // after the new day is drawn, bring its details into view
+    requestAnimationFrame(() => panel.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  };
 
   const pick = (d: Date) => {
     setSelected(toIso(d));
@@ -164,7 +118,7 @@ export function TodoCalendar({
               title={summary || undefined}
               aria-label={`${d.toDateString()}${summary ? `, ${summary}` : ''}`}
               aria-pressed={iso === selected}
-              onClick={() => pick(d)}
+              onClick={() => openDay(d)}
             >
               <span className="td-cal__num">{d.getDate()}</span>
               {holiday && <span className="td-cal__holiday">{holiday}</span>}
@@ -174,22 +128,30 @@ export function TodoCalendar({
         })}
       </div>
 
-      <button type="button" className="td-cal__today" onClick={goToday}>Go to today</button>
+      <button type="button" className="pill sm td-cal__today" onClick={goToday}>Go to today</button>
       </div>
 
-      <section className="td-cal__panel" aria-live="polite">
+      <section ref={panel} className="td-cal__panel" aria-live="polite">
         <h2>{selectedLabel}</h2>
         {DAYS[selected.slice(5)] && (
           <p>
             <span className="td-chip">{DAYS[selected.slice(5)]}</span>
           </p>
         )}
-        {selectedTasks.length ? (
-          <div className="td-list">{selectedTasks.map(renderTask)}</div>
-        ) : (
-          <p className="td-header__sub">No schedule on this day.</p>
+        <p className="td-header__sub">
+          {selectedTasks.length
+            ? `${selectedTasks.length} task${selectedTasks.length === 1 ? '' : 's'} on this date`
+            : 'No schedule.'}
+        </p>
+        {selectedTasks.length > 0 && (
+          <>
+            <h3 className="td-group__title">My task</h3>
+            <div className="td-list">{selectedTasks.map(renderTask)}</div>
+          </>
         )}
-        {selected >= todayIso && <QuickAdd key={selected} date={selected} todayIso={todayIso} onAdded={onAdded} />}
+        {selected >= todayIso && (
+          <button type="button" className="pill sm td-cal__create" onClick={() => onCreate(selected)}>Add new</button>
+        )}
       </section>
     </div>
   );

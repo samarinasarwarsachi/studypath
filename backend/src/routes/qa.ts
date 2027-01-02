@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { one, rows, query, tx } from '../db.js';
 import { wrap, bad, notFound, HttpError } from '../middleware/errors.js';
-import { upload, saveUpload, discardFile } from '../services/files.js';
+import { upload, saveUpload, discardFile, withOwnName } from '../services/files.js';
 import { createFileDeliveryUrl } from '../services/storage-delivery.js';
 import { notify } from '../services/notify.js';
 import { limit, byUser } from '../middleware/limits.js';
@@ -49,6 +49,7 @@ export default function qaRoutes({ storage }: Pick<AppDependencies, 'storage'>) 
         [fileId, req.user.id],
       );
       if (!fileRow) notFound('Ready file');
+      fileRow = await withOwnName({ one }, fileRow, req.user.id);
       if (!['legacy', 'lecture_notes'].includes(fileRow.file_category)
         || !['application/pdf', 'text/plain', 'text/markdown'].includes(fileRow.mime_type)) {
         bad('Question attachment must be a PDF, text, or Markdown file', 409);

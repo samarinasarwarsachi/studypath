@@ -44,7 +44,16 @@ function layout(view: EditorView) {
     page++;
   };
 
+  let quote = { pos: -1, top: 0 };
+  // if the first line of a quote moves to the next page, the whole quote moves with it
+  const breakBlock = (pos: number, top: number) =>
+    pos === quote.pos + 1 ? breakAt(quote.pos, quote.top) : breakAt(pos, top);
+
   view.state.doc.descendants((node, pos) => {
+    if (node.type.name === "blockquote") {
+      const el = view.nodeDOM(pos) as HTMLElement;
+      quote = { pos, top: (el.getBoundingClientRect().top - base) / scale };
+    }
     if (node.type.name === "table") {
       // group rows joined by vertically merged cells, then move a whole group to the next page
       const groups: { pos: number; top: number; bottom: number }[] = [];
@@ -76,29 +85,59 @@ function layout(view: EditorView) {
 
     if (node.isTextblock && node.content.size) {
       let from = pos + 1;
+      const end = pos + node.nodeSize - 1;
       while (bottom + shift > limit()) {
+        // only the box padding overflows, every line of text fits: do not split
+        if ((view.coordsAtPos(end, -1).bottom - base) / scale + shift <= limit()) break;
         let lo = from;
-        let hi = pos + node.nodeSize - 1;
+        let hi = end;
         while (lo < hi) { // first position on the line that overflows
           const mid = (lo + hi) >> 1;
           if ((view.coordsAtPos(mid, 1).bottom - base) / scale + shift > limit()) hi = mid;
           else lo = mid + 1;
         }
         const lineTop = (view.coordsAtPos(lo, 1).top - base) / scale;
-        if (lineTop - top < 8) {
+        if (lo === pos + 1 || lineTop - top < 8) {
           if (top + shift <= page * STEP) { page++; continue; }
-          breakAt(pos, top);
+          breakBlock(pos, top);
         } else if (lo > from) breakAt(lo, lineTop);
         else { page++; continue; }
         from = lo;
       }
     } else if (bottom + shift > limit()) {
-      if (top + shift > page * STEP) breakAt(pos, top);
+      if (top + shift > page * STEP) breakBlock(pos, top);
       while (bottom + shift > limit()) page++; // taller than one page
     }
     return false;
   });
   return { decos, pages: page + 1 };
+}
+
+// Code blocks and quotes that continue on the next page: hide the part of the box
+// that would cover the page margins and the gap, so it looks cut at each page.
+function cutBoxes(view: EditorView) {
+  const frame = view.dom.getBoundingClientRect();
+  const scale = frame.width / view.dom.offsetWidth || 1;
+  const decos: Decoration[] = [];
+  view.state.doc.descendants((node, pos) => {
+    if (node.type.name !== "codeBlock" && node.type.name !== "blockquote") return true;
+    const rect = (view.nodeDOM(pos) as HTMLElement).getBoundingClientRect();
+    const top = (rect.top - frame.top) / scale;
+    const bottom = (rect.bottom - frame.top) / scale;
+    const stops: string[] = [];
+    for (let p = Math.max(0, Math.floor(top / STEP)); p * STEP + CONTENT + 20 < bottom; p++) {
+      const from = p * STEP + CONTENT + 20 - top;
+      const to = (p + 1) * STEP - 14 - top;
+      if (to <= 0) continue;
+      stops.push(`#000 ${from}px`, `transparent ${from}px`, `transparent ${to}px`, `#000 ${to}px`);
+    }
+    if (stops.length) {
+      const mask = `linear-gradient(to bottom, ${stops.join(", ")})`;
+      decos.push(Decoration.node(pos, pos + node.nodeSize, { style: `-webkit-mask-image: ${mask}; mask-image: ${mask}` }));
+    }
+    return true;
+  });
+  return decos;
 }
 
 export const Pagination = Extension.create<{ onPages: (n: number) => void }>({
@@ -123,7 +162,9 @@ export const Pagination = Extension.create<{ onPages: (n: number) => void }>({
             const scroll = scroller?.scrollTop ?? 0;
             view.dispatch(view.state.tr.setMeta(key, DecorationSet.empty));
             const { decos, pages } = layout(view);
-            view.dispatch(view.state.tr.setMeta(key, DecorationSet.create(view.state.doc, decos)));
+            view.dispatch(view.state.tr.setMeta(key, DecorationSet.create(view.state.doc, [...decos]))); // copy: create() empties the array
+            const cuts = cutBoxes(view); // measured after the spacers are in place
+            if (cuts.length) view.dispatch(view.state.tr.setMeta(key, DecorationSet.create(view.state.doc, [...decos, ...cuts])));
             if (scroller) scroller.scrollTop = scroll;
             onPages(pages);
           });

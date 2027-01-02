@@ -407,6 +407,17 @@ CREATE TABLE conversations (            -- 1-to-1 only; low < high => unique pai
 CREATE INDEX ix_conv_low  ON conversations(user_low_id,  last_message_at DESC);
 CREATE INDEX ix_conv_high ON conversations(user_high_id, last_message_at DESC);
 
+CREATE TABLE disconnected_connections (
+  user_low_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  user_high_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  disconnected_by UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  disconnected_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK (user_low_id < user_high_id),
+  PRIMARY KEY (user_low_id, user_high_id)
+);
+ALTER TABLE disconnected_connections ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.disconnected_connections FROM anon, authenticated;
+
 CREATE TABLE messages (
   id              BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   conversation_id BIGINT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,

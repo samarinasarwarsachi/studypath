@@ -41,7 +41,7 @@ jobs:
 
   website:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     services: *postgres
     env:
       TEST_DATABASE_SERVER: postgresql://postgres@127.0.0.1:5432
@@ -60,12 +60,15 @@ jobs:
         working-directory: frontend
       - run: npm test
         working-directory: frontend
-      - run: npx playwright install --with-deps chromium
+      - run: npx playwright install --with-deps chromium firefox webkit
         working-directory: frontend
       - run: npx playwright test
         if: ${{ !cancelled() }}
         working-directory: frontend
       - run: npm run test:journeys
+        if: ${{ !cancelled() }}
+        working-directory: frontend
+      - run: npm run test:devices
         if: ${{ !cancelled() }}
         working-directory: frontend
       # Last, so a type mistake does not hide the test results.

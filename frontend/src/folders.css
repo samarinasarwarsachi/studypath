@@ -105,6 +105,8 @@ body.sp-dragging .fd-tile button,body.sp-dragging .fd-tile .fd-menu,body.sp-drag
 .fd-contents small{display:block;margin-top:4px;opacity:.8}
 .fd-list{margin:8px 0 0;padding-left:22px;max-height:170px;overflow-y:auto;scrollbar-width:thin}
 .fd-list li{padding:2px 0;overflow-wrap:anywhere}
+.fd-list__subfolder span{font-weight:700;color:var(--ink2)}
+.fd-list__subfolder small{margin-top:1px;padding-left:0}
 
 @media(max-width:640px){
   .page-hero.fd-hero{padding:12px 14px;flex-direction:column;align-items:stretch}

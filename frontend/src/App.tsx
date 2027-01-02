@@ -295,7 +295,7 @@ function Shell({
         {isEditor ? (
           <Suspense fallback={<PageLoading />}>
             <Routes>
-              {R("/notes/edit/:id", <NoteEditor avatarFileId={me?.avatar_file_id ?? null} />)}
+              {R("/notes/edit/:id", <NoteEditor />)}
               {R("*", <Navigate to="/notes" />)}
             </Routes>
           </Suspense>

@@ -285,11 +285,41 @@ async function search(subject: string, parent: string | null, kind: SearchKind, 
   }
 }
 
+/** Helper to read saved playlists for a subject once it exists in course_searches. */
+async function readSavedPlaylists(subject: string, text: string, isTopic: boolean) {
+  const playlists = await rows(
+    `select p.id, p.course_id, p.title, p.thumbnail_url, p.view_count, p.lesson_count, p.youtube_playlist_id, c.name as creator,
+            count(*)::int as video_count, $2::text as search
+       from course_search_videos s
+       join playlists p on p.id = s.playlist_id and not p.unavailable
+       join creators c on c.id = p.creator_id
+      where s.search = $1
+      group by p.id, c.name order by p.view_count desc nulls last, p.id`, [subject, text]);
+  const score = (p: any) => focus(subject, { title: p.title, matched: p.video_count, total: p.lesson_count ?? 0 });
+  if (isTopic) playlists.sort((x, y) => score(y) - score(x));
+  return playlists;
+}
+
 /** The Courses search. exact: search the text as typed, without the spelling correction. */
 export async function searchCourses(raw: string, exact: boolean, userId: string) {
   const typed = raw.replace(/\s+/g, ' ').trim();
   const invalid = () => new HttpError(400, 'Invalid search', 'INVALID_SEARCH');
   if (!/\p{L}/u.test(typed)) throw invalid();
+
+  // Fast path: if this subject already has fresh saved playlists, return them right away
+  // without waiting on the external spelling/study-check AI call or YouTube.
+  const typedSubject = subjectOf(typed);
+  if (typedSubject) {
+    const fast = await usable(typedSubject);
+    if (fast?.fresh && fast.course_id) {
+      unavailable(fast);
+      const playlists = await readSavedPlaylists(typedSubject, typed, fast.is_topic);
+      if (playlists.length) {
+        return { search: typed, corrected_from: null, ready: true, playlists };
+      }
+    }
+  }
+
   const verdict = await checkSearch(typed);
   if (verdict && !verdict.isStudy) throw invalid();
 
@@ -300,16 +330,7 @@ export async function searchCourses(raw: string, exact: boolean, userId: string)
 
   const saved = await usable(subject);
   if (saved?.course_id) unavailable(saved);
-  const playlists = await rows(
-    `select p.id, p.course_id, p.title, p.thumbnail_url, p.view_count, p.lesson_count, p.youtube_playlist_id, c.name as creator,
-            count(*)::int as video_count, $2::text as search
-       from course_search_videos s
-       join playlists p on p.id = s.playlist_id and not p.unavailable
-       join creators c on c.id = p.creator_id
-      where s.search = $1
-      group by p.id, c.name order by p.view_count desc nulls last, p.id`, [subject, text]);
-  const score = (p: any) => focus(subject, { title: p.title, matched: p.video_count, total: p.lesson_count ?? 0 });
-  if (saved?.is_topic) playlists.sort((x, y) => score(y) - score(x));
+  const playlists = await readSavedPlaylists(subject, text, !!saved?.is_topic);
   return { search: text, corrected_from: searchKey(text) === searchKey(typed) ? null : typed, ready, playlists };
 }
 

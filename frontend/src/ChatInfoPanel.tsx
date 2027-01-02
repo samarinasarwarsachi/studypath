@@ -6,6 +6,7 @@ import { CHAT_THEMES, getChatTheme } from "./chatThemes";
 import { EmojiPicker } from "./EmojiPicker";
 import { Dots } from "./Dots";
 import { Icon } from "./icons";
+import { ReliabilityPill } from "./ProfileRating";
 import { Err, L, Modal, extOfName, mimeFor, msgOf, viewFile } from "./shared";
 
 export type ConversationSettings = {
@@ -990,7 +991,42 @@ export function ProfileModal({
   statusText: string;
   onClose: () => void;
 }) {
+  const [profile, setProfile] = useState<{
+    username: string;
+    full_name: string | null;
+    bio: string | null;
+    avatar_url?: string | null;
+    rating: { rated: number; pct: number | null; status: string };
+  } | null>(null);
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [profileError, setProfileError] = useState("");
+  const [profileRetry, setProfileRetry] = useState(0);
+
+  useEffect(() => {
+    if (!open || !username) return;
+    let active = true;
+    setProfile(null);
+    setProfileError("");
+    setProfileLoading(true);
+    api(`/users/${encodeURIComponent(username)}/profile`)
+      .then((result) => {
+        if (active) setProfile(result);
+      })
+      .catch((error) => {
+        if (active) setProfileError(msgOf(error));
+      })
+      .finally(() => {
+        if (active) setProfileLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [open, username, profileRetry]);
+
   if (!open) return null;
+  const profileName = profile?.full_name || displayName;
+  const profileUsername = profile?.username || username;
+  const reliability = profile?.rating;
   return createPortal(
     <Modal onClose={onClose} label={`${displayName} profile`}>
       <div className="m-modal-head">
@@ -999,11 +1035,30 @@ export function ProfileModal({
         <CloseBtn onClick={onClose} />
       </div>
       <div className="m-profile-card">
-        <BigAvatar n={displayName} src={avatarUrl} size={78} />
-        <h3>{displayName}</h3>
-        {displayName !== username && <small style={{ opacity: 0.7 }}>@{username}</small>}
+        <BigAvatar n={profileName} src={profile?.avatar_url || avatarUrl} size={78} />
+        <h3>{profileName}</h3>
+        {profileUsername && profileName !== profileUsername && (
+          <small className="m-profile-handle">@{profileUsername}</small>
+        )}
         <span className="chip s-accepted">{statusText}</span>
+        <p className="m-profile-bio">
+          {profile?.bio?.trim() || (profileLoading ? "Loading profile…" : "No bio added yet.")}
+        </p>
       </div>
+      {profileLoading && <p className="m-profile-loading" role="status">Loading reliability rating<Dots /></p>}
+      {profileError && (
+        <div className="m-profile-error" role="alert">
+          <span>Could not load profile details: {profileError}</span>
+          <button type="button" onClick={() => setProfileRetry((attempt) => attempt + 1)}>
+            Try again
+          </button>
+        </div>
+      )}
+      {reliability && (
+        <div className="m-profile-rating">
+          <ReliabilityPill rating={reliability} />
+        </div>
+      )}
     </Modal>,
     document.body,
   );
@@ -1023,6 +1078,8 @@ export function ChatInfoPanel({
   onClose,
   onOpenModal,
   onBlock,
+  onDisconnect,
+  connected,
   onJumpToMessage,
   flash,
 }: {
@@ -1037,6 +1094,8 @@ export function ChatInfoPanel({
   onClose: () => void;
   onOpenModal: (m: ActiveModal) => void;
   onBlock: () => void;
+  onDisconnect: () => void;
+  connected: boolean;
   onJumpToMessage: (id: number | string) => void;
   flash: (k: "ok" | "err", t: string) => void;
 }) {
@@ -1424,6 +1483,14 @@ export function ChatInfoPanel({
           </button>
           {acc.privacy && (
             <div className="m-acc__body">
+              {connected && (
+                <button type="button" className="m-acc__item" onClick={onDisconnect}>
+                  <span className="m-acc__ic">
+                    <Icon n="unlink" s={17} />
+                  </span>
+                  <span className="m-acc__tx">Disconnect</span>
+                </button>
+              )}
               <button type="button" className="m-acc__item m-acc__item--danger" onClick={onBlock}>
                 <span className="m-acc__ic">
                   <Icon n="block" s={17} />

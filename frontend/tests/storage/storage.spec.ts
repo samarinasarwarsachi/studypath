@@ -397,7 +397,7 @@ test('Research paper uploads use multipart and attach the returned file ID', asy
   await page.getByRole('combobox', { name: 'Journal or conference' }).click();
   await page.getByRole('option', { name: 'Journal' }).click();
   await attachConsent(page);
-  await page.getByRole('button', { name: 'Add paper', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Add a paper' }).getByRole('button', { name: 'Add paper', exact: true }).click();
 
   await expectMultipartAttached(calls, '/items/80/file');
 });
@@ -549,7 +549,7 @@ test('small attachments stay on the legacy FormData routes across the active fea
   await page.getByRole('combobox', { name: 'Journal or conference' }).click();
   await page.getByRole('option', { name: 'Journal' }).click();
   await attachConsent(page);
-  await page.getByRole('button', { name: 'Add paper', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Add a paper' }).getByRole('button', { name: 'Add paper', exact: true }).click();
   await expect.poll(() => calls.some(call => call.path === '/items/80/file')).toBe(true);
   expect(calls.find(call => call.path === '/items/80/file')?.contentType).toContain('multipart/form-data');
 

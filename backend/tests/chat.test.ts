@@ -249,6 +249,28 @@ test('chat: bad messages are refused', { skip }, async () => {
   assert.equal((await app.call('POST', `/messages/${bob.id}`, { body: { body: 'hi' } })).status, 401, 'signed out');
 });
 
+test('connections: after disconnecting, a new request has to be accepted first', { skip }, async () => {
+  const dave = await app.signUp('chat_dave'), erin = await app.signUp('chat_erin');
+  await app.connect(dave, erin);
+  const found = async (me: TestUser, other: TestUser) => (await app.ok(200, 'GET', `/connections/search?q=${other.username}`, { token: me.token })).length;
+  const gone = async (me: TestUser) => (await app.ok(200, 'GET', '/disconnections', { token: me.token })).map((u: any) => u.id);
+  assert.equal(await found(dave, erin), 1);
+  await app.ok(400, 'DELETE', `/connections/${dave.id}`, { token: dave.token });
+  await app.ok(404, 'DELETE', '/connections/00000000-0000-4000-8000-000000000000', { token: dave.token });
+  await app.ok(200, 'DELETE', `/connections/${erin.id}`, { token: dave.token });
+  assert.equal(await found(dave, erin), 0);
+  assert.equal(await found(erin, dave), 0);
+  assert.ok((await gone(dave)).includes(erin.id));
+  assert.deepEqual(await gone(carol), [], 'nobody else sees it');
+
+  await send(erin, dave, { body: 'Can we connect again?' });
+  await app.ok(409, 'POST', `/messages/${dave.id}`, { token: erin.token, body: { body: 'Hello?' } });
+  await app.ok(200, 'PATCH', `/message-requests/${erin.id}`, { token: dave.token, body: { action: 'accept' } });
+  await send(erin, dave, { body: 'Thanks!' });
+  assert.equal(await found(dave, erin), 1);
+  assert.deepEqual(await gone(dave), []);
+});
+
 // Last: it ends the chat between Alice and Bob.
 test('chat: a blocked person can no longer write, and disappears from search and the inbox', { skip }, async () => {
   await app.ok(200, 'POST', `/blocks/${bob.id}`, { token: alice.token });

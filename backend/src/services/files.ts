@@ -60,8 +60,12 @@ export function inspectUpload(file) {
  */
 export async function saveUpload({ db, storage, userId, file, idempotencyKey = undefined }) {
   const info = inspectUpload(file);
-  // Identical files share one stored row, which keeps the first uploader's name. Callers must see this user's own name.
-  const withUploadName = row => row && { ...row, original_name: info.cleanName };
+  // Identical contents share one stored row, so the returned name and type must be this uploader's own.
+  const row = await storeUpload({ db, storage, userId, file, idempotencyKey, info });
+  return row && { ...row, original_name: info.cleanName, mime_type: info.mime };
+}
+
+async function storeUpload({ db, storage, userId, file, idempotencyKey, info }) {
   const canonical = await db.one(
     `select * from public.files
       where sha256=$1
@@ -86,7 +90,7 @@ export async function saveUpload({ db, storage, userId, file, idempotencyKey = u
           and not exists (select 1 from public.storage_account_normal_deletion_objects a where a.outbox_id = d.id)`,
       [canonical.id],
     );
-    return withUploadName(canonical);
+    return canonical;
   }
   const intentId = crypto.randomUUID();
   const replayKey = typeof idempotencyKey === 'string' && idempotencyKey.trim()
@@ -131,14 +135,14 @@ export async function saveUpload({ db, storage, userId, file, idempotencyKey = u
          values($1,$2,'upload',$3,$4,$5) on conflict do nothing`,
         [canonical.id, userId, intent.id, info.cleanName, info.mime],
       );
-      return withUploadName(canonical);
+      return canonical;
     }
     if (existing.status === 'quarantined') {
       await db.query(`delete from public.storage_scan_jobs where file_id=$1`, [existing.id]).catch(() => undefined);
-      return withUploadName(await db.one(
+      return await db.one(
         `select * from public.resolve_global_file_deduplication($1,$2,$3,$4,$5,$6)`,
         [existing.id, userId, info.sha256, intent.id, info.cleanName, info.mime],
-      ));
+      );
     }
     return existing;
   }
@@ -207,7 +211,7 @@ export async function saveUpload({ db, storage, userId, file, idempotencyKey = u
       `select * from public.resolve_global_file_deduplication($1,$2,$3,$4,$5,$6)`,
       [finalized.id, userId, info.sha256, intent.id, info.cleanName, info.mime],
     );
-    return withUploadName(resolved);
+    return resolved;
   } catch (err) {
     await db.query(`select public.cancel_storage_upload($1)`, [intent.id]).catch(() => {});
     throw err;
@@ -230,4 +234,15 @@ export async function discardFile({ db, storage, fileRow, userId = undefined }) 
       ).catch(() => {});
     }
   }
+}
+
+/** For a file attached by id: swap the stored (first uploader's) name for the name this user uploaded or received it under. */
+export async function withOwnName(db, fileRow, userId) {
+  const ref = await db.one(
+    `select display_name from public.file_references
+      where file_id=$1 and user_id=$2 and display_name is not null
+      order by (reference_kind='upload') desc, id desc limit 1`,
+    [fileRow.id, userId],
+  );
+  return ref ? { ...fileRow, original_name: ref.display_name } : fileRow;
 }
