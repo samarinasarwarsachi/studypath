@@ -2,9 +2,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Dots } from './Dots';
 import { api, useLoad } from './api';
-import { ActionMenu, Dropdown, type DropdownOption } from './Dropdown';
+import { Dropdown, type DropdownOption } from './Dropdown';
+import { Icon } from './icons';
 import { Err, L, LoadError, Modal, Okay, msgOf } from './shared';
 import { TodoCalendar } from './TodoCalendar';
+import { DatePicker, TimePicker } from './Pickers';
+import './books.css'; // same search bar + sort dropdown look as the Notes page
 import './todos.css';
 
 type SidebarView = 'today' | 'upcoming' | 'overdue' | 'personal' | 'all' | 'completed' | 'calendar';
@@ -34,15 +37,8 @@ export type TodoTask = {
 };
 
 const SORT_OPTIONS: DropdownOption[] = [
-  { value: 'due', label: 'Due soonest' },
   { value: 'recent', label: 'Recently added' },
-];
-
-const REMINDER_PRESETS = [
-  { minutes: 10, label: '10 min before' },
-  { minutes: 30, label: '30 min before' },
-  { minutes: 60, label: '1 hour before' },
-  { minutes: 1440, label: '1 day before' },
+  { value: 'due', label: 'Due soon' },
 ];
 
 function localTodayIso() {
@@ -135,6 +131,7 @@ function TaskFormModal({
   initialTitle = '',
   initialMode = 'personal',
   initialDate,
+  minimal = false,
   userEmail,
   todayIso,
   onClose,
@@ -144,6 +141,7 @@ function TaskFormModal({
   initialTitle?: string;
   initialMode?: ScheduleMode;
   initialDate?: string;
+  minimal?: boolean; // from the calendar: the day and type are already chosen
   userEmail?: string;
   todayIso: string;
   onClose: () => void;
@@ -164,32 +162,29 @@ function TaskFormModal({
   const [dueDate, setDueDate] = useState(task?.due_date ?? initialDate ?? todayIso);
   const [dueTime, setDueTime] = useState(task?.due_time ?? '');
 
-  // Reminder settings
-  const [remEnabled, setRemEnabled] = useState(Boolean(task?.reminder_enabled));
-  const initialOffset = task?.reminder_offset_minutes ?? 30;
-  const isPreset = REMINDER_PRESETS.some(p => p.minutes === initialOffset);
-  const [customOffsetOpen, setCustomOffsetOpen] = useState(!isPreset);
-  const [offsetVal, setOffsetVal] = useState<number>(() => {
-    if (initialOffset % 1440 === 0 && !isPreset) return initialOffset / 1440;
-    if (initialOffset % 60 === 0 && !isPreset) return initialOffset / 60;
-    return initialOffset;
-  });
-  const [offsetUnit, setOffsetUnit] = useState<'min' | 'hr' | 'day'>(() => {
-    if (initialOffset % 1440 === 0 && !isPreset) return 'day';
-    if (initialOffset % 60 === 0 && !isPreset) return 'hr';
-    return 'min';
-  });
+  // Reminder: an empty box means no reminder
+  const saved = task?.reminder_enabled ? task.reminder_offset_minutes ?? 30 : 0;
+  const savedUnit = saved && saved % 1440 === 0 ? 'day' : saved && saved % 60 === 0 ? 'hr' : 'min';
+  const UNIT_MINUTES = { min: 1, hr: 60, day: 1440 };
+  const [offsetVal, setOffsetVal] = useState(saved ? String(saved / UNIT_MINUTES[savedUnit]) : '');
+  const [offsetUnit, setOffsetUnit] = useState<'min' | 'hr' | 'day'>(savedUnit);
   const [remindEmail, setRemindEmail] = useState(Boolean(task?.remind_email));
 
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const computedOffsetMinutes = useMemo(() => {
-    const raw = Number(offsetVal);
-    if (!Number.isFinite(raw) || raw < 1) return 30;
-    const mult = offsetUnit === 'day' ? 1440 : offsetUnit === 'hr' ? 60 : 1;
-    return Math.min(10080, Math.round(raw * mult));
-  }, [offsetVal, offsetUnit]);
+  const offsetMinutes = Number(offsetVal) * UNIT_MINUTES[offsetUnit];
+  const remEnabled = offsetMinutes >= 1;
+
+  // the reminder moment must still be ahead of us, or it would never be sent
+  const reminderChanged = !task || dueDate !== task.due_date || dueTime !== (task.due_time ?? '') || offsetMinutes !== saved;
+  const reminderProblem = mode !== 'scheduled' || !remEnabled
+    ? ''
+    : offsetMinutes > 10080
+      ? 'A reminder can be at most 7 days before.'
+      : reminderChanged && dueDate && new Date(`${dueDate}T${dueTime || '00:00'}`).getTime() - offsetMinutes * 60000 <= Date.now()
+        ? `That reminder time has already passed. Use a shorter time or a later schedule.${dueTime ? '' : ' (With no time, it counts from 12:00 AM at the start of that day.)'}`
+        : '';
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -205,6 +200,11 @@ function TaskFormModal({
       }
     }
 
+    if (mode === 'scheduled') {
+      if (!remEnabled) return setErr('Fill in how long before you want to be reminded.');
+      if (reminderProblem) return setErr(reminderProblem);
+    }
+
     setBusy(true);
     setErr('');
     try {
@@ -215,7 +215,7 @@ function TaskFormModal({
         due_date: mode === 'scheduled' ? dueDate : null,
         due_time: mode === 'scheduled' && dueTime ? dueTime : null,
         reminder_enabled: mode === 'scheduled' && remEnabled,
-        reminder_offset_minutes: mode === 'scheduled' && remEnabled ? computedOffsetMinutes : null,
+        reminder_offset_minutes: mode === 'scheduled' && remEnabled ? offsetMinutes : null,
         remind_email: mode === 'scheduled' && remEnabled ? remindEmail : false,
       };
       if (editing && task) {
@@ -234,10 +234,10 @@ function TaskFormModal({
 
   return (
     <Modal onClose={onClose} label={editing ? 'Edit task' : 'Add task'}>
-      <h3>{editing ? 'Edit Task' : 'Task Details & Schedule'}</h3>
+      <h3 className="td-head">{editing ? 'Edit Task' : minimal ? 'New Schedule' : 'Task Details & Schedule'}</h3>
       <form noValidate onSubmit={e => { void submit(e); }}>
         <div className="td-field">
-          <label htmlFor="td-title">Task</label>
+          <label htmlFor="td-title">{minimal ? 'Title' : 'Task'}</label>
           <input
             id="td-title"
             autoFocus
@@ -249,10 +249,10 @@ function TaskFormModal({
         </div>
 
         <div className="td-field">
-          <label htmlFor="td-desc">Notes (optional)</label>
+          <label htmlFor="td-desc">Description (optional)</label>
           <textarea
             id="td-desc"
-            rows={2}
+            rows={4}
             maxLength={2000}
             placeholder="Questions 1–12, page 88…"
             value={description}
@@ -260,8 +260,9 @@ function TaskFormModal({
           />
         </div>
 
+        {!minimal && (
         <div className="td-field">
-          <span className="td-lbl">When?</span>
+          <span className="td-lbl">Choose a schedule type</span>
           <div className="td-mode-row">
             <button
               type="button"
@@ -292,103 +293,54 @@ function TaskFormModal({
             </button>
           </div>
         </div>
+        )}
 
         {mode === 'scheduled' && (
           <>
             <div className="td-grid2">
+              {!minimal && (
               <div className="td-field" style={{ marginTop: 0 }}>
                 <label htmlFor="td-date">Date</label>
-                <input
-                  id="td-date"
-                  type="date"
-                  min={todayIso}
-                  value={dueDate}
-                  onChange={e => setDueDate(e.target.value)}
-                />
+                <DatePicker id="td-date" min={todayIso} value={dueDate} onChange={setDueDate} />
               </div>
+              )}
               <div className="td-field" style={{ marginTop: 0 }}>
                 <label htmlFor="td-time">Time (optional)</label>
-                <input
-                  id="td-time"
-                  type="time"
-                  min={dueDate === todayIso ? localTimeHm() : undefined}
-                  value={dueTime}
-                  onChange={e => setDueTime(e.target.value)}
-                />
+                <TimePicker id="td-time" value={dueTime} onChange={setDueTime} />
               </div>
             </div>
 
             <div className="td-rem-box">
-              <label className="td-switch">
-                <input
-                  type="checkbox"
-                  checked={remEnabled}
-                  onChange={e => setRemEnabled(e.target.checked)}
-                />
-                <span>Remind me before this task</span>
-              </label>
-
-              {remEnabled && (
-                <>
-                  {!dueTime && (
-                    <small style={{ color: 'var(--ink2)' }}>
-                      No exact time chosen — defaults to 9:00 AM on that date.
-                    </small>
-                  )}
-
-                  <div>
-                    <span className="td-lbl">How long before?</span>
-                    <div className="td-presets">
-                      {REMINDER_PRESETS.map(p => (
-                        <button
-                          key={p.minutes}
-                          type="button"
-                          className={`td-preset${!customOffsetOpen && offsetVal === p.minutes && offsetUnit === 'min' ? ' on' : ''}`}
-                          onClick={() => {
-                            setCustomOffsetOpen(false);
-                            setOffsetUnit('min');
-                            setOffsetVal(p.minutes);
-                          }}
-                        >
-                          {p.label}
-                        </button>
-                      ))}
-                      <button
-                        type="button"
-                        className={`td-preset${customOffsetOpen ? ' on' : ''}`}
-                        onClick={() => setCustomOffsetOpen(true)}
-                      >
-                        Custom
-                      </button>
-                    </div>
-                  </div>
-
-                  {customOffsetOpen && (
-                    <div className="td-custom-off">
-                      <input
-                        type="number"
-                        min={1}
-                        max={offsetUnit === 'day' ? 7 : offsetUnit === 'hr' ? 168 : 10080}
-                        aria-label="Custom reminder lead time"
-                        value={offsetVal}
-                        onChange={e => setOffsetVal(Math.max(1, Number(e.target.value) || 1))}
-                      />
-                      <select
-                        aria-label="Reminder unit"
-                        value={offsetUnit}
-                        onChange={e => setOffsetUnit(e.target.value as 'min' | 'hr' | 'day')}
-                      >
-                        <option value="min">Minutes before</option>
-                        <option value="hr">Hours before</option>
-                        <option value="day">Days before</option>
-                      </select>
-                    </div>
-                  )}
+              <div>
+                <label className="td-lbl" htmlFor="td-before">Remind before</label>
+                <div className="td-custom-off">
+                  <input
+                    id="td-before"
+                    inputMode="numeric"
+                    placeholder="e.g. 30"
+                    value={offsetVal}
+                    onChange={e => setOffsetVal(e.target.value.replace(/\D/g, '').slice(0, 5))}
+                  />
+                  <Dropdown
+                    label="Reminder unit"
+                    value={offsetUnit}
+                    options={[
+                      { value: 'min', label: 'Minutes before' },
+                      { value: 'hr', label: 'Hours before' },
+                      { value: 'day', label: 'Days before' },
+                    ]}
+                    onChange={v => setOffsetUnit(v as 'min' | 'hr' | 'day')}
+                  />
+                </div>
+                {reminderProblem ? (
+                  <small className="td-warn" role="alert">{reminderProblem}</small>
+                ) : !dueTime && remEnabled ? (
+                  <small style={{ color: 'var(--ink2)' }}>No time chosen, so it counts back from 12:00 AM at the start of that day.</small>
+                ) : null}
+              </div>
 
                   <div className="td-channel-box">
-                    <span className="td-lbl" style={{ marginBottom: 2 }}>
-                      Do you want this notification in your email too?
-                    </span>
+                    <span className="td-lbl td-pref">Set your preference</span>
                     <label className="td-channel-opt">
                       <input
                         type="radio"
@@ -417,8 +369,6 @@ function TaskFormModal({
                       </span>
                     </label>
                   </div>
-                </>
-              )}
             </div>
           </>
         )}
@@ -442,32 +392,23 @@ function TaskDetailsModal({
   task,
   todayIso,
   onClose,
-  onToggle,
+  onComplete,
   onEdit,
   onDelete,
 }: {
   task: TodoTask;
   todayIso: string;
   onClose: () => void;
-  onToggle: () => void;
+  onComplete: () => void;
   onEdit: () => void;
   onDelete: () => void;
 }) {
-  const overdue = isTaskOverdue(task, todayIso);
   return (
     <Modal onClose={onClose} label={`Details for ${task.text}`}>
-      <div className="td-detail-head">
-        <div>
-          <h3>{task.text}</h3>
-          <div className="td-meta" style={{ marginTop: 8 }}>
-            <span className={`td-chip${overdue ? ' td-chip--overdue' : ''}`}>
-              {task.done ? 'Completed' : overdue ? 'Overdue' : 'Pending'}
-            </span>
-          </div>
-        </div>
-      </div>
+      <h3 className="td-head">{task.text}</h3>
 
-      {task.description && <div className="td-detail-desc">{task.description}</div>}
+      <span className="td-lbl">Description</span>
+      <div className="td-detail-desc" tabIndex={0}>{task.description || 'No description'}</div>
 
       <div className="td-detail-rows">
         <div className="td-detail-cell">
@@ -483,12 +424,9 @@ function TaskDetailsModal({
 
         <div className="td-detail-cell">
           <small>Reminder</small>
-          <b>
-            {!task.reminder_enabled
-              ? 'Off'
-              : `${formatOffsetLabel(task.reminder_offset_minutes)} · ${
-                  task.remind_email ? 'Notifications + Email' : 'Notifications only'
-                }`}
+          <b className="td-rem-lines">
+            <span>{task.reminder_enabled ? 'Notification' : 'Off'}</span>
+            <span>{task.reminder_enabled && task.remind_email ? 'Email' : '\u00a0'}</span>
           </b>
         </div>
 
@@ -498,29 +436,29 @@ function TaskDetailsModal({
         </div>
 
         <div className="td-detail-cell">
-          <small>{task.done ? 'Completed' : 'Reminder Status'}</small>
+          <small>{task.done ? 'Completed' : 'Reminder at'}</small>
           <b>
             {task.done
               ? formatDateTimeStamp(task.completed_at)
-              : !task.reminder_enabled
-                ? '—'
-                : task.reminder_sent_at
-                  ? `Sent ${formatDateTimeStamp(task.reminder_sent_at)}`
-                  : `Scheduled for ${formatDateTimeStamp(task.remind_at)}`}
+              : formatDateTimeStamp(task.reminder_enabled ? task.remind_at : null)}
           </b>
         </div>
       </div>
 
       <div className="td-modal-acts">
-        <button type="button" className="pill alt" onClick={onEdit}>
-          Edit
-        </button>
+        {!task.done && (
+          <button type="button" className="pill alt" onClick={onEdit}>
+            Edit
+          </button>
+        )}
         <button type="button" className="pill danger" onClick={onDelete}>
           Delete
         </button>
-        <button type="button" className="pill" onClick={onToggle}>
-          {task.done ? 'Mark Pending' : 'Mark Complete'}
-        </button>
+        {!task.done && (
+          <button type="button" className="pill" onClick={onComplete}>
+            Mark Complete
+          </button>
+        )}
       </div>
     </Modal>
   );
@@ -530,17 +468,13 @@ function TaskDetailsModal({
 function TaskRow({
   task,
   todayIso,
-  onToggle,
+  onComplete,
   onOpen,
-  onEdit,
-  onDelete,
 }: {
   task: TodoTask;
   todayIso: string;
-  onToggle: () => void;
+  onComplete: () => void;
   onOpen: () => void;
-  onEdit: () => void;
-  onDelete: () => void;
 }) {
   const overdue = isTaskOverdue(task, todayIso);
   const dueBadge = task.due_date
@@ -552,11 +486,12 @@ function TaskRow({
       <button
         type="button"
         className={`td-check${task.done ? ' is-checked' : ''}`}
-        aria-label={task.done ? `Mark "${task.text}" pending` : `Mark "${task.text}" complete`}
+        aria-label={task.done ? `"${task.text}" is completed` : `Mark "${task.text}" complete`}
         aria-pressed={task.done}
+        disabled={task.done}
         onClick={e => {
           e.stopPropagation();
-          onToggle();
+          onComplete();
         }}
       >
         {task.done ? '✓' : ''}
@@ -569,28 +504,13 @@ function TaskRow({
 
       <div className="td-row__right">
         {task.due_date ? (
-          <span className={`td-chip${overdue ? ' td-chip--overdue' : task.reminder_enabled ? ' td-chip--rem' : ''}`}>
-            {task.reminder_enabled ? '🔔 ' : ''}
-            {dueBadge}
-            {task.reminder_enabled && task.remind_email ? ' · Email' : ''}
-          </span>
+          <span className={`td-chip${overdue ? ' td-chip--overdue' : ''}`}>{dueBadge}</span>
         ) : task.daily_reset ? (
           <span className="td-chip">Today only</span>
         ) : (
           <span className="td-chip">Personal</span>
         )}
 
-        <div className="td-row__acts" onClick={e => e.stopPropagation()}>
-          <ActionMenu
-            name={task.text}
-            actions={[
-              { label: 'Task details', onClick: onOpen },
-              { label: 'Edit task', onClick: onEdit },
-              { label: task.done ? 'Mark pending' : 'Mark complete', onClick: onToggle },
-              { label: 'Delete', onClick: onDelete, danger: true },
-            ]}
-          />
-        </div>
       </div>
     </div>
   );
@@ -616,6 +536,7 @@ export function Todos({ me }: { me?: any }) {
     initialTitle?: string;
     initialMode?: ScheduleMode;
     initialDate?: string;
+    minimal?: boolean;
   }>({ open: false });
   const [detailTask, setDetailTask] = useState<TodoTask | null>(null);
 
@@ -783,12 +704,15 @@ export function Todos({ me }: { me?: any }) {
     };
   }, [filteredTasks, view, todayIso]);
 
-  const toggleDone = async (task: TodoTask) => {
+  const [confirmTask, setConfirmTask] = useState<TodoTask | null>(null);
+
+  const completeTask = async (task: TodoTask) => {
+    if (task.done) return;
     setMsg('');
     try {
       const updated = await api<TodoTask>('/todos/' + task.id, {
         method: 'PATCH',
-        body: { done: !task.done },
+        body: { done: true },
       });
       if (detailTask?.id === task.id) setDetailTask(updated);
       refreshAll();
@@ -878,14 +802,17 @@ export function Todos({ me }: { me?: any }) {
               </div>
 
               <div className="td-header__controls">
-                <div className="td-search-pill">
+                <button type="button" className="pill td-create-btn" onClick={() => openCreate()}>
+                  Create A New Schedule
+                </button>
+                <div className="search bk-search">
                   <input
                     aria-label="Search tasks"
-                    placeholder="Search tasks"
+                    placeholder="Search tasks…"
                     value={q}
                     onChange={e => setQ(e.target.value)}
                   />
-                  {q && (
+                  {q ? (
                     <button
                       type="button"
                       className="search-clear"
@@ -894,17 +821,19 @@ export function Todos({ me }: { me?: any }) {
                     >
                       ×
                     </button>
+                  ) : (
+                    <span aria-hidden="true"><Icon n="search" s={17} /></span>
                   )}
                 </div>
 
-                <div className="td-sortseg" role="group" aria-label="Sort tasks">
-                  {([['due', 'Due soon'], ['recent', 'Recently added']] as const).map(([value, label]) => (
-                    <button key={value} type="button" className={sort === value ? 'on' : ''}
-                      aria-pressed={sort === value} onClick={() => setSort(value)}>
-                      {label}
-                    </button>
-                  ))}
-                </div>
+                <Dropdown
+                  variant="pill"
+                  className="bk-sort"
+                  label="Sort tasks"
+                  value={sort}
+                  options={SORT_OPTIONS}
+                  onChange={v => setSort(v as TaskSort)}
+                />
               </div>
             </header>
 
@@ -912,7 +841,7 @@ export function Todos({ me }: { me?: any }) {
           )}
 
           <Err e={msg} />
-          <Okay text={notice} />
+          <Okay text={notice} onDone={() => setNotice('')} />
 
           <LoadError e={tasksErr} onRetry={refreshAll} />
           {loading && <p className="c" role="status">Loading your tasks<Dots /></p>}
@@ -921,59 +850,46 @@ export function Todos({ me }: { me?: any }) {
             <TodoCalendar
               tasks={tasks}
               todayIso={todayIso}
-              onAdded={() => { setNotice('Task added.'); refreshAll(); }}
+              onCreate={date => setFormModal({ open: true, task: null, initialDate: date, initialMode: 'scheduled', minimal: true })}
               renderTask={task => (
                 <TaskRow
                   key={task.id}
                   task={task}
                   todayIso={todayIso}
-                  onToggle={() => { void toggleDone(task); }}
+                  onComplete={() => setConfirmTask(task)}
                   onOpen={() => setDetailTask(task)}
-                  onEdit={() => setFormModal({ open: true, task })}
-                  onDelete={() => { void deleteTask(task); }}
                 />
               )}
             />
           ) : (
             <>
-              {!loading && sections.length > 0 && (
-                <div className="td-action-bar">
-                  <button type="button" className="pill td-create-btn" onClick={() => openCreate()}>
-                    Create A New Schedule
-                  </button>
-                </div>
-              )}
-
             {/* Grouped Task List */}
             {!loading && sections.length === 0 ? (
+              <div className="td-empty-wrap">
               <div className="td-empty">
                 <h3>{tasks.length === 0 ? 'Nothing on your list yet' : 'No tasks in this view'}</h3>
                 <p>
                   {tasks.length === 0
-                    ? 'Click Create A New Schedule below to add a personal task or a scheduled task with reminders.'
+                    ? 'Click Create A New Schedule above to add a personal task or a scheduled task with reminders.'
                     : 'Create a new schedule or switch views from the sidebar.'}
                 </p>
-                <button type="button" className="pill td-create-btn" onClick={() => openCreate()}>
-                  Create A New Schedule
-                </button>
+              </div>
               </div>
             ) : (
               <div className="td-groups">
                 {sections.map(sec => (
                   <div key={sec.key}>
-                    <h2 className={`td-group__title${sec.isOverdue ? ' is-overdue' : ''}`}>
-                      {sec.label}
-                    </h2>
+                    {(view === 'all' || view === 'completed') && (
+                      <h2 className={`td-group__title${sec.isOverdue ? ' is-overdue' : ''}`}>{sec.label}</h2>
+                    )}
                     <div className="td-list">
                       {sec.items.map(task => (
                         <TaskRow
                           key={task.id}
                           task={task}
                           todayIso={todayIso}
-                          onToggle={() => { void toggleDone(task); }}
+                          onComplete={() => setConfirmTask(task)}
                           onOpen={() => setDetailTask(task)}
-                          onEdit={() => setFormModal({ open: true, task })}
-                          onDelete={() => { void deleteTask(task); }}
                         />
                       ))}
                     </div>
@@ -993,6 +909,7 @@ export function Todos({ me }: { me?: any }) {
           task={formModal.task}
           initialMode={formModal.initialMode}
           initialDate={formModal.initialDate}
+          minimal={formModal.minimal}
           userEmail={me?.email}
           todayIso={todayIso}
           onClose={() => setFormModal({ open: false })}
@@ -1019,7 +936,7 @@ export function Todos({ me }: { me?: any }) {
           task={detailTask}
           todayIso={todayIso}
           onClose={() => setDetailTask(null)}
-          onToggle={() => { void toggleDone(detailTask); }}
+          onComplete={() => setConfirmTask(detailTask)}
           onEdit={() => {
             const target = detailTask;
             setDetailTask(null);
@@ -1027,6 +944,17 @@ export function Todos({ me }: { me?: any }) {
           }}
           onDelete={() => { void deleteTask(detailTask); }}
         />
+      )}
+
+      {confirmTask && (
+        <Modal onClose={() => setConfirmTask(null)} label="Confirm completion">
+          <h3>Mark as completed?</h3>
+          <p className="td-confirm">Are you sure you finished “{confirmTask.text}”?</p>
+          <div className="td-modal-acts">
+            <button type="button" className="pill alt" onClick={() => setConfirmTask(null)}>No</button>
+            <button type="button" className="pill" onClick={() => { void completeTask(confirmTask); setConfirmTask(null); }}>Yes</button>
+          </div>
+        </Modal>
       )}
     </div>
   );

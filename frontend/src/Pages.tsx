@@ -1094,12 +1094,12 @@ export function Home({ me }: { me: any }) {
   }, [notesRaw]);
 
   const toggleTodo = async (t: any) => {
-    if (busyTodoId === t.id) return;
+    if (t.done || busyTodoId === t.id) return;
     setBusyTodoId(t.id);
     try {
       await api("/todos/" + t.id, {
         method: "PATCH",
-        body: { done: !t.done },
+        body: { done: true },
       });
       rlTodos();
     } catch {
@@ -1587,11 +1587,11 @@ export function Home({ me }: { me: any }) {
                       className={`home-todo__check${t.done ? " is-done" : ""}`}
                       aria-label={
                         t.done
-                          ? `Mark "${t.text}" pending`
+                          ? `"${t.text}" is completed`
                           : `Mark "${t.text}" complete`
                       }
                       aria-pressed={Boolean(t.done)}
-                      disabled={busyTodoId === t.id}
+                      disabled={Boolean(t.done) || busyTodoId === t.id}
                       onClick={() => {
                         void toggleTodo(t);
                       }}

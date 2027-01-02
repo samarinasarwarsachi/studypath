@@ -279,7 +279,7 @@ const sendTodoReminderEmail = createBrevoMailer({
 });
 
 function formatTaskScheduleLabel(dueDate: string, dueTime: string | null): string {
-  return dueTime ? `${dueDate} at ${dueTime}` : `${dueDate} (9:00 AM default reminder)`;
+  return dueTime ? `${dueDate} at ${dueTime}` : `${dueDate}`;
 }
 
 function formatLeadTime(minutes: number | null): string {
