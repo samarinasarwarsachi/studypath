@@ -3603,7 +3603,7 @@ export function Courses() {
               }
             }}
           />
-          {q && (
+          {q ? (
             <button
               type="button"
               className="search-clear"
@@ -3617,8 +3617,9 @@ export function Courses() {
             >
               ×
             </button>
+          ) : (
+            <span>🔍</span>
           )}
-          <span>🔍</span>
         </form>
 
         {suggestOpen && options.length > 0 && (
@@ -3671,8 +3672,8 @@ export function Courses() {
           </div>
           {fromPlaylist && (
             <div className="playlist-nav-acts">
-              <button type="button" className="fd-hero__back" onClick={() => navigate(-1)}>
-                ← Back
+              <button type="button" className="pill sm nt-back-btn" onClick={() => navigate(-1)}>
+                Back
               </button>
             </div>
           )}
@@ -3920,8 +3921,8 @@ export function Course() {
 
       {open && (
         <div className="playlist-nav-acts">
-          <button type="button" className="fd-hero__back" onClick={() => navigate(-1)}>
-            ← Back
+          <button type="button" className="pill sm nt-back-btn" onClick={() => navigate(-1)}>
+            Back
           </button>
           <button
             type="button"
@@ -3962,8 +3963,8 @@ export function Course() {
       {(cameFrom || topics.length > 0) && (
         <div className="playlist-nav-acts">
           {cameFrom && (
-            <button type="button" className="fd-hero__back" onClick={() => setParams(cameFrom, { replace: true })}>
-              ← Back
+            <button type="button" className="pill sm nt-back-btn" onClick={() => setParams(cameFrom, { replace: true })}>
+              Back
             </button>
           )}
           {topics.length > 0 && (<>

@@ -257,7 +257,7 @@ function FolderView({ folder, reload, onBack, onExplore }: { folder: Folder; rel
       </div>
 
       <div className="bk-toolbar collection-bar">
-        <button type="button" className="fd-hero__back" onClick={onBack}>← Back</button>
+        <button type="button" className="pill sm nt-back-btn" onClick={onBack}>Back</button>
         <div className="search bk-search">
           <input aria-label="Filter playlists in this folder" placeholder="Search playlists in this folder…" value={text} onChange={(e) => setText(e.target.value)} />
           {text ? (
@@ -359,7 +359,7 @@ function ExploreFolder({ folder, reload, onBack }: { folder: Folder; reload: () 
       </div>
 
       <div className="bk-toolbar collection-bar">
-        <button type="button" className="fd-hero__back" onClick={onBack}>← Back</button>
+        <button type="button" className="pill sm nt-back-btn" onClick={onBack}>Back</button>
       </div>
 
       {error && <p className="err" role="alert">{error}</p>}

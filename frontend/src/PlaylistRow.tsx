@@ -83,7 +83,7 @@ export function OneRow({
 export const SeeAllHead = ({ title }: { title: string }) => (
   <div className="see-all-head">
     <h1>{title}</h1>
-    <Link className="pill alt sm" to="/courses">← Back to Courses</Link>
+    <Link className="pill sm nt-back-btn" to="/courses">Back</Link>
   </div>
 );
 
