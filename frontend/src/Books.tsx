@@ -313,6 +313,12 @@ function AddBook({ br, initialFile, initialFolderId, initialConsent = false, ini
       </div>
       {file && <small className="c fd-hint">Book title: <b>{titleFromFile(file.name)}</b></small>}
       {file && <ShareConsent checked={agreed} onChange={setAgreed} />}
+      {busy && multipart.progress && (
+        <div className="c" role="status">
+          <progress value={multipart.progress.percent} max={100} style={{ width: '100%', height: 14, accentColor: 'var(--pill)' }} />
+          <small>{multipart.progress.percent >= 100 ? 'Saving your book, please wait…' : `${Math.floor(multipart.progress.percent)}% · ${(multipart.progress.bytesUploaded / 1048576).toFixed(1)} / ${(multipart.progress.totalBytes / 1048576).toFixed(1)} MB. Keep this page open.`}</small>
+        </div>
+      )}
       <Err e={err} />
       <div className="bk-modal-acts">
         <button className="pill" disabled={busy || !file} onClick={create}>

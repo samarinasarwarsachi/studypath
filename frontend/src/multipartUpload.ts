@@ -355,6 +355,7 @@ export class ResumableMultipartUploader {
     publishProgress();
 
     const concurrency = 3;
+    const attempts = Math.max(initiation.retries, 6); // survive short mobile network drops
     for (let batchStart = 1; batchStart <= partsCount; batchStart += concurrency) {
       if (this.abortController.signal.aborted) throw new DOMException('Upload cancelled', 'AbortError');
       while (this.paused) {
@@ -372,7 +373,7 @@ export class ResumableMultipartUploader {
         const isLast = end === this.file.size ? 1 : 0;
         let lastError: unknown;
         let etag = '';
-        for (let attempt = 0; attempt < initiation.retries; attempt++) {
+        for (let attempt = 0; attempt < attempts; attempt++) {
           try {
             const part = await getPartUrl(uploadId, partNumber, blob.size, isLast);
             const uploaded = await uploadPart(
@@ -396,8 +397,8 @@ export class ResumableMultipartUploader {
             inFlightBytes.delete(partNumber);
             publishProgress(partNumber);
             if (this.abortController.signal.aborted) throw error;
-            if (attempt + 1 < initiation.retries) {
-              await new Promise(resolve => setTimeout(resolve, Math.min(3000, 300 * 2 ** attempt)));
+            if (attempt + 1 < attempts) {
+              await new Promise(resolve => setTimeout(resolve, Math.min(15000, 1000 * 2 ** attempt)));
             }
           }
         }
