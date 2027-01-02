@@ -174,6 +174,7 @@ async function mockStudyPath(
       return json(route, [{ id: folderId, parent_id: null, name: 'Storage folder', title: 'Storage folder', notes: 0 }]);
     }
     if (path === '/message-requests') return json(route, []);
+    if (path === '/me/activity') return json(route, { items: [], total: 0, next_offset: null });
     if (path === '/conversations/22222222-2222-2222-2222-222222222222') {
       return json(route, { status: 'accepted', i_started: true, user: { id: '22222222-2222-2222-2222-222222222222', username: 'chat_partner' } });
     }
@@ -292,7 +293,7 @@ async function openQuestionForm(page: Page, calls: ApiCall[]) {
   await page.getByPlaceholder('Question title').waitFor();
 }
 
-async function expectMultipartAttached(calls: ApiCall[], attachmentPath: string, timeout = 15_000) {
+async function expectMultipartAttached(calls: ApiCall[], attachmentPath: string, timeout = 30_000) {
   await expect.poll(() => calls.some(call => call.path === attachmentPath && call.method === 'POST'), { timeout }).toBe(true);
   const attachment = calls.find(call => call.path === attachmentPath && call.method === 'POST');
   expect(attachment?.body).toMatchObject({ file_id: fileId });
@@ -307,7 +308,7 @@ test('books retain the small-file FormData upload path', async ({ page }) => {
   await page.getByRole('button', { name: /Add book/ }).first().click();
   await page.locator('input[type="file"]').setInputFiles(testFile('small.pdf', 1024));
   await attachConsent(page);
-  await page.getByRole('button', { name: 'Add book', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Add a book' }).getByRole('button', { name: 'Add book', exact: true }).click();
 
   await expect.poll(() => calls.some(call => call.path === '/items/80/file')).toBe(true);
   expect(calls.find(call => call.path === '/items/80/file')?.contentType).toContain('multipart/form-data');
@@ -351,7 +352,7 @@ test('multipart upload resumes recorded parts after a reload and re-selection', 
   await page.getByRole('button', { name: /Add book/ }).first().click();
   await setStableInputFile(page.locator('input[type="file"]'), uploadFile.name, uploadFile.buffer.length, uploadFile.mimeType);
   await attachConsent(page);
-  await page.getByRole('button', { name: 'Add book', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Add a book' }).getByRole('button', { name: 'Add book', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Add a book' }).getByText(/Book created, but its attachment was not saved/)).toBeVisible({ timeout: 30_000 });
   expect(calls.filter(call => /\/storage\/uploads\/[^/]+\/parts\/1$/.test(call.path))).toHaveLength(1);
   expect(calls.filter(call => /\/storage\/uploads\/[^/]+\/parts\/3$/.test(call.path))).toHaveLength(1);
@@ -366,7 +367,7 @@ test('multipart upload resumes recorded parts after a reload and re-selection', 
   const fileInput = page.locator('input[type="file"]');
   await setStableInputFile(fileInput, uploadFile.name, uploadFile.buffer.length, uploadFile.mimeType);
   await attachConsent(page);
-  await page.getByRole('button', { name: 'Add book', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Add a book' }).getByRole('button', { name: 'Add book', exact: true }).click();
 
   await expectMultipartAttached(calls, '/items/81/file');
   const completed = calls.find(call => call.path.endsWith('/complete'));
@@ -396,7 +397,7 @@ test('Research paper uploads use multipart and attach the returned file ID', asy
   await page.getByRole('combobox', { name: 'Journal or conference' }).click();
   await page.getByRole('option', { name: 'Journal' }).click();
   await attachConsent(page);
-  await page.getByRole('button', { name: 'Add paper', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Add a paper' }).getByRole('button', { name: 'Add paper', exact: true }).click();
 
   await expectMultipartAttached(calls, '/items/80/file');
 });
@@ -548,7 +549,7 @@ test('small attachments stay on the legacy FormData routes across the active fea
   await page.getByRole('combobox', { name: 'Journal or conference' }).click();
   await page.getByRole('option', { name: 'Journal' }).click();
   await attachConsent(page);
-  await page.getByRole('button', { name: 'Add paper', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Add a paper' }).getByRole('button', { name: 'Add paper', exact: true }).click();
   await expect.poll(() => calls.some(call => call.path === '/items/80/file')).toBe(true);
   expect(calls.find(call => call.path === '/items/80/file')?.contentType).toContain('multipart/form-data');
 

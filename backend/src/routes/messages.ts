@@ -892,7 +892,10 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
            case when rm.is_removed then null else rm.body end as reply_to_body,
            rm.is_removed as reply_to_is_removed, ru.username as reply_to_username,
            case when rm.is_removed then null else rm.share_kind end as reply_to_share_kind,
-           rrf.original_name as reply_to_file_name,
+           coalesce((select x.display_name from public.file_references x
+                      where x.file_id = rm.file_id and x.user_id = $2
+                        and x.reference_kind = 'dm' and x.source_id = rm.id::text
+                      limit 1), rrf.original_name) as reply_to_file_name,
                 rr.id as request_id, rr.rating as request_rating,
            (rr.requester_id = $2 and rr.status = 'sent' and rr.rating is null) as can_rate,
                 exists (select 1 from user_resources ur join resources rs on rs.id = ur.resource_id
@@ -1138,11 +1141,12 @@ export default function messageRoutes({ storage }: Pick<AppDependencies, 'storag
          returning id, sender_id, body, share_kind, reply_to_id, expires_at, created_at`,
         [conv.id, req.user.id, body || null, fileRow?.id ?? null, shareKind, replyToId, expiresAtFor(conv)]);
       if (fileRow?.id) {
+        // Keep the sender's own file name: the shared files row may hold another student's name.
         await t.query(
-          `insert into public.file_references(file_id,user_id,reference_kind,source_id)
-           values ($1,$2,'dm',$3),($1,$4,'dm',$3)
+          `insert into public.file_references(file_id,user_id,reference_kind,source_id,display_name)
+           values ($1,$2,'dm',$3,$5),($1,$4,'dm',$3,$5)
            on conflict do nothing`,
-          [fileRow.id, req.user.id, m.id.toString(), other],
+          [fileRow.id, req.user.id, m.id.toString(), other, fileRow.original_name],
         );
       }
       await t.query(

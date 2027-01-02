@@ -10,6 +10,7 @@ export async function resetIntegrationDatabase(pool: Pool) {
   await pool.query('TRUNCATE auth.users CASCADE');
   await pool.query(`
     TRUNCATE TABLE
+      public.storage_usage_movements,
       public.storage_account_normal_deletion_objects,
       public.storage_account_orphan_objects,
       public.storage_deletion_outbox,

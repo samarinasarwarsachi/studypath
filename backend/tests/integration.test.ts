@@ -47,6 +47,7 @@ if (!skip) {
   process.env.AI_DAILY_LIMIT = "3";
   process.env.CHAT_ENCRYPTION_KEYS = `v1:${randomBytes(32).toString("base64")}`;
   process.env.CHAT_ENCRYPTION_ACTIVE_VERSION = "v1";
+  process.env.NOTES_ENCRYPTION_KEY = randomBytes(32).toString("base64");
   process.env.NODE_ENV = "test";
   process.env.DATABASE_URL = URL;
   process.env.DATABASE_SSL = "false";
@@ -1516,82 +1517,17 @@ test(
       ).status,
       400,
     );
-    // First message to someone I am not connected with = a message request (one message only) that they must accept.
+    // The two are already connected: a book request between them was accepted earlier.
     const first = await call("POST", `/messages/${U.bob.id}`, {
       token: a,
       body: { body: "Hello, can I have your cse2109 note?" },
     });
     assert.equal(first.status, 201);
-    const state = (
-      await call("GET", `/conversations/${U.bob.id}`, { token: a })
-    ).data;
-    if (state.status === "pending") {
-      assert.equal(state.i_started, true);
-      assert.equal(
-        (
-          await call("POST", `/messages/${U.bob.id}`, {
-            token: a,
-            body: { body: "second" },
-          })
-        ).status,
-        409,
-        "only one message until accepted",
-      );
-      assert.equal(
-        (await call("GET", "/inbox", { token: b })).data.length,
-        0,
-        "a waiting request is not in the inbox",
-      );
-      const waiting = (
-        await call("GET", "/message-requests?dir=to", { token: b })
-      ).data;
-      assert.equal(waiting.length, 1);
-      assert.equal(waiting[0].username, "alice_1");
-      const requestMessages = (
-        await call("GET", `/messages/${U.bob.id}`, { token: a })
-      ).data;
-      assert.equal(
-        requestMessages[0].delivery_state,
-        "delivered",
-        "loading the recipient's request list delivers the first message",
-      );
-      assert.equal(
-        (await call("GET", "/message-requests?dir=from", { token: a })).data
-          .length,
-        1,
-      );
-      assert.equal(
-        (
-          await call("PATCH", `/message-requests/${U.alice.id}`, {
-            token: a,
-            body: { action: "accept" },
-          })
-        ).status,
-        403,
-        "the sender cannot accept their own request",
-      );
-      assert.equal(
-        (
-          await call("PATCH", `/message-requests/${U.alice.id}`, {
-            token: b,
-            body: { action: "accept" },
-          })
-        ).status,
-        200,
-      );
-      assert.equal(
-        (await call("GET", "/message-requests?dir=to", { token: b })).data
-          .length,
-        0,
-        "an accepted request disappears from the recipient's list",
-      );
-      assert.equal(
-        (await call("GET", "/message-requests?dir=from", { token: a })).data
-          .length,
-        0,
-        "an accepted request disappears from the sender's list",
-      );
-    }
+    assert.equal(
+      (await call("GET", `/conversations/${U.bob.id}`, { token: a })).data
+        .status,
+      "accepted",
+    );
     assert.equal(
       (
         await call("POST", `/messages/${U.bob.id}`, {
@@ -1722,6 +1658,92 @@ test(
       400,
     );
     await call("PATCH", "/me", { token: b, body: { sharing: false } });
+  },
+);
+
+test(
+  "message requests: one message until accepted, only the receiver can accept",
+  { skip },
+  async () => {
+    // Two new members, so they are not connected yet.
+    const sender = await signUp("req_sender");
+    const receiver = await signUp("req_receiver");
+    const a = sender.token,
+      b = receiver.token;
+    const first = await call("POST", `/messages/${receiver.id}`, {
+      token: a,
+      body: { body: "Hello, can I have your cse2109 note?" },
+    });
+    assert.equal(first.status, 201);
+    const state = (
+      await call("GET", `/conversations/${receiver.id}`, { token: a })
+    ).data;
+    assert.equal(state.status, "pending");
+    assert.equal(state.i_started, true);
+    assert.equal(
+      (
+        await call("POST", `/messages/${receiver.id}`, {
+          token: a,
+          body: { body: "second" },
+        })
+      ).status,
+      409,
+      "only one message until accepted",
+    );
+    assert.equal(
+      (await call("GET", "/inbox", { token: b })).data.length,
+      0,
+      "a waiting request is not in the inbox",
+    );
+    const waiting = (
+      await call("GET", "/message-requests?dir=to", { token: b })
+    ).data;
+    assert.equal(waiting.length, 1);
+    assert.equal(waiting[0].username, "req_sender");
+    const requestMessages = (
+      await call("GET", `/messages/${receiver.id}`, { token: a })
+    ).data;
+    assert.equal(
+      requestMessages[0].delivery_state,
+      "delivered",
+      "loading the recipient's request list delivers the first message",
+    );
+    assert.equal(
+      (await call("GET", "/message-requests?dir=from", { token: a })).data
+        .length,
+      1,
+    );
+    assert.equal(
+      (
+        await call("PATCH", `/message-requests/${receiver.id}`, {
+          token: a,
+          body: { action: "accept" },
+        })
+      ).status,
+      403,
+      "the sender cannot accept their own request",
+    );
+    assert.equal(
+      (
+        await call("PATCH", `/message-requests/${sender.id}`, {
+          token: b,
+          body: { action: "accept" },
+        })
+      ).status,
+      200,
+    );
+    assert.equal(
+      (await call("GET", "/message-requests?dir=to", { token: b })).data
+        .length,
+      0,
+      "an accepted request disappears from the recipient's list",
+    );
+    assert.equal(
+      (await call("GET", "/message-requests?dir=from", { token: a })).data
+        .length,
+      0,
+      "an accepted request disappears from the sender's list",
+    );
   },
 );
 

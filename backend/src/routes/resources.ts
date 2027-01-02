@@ -15,8 +15,8 @@ import { ratingJson } from '../services/sharer-rating.js';
 /** Puts the requested file into the chat of the two members and marks the request as sent. Runs inside a transaction. */
 async function deliver(
   t: any, id: number,
-  rr: { owner_id: string; requester_id: string; title: string; kind: string; resource_id: number },
-  fileId: number, username: string,
+  rr: { owner_id: string; requester_id: string; resource_id: number; title: string; kind: string },
+  fileId: number, username: string, uploadedName: string | null = null,
 ) {
   const conv = await t.one(
     `insert into conversations(user_low_id, user_high_id)
@@ -28,14 +28,15 @@ async function deliver(
     [conv.id, rr.owner_id, `Here is the file you requested: ${rr.title}`, fileId, rr.kind === 'book' ? 'book' : null]);
   await t.query(`update conversations set last_message_at = now(), status = 'accepted' where id = $1`, [conv.id]);
   await t.query(`update resource_requests set status = 'sent', sent_at = now(), delivered_message_id = $2 where id = $1`, [id, msg.id]);
+  // The owner's own file name: the shared files row may hold another student's name.
   const fileMetadata = await t.one(
-    `select coalesce(fr.display_name, f.original_name) as original_name,
+    `select coalesce($4::text, fr.display_name, f.original_name) as original_name,
             coalesce(fr.mime_type, f.mime_type) as mime_type
        from files f
        left join public.file_references fr
          on fr.file_id=f.id and fr.user_id=$2 and fr.reference_kind='library' and fr.source_id=$3
       where f.id=$1`,
-    [fileId, rr.owner_id, rr.resource_id.toString()]);
+    [fileId, rr.owner_id, rr.resource_id.toString(), uploadedName]);
   await t.query(
     `insert into public.file_references(file_id,user_id,reference_kind,source_id,display_name,mime_type)
      values
@@ -707,7 +708,7 @@ export default function resourceRoutes({ storage }: Pick<AppDependencies, 'stora
           if (!fileRow) bad('A valid file is required');
         }
 
-        await deliver(t, id, rr, fileRow.id, req.user.username);
+        await deliver(t, id, rr, fileRow.id, req.user.username, fileIsNew ? fileRow.original_name : null);
       });
     } catch (err) {
       if (fileIsNew) await discardFile({ db, storage, fileRow, userId: req.user.id });
